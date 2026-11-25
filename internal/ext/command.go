@@ -15,7 +15,7 @@ import (
 )
 
 // Commands: команды раздела.
-func Commands() []*cobra.Command { return []*cobra.Command{renderCommand()} }
+func Commands() []*cobra.Command { return []*cobra.Command{renderCommand(), modCommand()} }
 
 func renderCommand() *cobra.Command {
 	return app.WithJSON(&cobra.Command{

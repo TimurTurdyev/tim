@@ -167,6 +167,29 @@ func Handover(path string, args, env []string) error {
 	return cmd.Run()
 }
 
+// Capture: вывод своей команды из папки dir. Не уложилась в limit - останавливается вместе со всем,
+// что запустила: зависший sleep из скрипта не остаётся жить.
+func Capture(limit time.Duration, dir string, env []string, path string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err := cmd.Run()
+	switch {
+	case ctx.Err() == context.DeadlineExceeded:
+		err = fmt.Errorf("не ответил за %s", limit)
+	case err != nil && errOut.Len() > 0:
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(errOut.String()))
+	}
+	return out.String(), err
+}
+
 // Stream запускает команду со своими stdin и stdout; note дописывается к строке dry-run (например "> файл").
 func Stream(env []string, in io.Reader, out io.Writer, note, name string, args ...string) error {
 	if DryRun {

@@ -64,6 +64,9 @@ func Lookup(name string) (Command, bool) {
 
 // Describe: строка для справки - первая строка ответа на --tim-describe; молчит или падает - пусто.
 func Describe(c Command) string {
+	if m, ok := readMod(c); ok {
+		return m.Title
+	}
 	out, err := runner.OutputWithin(describeWait, c.Path, "--tim-describe")
 	if err != nil {
 		return ""
@@ -75,10 +78,10 @@ func Describe(c Command) string {
 // Run: своя команда с аргументами как есть. Окружение говорит ей, как её позвали: TIM_JSON, TIM_DRY_RUN,
 // TIM_CONFIG и TIM_BIN - чем звать tim render.
 func Run(c Command, args []string) error {
-	env := []string{"TIM_CONFIG=" + config.Path()}
-	if self, err := os.Executable(); err == nil {
-		env = append(env, "TIM_BIN="+self)
+	if m, ok := readMod(c); ok {
+		return showMod(m, args)
 	}
+	env := environ()
 	if runner.DryRun || slices.Contains(args, "--dry-run") {
 		env = append(env, "TIM_DRY_RUN=1")
 	}
@@ -91,6 +94,19 @@ func Run(c Command, args []string) error {
 		return app.ExitCode(coded.ExitCode())
 	}
 	return err
+}
+
+func environ() []string {
+	env := []string{"TIM_CONFIG=" + config.Path()}
+	self, err := os.Executable()
+	// Мод может звать не сам tim, а его окно: чем звать tim render, ищем в PATH.
+	if err != nil || filepath.Base(self) != "tim" {
+		self, err = runner.LookPath("tim")
+	}
+	if err == nil {
+		env = append(env, "TIM_BIN="+self)
+	}
+	return env
 }
 
 func executable(path string) bool {

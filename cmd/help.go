@@ -52,6 +52,7 @@ const usageTemplate = `{{h "Использование"}}{{if .Runnable}}
 var helpOnce sync.Once
 
 var examples = map[string]string{
+	"tim mod":     "  tim mod new backups        # рабочий пример, дальше правь его\n  tim mod check backups      # что не так с отчётом\n  tim backups                # тот же мод в терминале",
 	"tim ssh":     "  tim ssh                    # выбор алиаса\n  tim ssh prod uptime",
 	"tim direct":  "  tim direct example.org     # сайт целиком: плеер, видео, счётчики\n  tim direct Firefox         # всё приложение\n  tim direct git.example.com --label git\n  tim direct example.org --owner   # все сети владельца\n  tim direct                 # что сейчас идёт напрямую\n  tim direct rm example.org\n  tim direct rm --all         # все цели сразу\n  tim direct off             # снять правила приложений",
 	"tim route":   "  tim route                  # цели и их маршруты\n  tim route fix              # после смены сети\n  sudo tim route install     # страж: чинит обход сам\n  tim route status",
