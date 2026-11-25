@@ -302,3 +302,18 @@ func TestParseExplore(t *testing.T) {
 		t.Fatalf("последний вход root: %+v", by["root"])
 	}
 }
+
+// Отказ sudo - не ошибка конфига: код выхода nginx -t теряется за tail, и сюда приходит текст отказа.
+func TestNginxState(t *testing.T) {
+	for line, want := range map[string]string{
+		"sudo: a password is required":                                               "nosudo",
+		"deploy is not in the sudoers file.":                                         "nosudo",
+		"Sorry, user deploy is not allowed to execute '/usr/sbin/nginx -t' as root.": "nosudo",
+		"nginx: configuration file /etc/nginx/nginx.conf test is successful":         "ok",
+		"nginx: configuration file /etc/nginx/nginx.conf test failed":                "nginx: configuration file /etc/nginx/nginx.conf test failed",
+	} {
+		if got := nginxState([]string{line}); got != want {
+			t.Errorf("%q: %q, ждали %q", line, got, want)
+		}
+	}
+}

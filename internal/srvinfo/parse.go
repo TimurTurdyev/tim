@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// sudoRefusals: чем sudo отвечает, когда прав нет, - это не ошибка конфига nginx.
+var sudoRefusals = []string{"password is required", "not in the sudoers", "not allowed to execute", "may not run sudo"}
+
 // Disk: точка монтирования с занятым местом или inode.
 type Disk struct {
 	Mount string
@@ -195,7 +198,7 @@ func nginxState(lines []string) string {
 	}
 	last := lines[len(lines)-1]
 	switch {
-	case strings.Contains(last, "password is required") || last == "nosudo":
+	case last == "nosudo" || slices.ContainsFunc(sudoRefusals, func(s string) bool { return strings.Contains(last, s) }):
 		return "nosudo"
 	case strings.Contains(last, "test is successful") || strings.Contains(last, "syntax is ok"):
 		return "ok"
