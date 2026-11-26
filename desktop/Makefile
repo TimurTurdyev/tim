@@ -1,7 +1,8 @@
 # Окно tim. На Mac - приложение в ~/Applications, на Linux - программа в ~/.local/bin с ярлыком в меню.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 TSC     := npx -y -p typescript@5.9 tsc
-APP     := build/tim.app
+# Папку .noindex не видит Spotlight: в поиске остается одна установленная программа.
+APP     := build/app.noindex/tim.app
 SYSTEM  := $(shell uname -s)
 
 ifeq ($(SYSTEM),Darwin)
