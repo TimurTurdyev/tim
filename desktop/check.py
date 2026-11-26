@@ -6,7 +6,7 @@ import json, os, pathlib, subprocess, sys, tempfile, time, urllib.request
 HERE = pathlib.Path(__file__).resolve().parent
 SHOTS = HERE / "build/shots"
 PORT, MCP = 47812, 9099
-KEEP = ("PATH", "LANG", "TMPDIR", "USER", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+KEEP = ("PATH", "LANG", "TMPDIR", "USER", "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
         "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "LIBGL_ALWAYS_SOFTWARE")
 failed, calls = [], 0
 
@@ -103,7 +103,8 @@ def scenario(home, probe, mark):
     ok("проект назван по папке", view(f"v.ports.find(p => p.ports.includes({PORT})).project") == "shop")
 
     key("KeyK", meta=True)
-    tool("keyboard_type", selector="#query", text=str(PORT), delay_ms=0)
+    ok("курсор сразу в поиске", js("document.activeElement?.id") == "query", js("document.activeElement?.outerHTML.slice(0, 80)"))
+    js(f"($('#query').value = '{PORT}', $('#query').dispatchEvent(new Event('input', {{bubbles: true}})))")
     ok("поиск находит порт", wait("document.querySelectorAll('[data-hit]').length === 1"))
     shot("find")
     key("Enter")
@@ -162,7 +163,7 @@ def scenario(home, probe, mark):
     time.sleep(.3)
     ok("узкое окно без прокрутки вбок", js("document.documentElement.scrollWidth <= innerWidth") is True)
     shot("narrow")
-    ok("меню у значка", js("text('.menu').includes('Открыть tim')", "menu") is True)
+    ok("меню у значка", js("$('.menu').textContent.includes('Открыть tim')", "menu") is True)
     shot("menu", window="menu")
 
 
@@ -196,6 +197,18 @@ def main():
                 except OSError:
                     pass
             scenario(home, probe, mark)
+            hang = home / ".config/tim/commands/tim-hang"
+            os.utime(hang)
+            running = lambda: subprocess.run(["pgrep", "-f", str(hang)], capture_output=True).returncode == 0
+            for _ in range(50):
+                if running():
+                    break
+                time.sleep(.1)
+            was = running()
+            window.terminate()
+            window.wait(10)
+            time.sleep(.5)
+            ok("выход гасит работающие моды", was and not running())
         finally:
             for p in (window, probe):
                 if p.poll() is None:

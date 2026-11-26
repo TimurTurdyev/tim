@@ -33,6 +33,10 @@ var DryRun = os.Getenv("TIM_DRY_RUN") != ""
 // ConfirmFunc задаёт интерактивный вопрос; asked=false - спросить не вышло, спрашиваем строкой.
 var ConfirmFunc func(question string, def bool) (yes, asked bool)
 
+// StopCaptures останавливает все, что запустил Capture: выход из окна не бросает его команды работать.
+// captures: общий срок этих команд.
+var captures, StopCaptures = context.WithCancel(context.Background())
+
 // parseEnv: окружение утилит, чей вывод разбирается: числа с точкой, даты и сообщения по-английски.
 // Кодировка остаётся пользовательской, иначе ps и lsof экранируют кириллицу в именах.
 var parseEnv = sync.OnceValue(func() []string {
@@ -170,7 +174,7 @@ func Handover(path string, args, env []string) error {
 // Capture: вывод своей команды из папки dir. Не уложилась в limit - останавливается вместе со всем,
 // что запустила: зависший sleep из скрипта не остаётся жить.
 func Capture(limit time.Duration, dir string, env []string, path string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	ctx, cancel := context.WithTimeout(captures, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir

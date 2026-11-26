@@ -55,6 +55,7 @@ func main() {
 		Description:    "Порты, серверы и свои отчеты",
 		Icon:           appIcon,
 		Assets:         application.AssetOptions{Handler: mux, DisableLogging: true},
+		OnShutdown:     runner.StopCaptures,
 		Linux:          application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "tim-desktop"},
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: appID, OnSecondInstanceLaunch: func(application.SecondInstanceData) { a.show("") }},
 	})
@@ -66,18 +67,19 @@ func main() {
 }
 
 func (a *desk) windows() {
-	menu := a.app.NewMenu()
-	if isMac {
+	if isMac { // на Linux меню встало бы лишней строкой в окне
+		menu := a.app.NewMenu()
 		menu.AddRole(application.AppMenu)
+		menu.AddRole(application.EditMenu)
+		menu.AddRole(application.WindowMenu)
+		a.app.Menu.Set(menu)
 	}
-	menu.AddRole(application.EditMenu)
-	menu.AddRole(application.WindowMenu)
-	a.app.Menu.Set(menu)
 
 	back := application.NewRGB(32, 34, 39)
+	// WebKitGTK не считает раскладку невидимого окна, поэтому на Linux проверочное окно показывается.
 	a.win = a.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "main", Title: "tim", URL: "/", Width: 1080, Height: 680, MinWidth: 980, MinHeight: 480,
-		Hidden: hidden, DefaultContextMenuDisabled: true, BackgroundColour: back,
+		Hidden: hidden && isMac, DefaultContextMenuDisabled: true, BackgroundColour: back,
 		Mac: application.MacWindow{TitleBar: application.MacTitleBarHidden},
 	})
 	a.menu = a.app.Window.NewWithOptions(application.WebviewWindowOptions{

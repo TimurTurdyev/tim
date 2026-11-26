@@ -68,7 +68,7 @@ function drawList() {
   const note = ports ? (old ? `забытых ${old}` : "забытых нет") : `на связи ${servers.filter((s) => s.group < 3).length} из ${servers.length}`;
   put($("header"), `<h1>${ports ? "Порты" : "Серверы"}</h1><span class="grow dim cut">${note}</span><input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">`);
   put($(".cols"), ports ? "" : "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>");
-  const empty = filter ? "Ничего не нашлось" : ports ? "Собираю порты..." : data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...";
+  const empty = filter ? "Ничего не нашлось" : ports ? (data.portsAt ? "Порты никто не слушает" : "Собираю порты...") : data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...";
   put($(".scroll"), groups().map((g) => `<div class="head">${g.title}<i>${g.ids.length}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${empty}</div>`);
   const p = ports && data.ports?.find((x) => x.id === chosen.ports), s = !ports && servers.find((x) => x.name === chosen.servers);
   put($("aside"), p ? views.portCard(p) : s ? views.serverCard(s) : `<div class="empty">${ports ? "Выбери порт слева" : "Выбери сервер слева"}</div>`);
