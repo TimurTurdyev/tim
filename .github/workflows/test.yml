@@ -20,6 +20,9 @@ jobs:
       - run: go test -race ./...
       - run: GOOS=linux go build ./...
       - run: GOOS=darwin go build ./...
+      - if: runner.os == 'macOS'
+        working-directory: desktop
+        run: go vet ./... && go build -o /dev/null .
       - uses: golangci/golangci-lint-action@v8
         with:
           version: v2.11

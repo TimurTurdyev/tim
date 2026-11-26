@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=tim
+Comment=Порты, серверы и свои отчеты
+Exec=tim-desktop
+Icon=tim-desktop
+Terminal=false
+Categories=Development;

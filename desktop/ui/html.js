@@ -1,0 +1,76 @@
+// Мелочи: разметка строкой, числа словами и обновление страницы без замены того, что не изменилось.
+
+const icons = {
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+  server: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01M6 18h.01"/>',
+  disk: '<path d="M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"/>',
+  box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16ZM3.3 7l8.7 5 8.7-5M12 22V12"/>',
+  database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0"/>',
+  star: '<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2l-5-4.9 6.9-1z"/>',
+  mod: '<rect width="16" height="16" x="4" y="4" rx="3"/><path d="M9 12h6M12 9v6"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>',
+  stop: '<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+  terminal: '<path d="m4 17 6-6-6-6M12 19h8"/>',
+  code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+};
+
+/** @param {string} name */
+export const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[/** @type {keyof typeof icons} */ (name)] ?? icons.mod}</svg>`;
+
+/** @param {unknown} v */
+export const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** @param {number} v */
+export function bytes(v) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v < 10 && i > 2 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+/** @param {number} s секунды */
+export function span(s) {
+  if (s < 60) return `${Math.floor(s)} с`;
+  if (s < 3600) return `${Math.floor(s / 60)} мин`;
+  if (s < 86400) return `${Math.floor(s / 3600)} ч`;
+  return `${Math.floor(s / 86400)} дн`;
+}
+
+/** @param {number} at миллисекунды эпохи, 0 - данных не было */
+export function age(at) {
+  if (!at) return "данных еще нет";
+  const s = (Date.now() - at) / 1000;
+  return s < 5 ? "данные только что" : `данные ${span(s)} назад`;
+}
+
+/**
+ * Приводит содержимое el к разметке html, не трогая совпавшее: выделенный текст, прокрутка и фокус остаются.
+ * @param {Element | null} el
+ * @param {string} html
+ */
+export function put(el, html) {
+  if (!el) return;
+  const next = document.createElement("template");
+  next.innerHTML = html;
+  morph(el, next.content);
+}
+
+/** @param {Node} from @param {Node} to */
+function morph(from, to) {
+  const have = [...from.childNodes], want = [...to.childNodes];
+  want.forEach((w, i) => {
+    const h = have[i];
+    if (!h) from.appendChild(w);
+    else if (h.nodeName !== w.nodeName) from.replaceChild(w, h);
+    else if (h instanceof Element && w instanceof Element) {
+      for (const a of [...h.attributes]) if (!w.hasAttribute(a.name)) h.removeAttribute(a.name);
+      for (const a of w.attributes) if (h.getAttribute(a.name) !== a.value) h.setAttribute(a.name, a.value);
+      morph(h, w);
+    } else if (h.nodeValue !== w.nodeValue) h.nodeValue = w.nodeValue;
+  });
+  for (const h of have.slice(want.length)) h.remove();
+}

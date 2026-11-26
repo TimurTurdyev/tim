@@ -4,7 +4,7 @@ VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev
 LDFLAGS  := -s -w -X $(PKG)/cmd.version=$(VERSION)
 BENCHCFG := $(shell mktemp -t tim-bench)
 
-.PHONY: build install man test vet lint clean bench inittrace benchinit snapshot release-check
+.PHONY: build install app app-check man test vet lint clean bench inittrace benchinit snapshot release-check
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BIN) .
@@ -17,6 +17,13 @@ install: man
 	mkdir -p $(MANDIR)
 	rm -f $(MANDIR)/tim.1 $(MANDIR)/tim-*.1
 	cp man/*.1 $(MANDIR)/
+
+# Окно - отдельный модуль: ему нужны cgo и WebKit, самому tim - нет.
+app:
+	$(MAKE) -C desktop install VERSION=$(VERSION)
+
+app-check:
+	$(MAKE) -C desktop check
 
 man:
 	rm -rf man

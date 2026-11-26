@@ -1,0 +1,130 @@
+// Окно tim: порты, серверы и моды на экране, значок в строке меню. Данные и решения берет из пакетов tim,
+// само только показывает.
+package main
+
+import (
+	"embed"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"github.com/TimurTurdyev/tim/internal/app"
+	"github.com/TimurTurdyev/tim/internal/config"
+	"github.com/TimurTurdyev/tim/internal/paths"
+	"github.com/TimurTurdyev/tim/internal/runner"
+)
+
+const hotkey = "Ctrl+OptionOrAlt+T"
+
+var (
+	//go:embed ui
+	pages embed.FS
+	//go:embed icon/tray.png
+	trayIcon []byte
+	//go:embed icon/app.png
+	appIcon []byte
+)
+
+func main() {
+	environment()
+	runner.NoInput = true
+	cfg, err := config.Load()
+	if err != nil {
+		log.Printf("конфиг %s: %v", config.Path(), err)
+		cfg = config.Default()
+	}
+	a := &desk{env: &app.Env{Cfg: cfg}}
+	a.view.Mac = isMac
+
+	files, err := fs.Sub(pages, "ui")
+	if err != nil {
+		log.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", application.AssetFileServerFS(files))
+	a.api(mux)
+
+	a.app = application.New(application.Options{
+		Name:           "tim",
+		Description:    "Порты, серверы и свои отчеты",
+		Icon:           appIcon,
+		Assets:         application.AssetOptions{Handler: mux, DisableLogging: true},
+		Linux:          application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "tim-desktop"},
+		SingleInstance: &application.SingleInstanceOptions{UniqueID: appID, OnSecondInstanceLaunch: func(application.SecondInstanceData) { a.show("") }},
+	})
+	a.windows()
+	a.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { a.start() })
+	if err := a.app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func (a *desk) windows() {
+	menu := a.app.NewMenu()
+	if isMac {
+		menu.AddRole(application.AppMenu)
+	}
+	menu.AddRole(application.EditMenu)
+	menu.AddRole(application.WindowMenu)
+	a.app.Menu.Set(menu)
+
+	back := application.NewRGB(32, 34, 39)
+	a.win = a.app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name: "main", Title: "tim", URL: "/", Width: 1080, Height: 680, MinWidth: 980, MinHeight: 480,
+		Hidden: hidden, DefaultContextMenuDisabled: true, BackgroundColour: back,
+		Mac: application.MacWindow{TitleBar: application.MacTitleBarHidden},
+	})
+	a.menu = a.app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name: "menu", Title: "tim", URL: "/?menu", Width: menuWidth, Height: 200, Hidden: true, Frameless: true, AlwaysOnTop: true,
+		DisableResize: true, HideOnEscape: true, HideOnFocusLost: true, DefaultContextMenuDisabled: true, BackgroundColour: back,
+	})
+	// Закрытое окно прячется: значок в строке меню и общая клавиша открывают его сразу.
+	for _, w := range []*application.WebviewWindow{a.win, a.menu} {
+		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			w.Hide()
+			e.Cancel()
+		})
+	}
+	if isMac {
+		a.app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { a.show("") })
+	}
+	if hidden {
+		return
+	}
+	a.tray = a.app.SystemTray.New()
+	if isMac {
+		a.tray.SetTemplateIcon(trayIcon)
+	} else {
+		a.tray.SetIcon(appIcon)
+	}
+	a.tray.AttachWindow(a.menu).WindowOffset(5)
+	if err := a.app.GlobalShortcut.Register(hotkey, func() { a.show("find") }); err != nil {
+		log.Printf("общая клавиша %s: %v", hotkey, err)
+	}
+}
+
+// environment: программа, открытая из Finder или меню, получает короткий PATH и не знает языка: без этого
+// не нашлись бы docker и моды, а ps и lsof испортили бы кириллицу в путях.
+func environment() {
+	home := paths.Home()
+	dirs := filepath.SplitList(os.Getenv("PATH"))
+	for _, d := range []string{home + "/go/bin", home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", home + "/.orbstack/bin", "/usr/sbin", "/sbin"} {
+		if st, err := os.Stat(d); err == nil && st.IsDir() && !strings.Contains(":"+os.Getenv("PATH")+":", ":"+d+":") {
+			dirs = append(dirs, d)
+		}
+	}
+	_ = os.Setenv("PATH", strings.Join(dirs, string(filepath.ListSeparator)))
+	if os.Getenv("LANG") == "" && os.Getenv("LC_ALL") == "" && os.Getenv("LC_CTYPE") == "" {
+		lang := "C.UTF-8"
+		if isMac {
+			lang = "en_US.UTF-8"
+		}
+		_ = os.Setenv("LANG", lang)
+	}
+}
