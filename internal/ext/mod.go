@@ -50,7 +50,7 @@ var (
 	settingRe  = regexp.MustCompile(`([a-z]+)=(?:"([^"]*)"|(\S*))`)
 )
 
-// Mod: своя команда, чей файл начинается строкой "# tim: title=... every=... icon=...". Она печатает отчёт
+// Mod: своя команда, чей файл начинается строкой "# tim: title=... every=... icon=...". Она печатает отчет
 // в JSON, а рисуют его tim в терминале и окно tim.
 type Mod struct {
 	Command
@@ -120,7 +120,7 @@ func parseMod(c Command, settings string) Mod {
 	return m
 }
 
-// Load запускает мод: отчёт разобранный и как он есть - второй получает окно.
+// Load запускает мод: отчет разобранный и как он есть - второй получает окно.
 func (m Mod) Load(args ...string) (report.Report, json.RawMessage, error) {
 	env := environ()
 	if runner.DryRun {
