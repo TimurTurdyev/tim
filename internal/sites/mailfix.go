@@ -7,7 +7,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
-	"github.com/TimurTurdyev/tim/internal/ui"
+	"github.com/TimurTurdyev/tim/report"
 )
 
 // Что сделать с почтой домена: у каждой беды - действие словами и, где можно, готовая запись DNS. Сервис
@@ -139,39 +139,43 @@ func dmarcTag(rec, tag string) string {
 	return ""
 }
 
-// printMailGuide: почты на домене нет - два пути целиком.
-func printMailGuide(domain string) {
-	ui.Println(ui.Info("Почты на домене нет. Два пути"))
-	ui.Println("")
-	ui.Println(ui.Label("1. Почта нужна") + ui.Dim(" (info@"+domain+" и письма с сайта)"))
-	for _, l := range []string{
-		"подключи домен в почтовом сервисе: Яндекс 360, Mail.ru для бизнеса, Google Workspace или свой сервер;",
-		"сервис попросит подтвердить домен записью TXT и даст MX - добавь их в DNS;",
-		"SPF: " + domain + ` TXT "v=spf1 include:<сервиса> ~all" (у Яндекса - include:_spf.yandex.net);`,
-		"DKIM: включи в панели сервиса, он даст запись <селектор>._domainkey;",
-		"DMARC: _dmarc." + domain + ` TXT "v=DMARC1; p=none; rua=mailto:dmarc@` + domain + `", через 2-4 недели - p=quarantine;`,
-		"проверить: tim mail " + domain,
-	} {
-		ui.Println("   " + l)
-	}
-	ui.Println("")
-	ui.Println(ui.Label("2. Почта не нужна") + ui.Dim(" - закрой домен от подделки, три записи:"))
-	for _, l := range []string{domain + "  MX  0 .", domain + `  TXT  "v=spf1 -all"`, "_dmarc." + domain + `  TXT  "v=DMARC1; p=reject"`} {
-		ui.Println("   " + l)
-	}
+// mailGuide: почты на домене нет - два пути целиком.
+func mailGuide(domain string) report.Report {
+	return report.Report{Title: domain, Verdict: report.Verdict{Level: level.Bad, Text: "почты на домене нет"}, Blocks: []report.Block{
+		report.Heading("Почта нужна: info@" + domain + " и письма с сайта"),
+		report.Findings{
+			{Area: "сервис", Level: level.Info, Text: "Яндекс 360, Mail.ru для бизнеса, Google Workspace или свой сервер"},
+			{Area: "MX", Level: level.Info, Text: "даст сервис, он же попросит подтвердить домен записью TXT"},
+			{Area: "SPF", Level: level.Info, Text: domain + ` TXT "v=spf1 include:<сервиса> ~all" (у Яндекса - include:_spf.yandex.net)`},
+			{Area: "DKIM", Level: level.Info, Text: "включи в панели сервиса, он даст запись <селектор>._domainkey"},
+			{Area: "DMARC", Level: level.Info, Text: "_dmarc." + domain + ` TXT "v=DMARC1; p=none; rua=mailto:dmarc@` + domain + `", через 2-4 недели - p=quarantine`},
+		},
+		report.Heading("Почта не нужна: закрой домен от подделки, три записи"),
+		report.Facts{
+			{Key: domain + " MX", Value: "0 ."},
+			{Key: domain + " TXT", Value: "v=spf1 -all"},
+			{Key: "_dmarc." + domain + " TXT", Value: "v=DMARC1; p=reject"},
+		},
+		report.Next{{Text: "проверить", Command: "tim mail " + domain}},
+	}}
 }
 
-// printMailFixes: что сделать - по делу на строку, готовые записи под ним.
-func printMailFixes(fixes []mailFix) {
+// fixBlocks: что сделать словами, под этим - готовые записи: имя и значение, как в панели DNS.
+func fixBlocks(fixes []mailFix) []report.Block {
 	if len(fixes) == 0 {
-		return
+		return nil
 	}
-	ui.Println()
-	ui.Println(ui.Info("Что сделать"))
+	var todo report.Findings
+	var records report.Facts
 	for _, f := range fixes {
-		ui.Println("  " + ui.Pad(f.Part, 7) + f.Do)
-		if f.Record != "" {
-			ui.Println("  " + ui.Pad("", 7) + f.Record)
+		todo = append(todo, report.Finding{Area: f.Part, Level: f.Level, Text: f.Do})
+		if host, value, ok := strings.Cut(f.Record, ` TXT "`); ok {
+			records = append(records, report.Fact{Key: host, Value: strings.TrimSuffix(value, `"`)})
 		}
 	}
+	out := []report.Block{report.Heading("Что сделать"), todo}
+	if len(records) > 0 {
+		out = append(out, report.Heading("Записи TXT для DNS: имя и значение"), records)
+	}
+	return out
 }

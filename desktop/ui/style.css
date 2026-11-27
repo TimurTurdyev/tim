@@ -35,6 +35,7 @@ input { width: 150px; height: 26px; padding: 0 9px; border-radius: 6px; border: 
 .wrap { overflow-wrap: anywhere; white-space: pre-line; } button.quiet { color: var(--dim); border-color: transparent; background: none; padding: 0; } button.quiet:hover { color: var(--text); } button:disabled { opacity: .6; }
 .finding button { margin-top: 6px; height: 24px; font-size: 11px; max-width: 100%; overflow: hidden; } .out { font: 12px/1.45 ui-monospace, Menlo, "Ubuntu Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mod dl { grid-template-columns: fit-content(200px) minmax(0, 1fr); column-gap: 18px; }
+.copy { height: 18px; padding: 0 4px; margin-left: 6px; border: 0; background: none; color: var(--faint); vertical-align: middle; opacity: .45; } dd:hover .copy, .copy:focus-visible { opacity: 1; } .copy svg { width: 12px; height: 12px; }
 .pulse { animation: pulse 1s ease-in-out infinite alternate; } @keyframes pulse { to { opacity: .25; } }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 .meter { display: grid; grid-template-columns: 44px 1fr; gap: 6px; align-items: center; } .meter u { height: 5px; border-radius: 3px; background: light-dark(#1f23281a, #e4e6ea1a); overflow: hidden; } .meter u i { display: block; height: 100%; border-radius: 3px; background: currentColor; min-width: 3px; }

@@ -13,6 +13,8 @@ import (
 	"github.com/TimurTurdyev/tim/internal/procs"
 	"github.com/TimurTurdyev/tim/internal/runner"
 	"github.com/TimurTurdyev/tim/internal/ui"
+	"github.com/TimurTurdyev/tim/internal/view"
+	"github.com/TimurTurdyev/tim/report"
 )
 
 type topOptions struct {
@@ -33,11 +35,11 @@ func printTop(cfg *config.Config, o topOptions) error {
 		list[i] = p.Sample
 	}
 	key := func(s procs.Sample) string { return procs.Name(s.Comm, s.Args) }
-	label := "приложение"
+	label := "ПРИЛОЖЕНИЕ"
 	switch o.by {
 	case "app":
 	case "project":
-		key, label = projectOf(cfg), "проект"
+		key, label = projectOf(cfg), "ПРОЕКТ"
 	default:
 		return ui.Errorf("--by app или project, а не %s", o.by)
 	}
@@ -53,19 +55,19 @@ func printTop(cfg *config.Config, o topOptions) error {
 	for _, g := range groups {
 		total += g.RSS
 	}
-	ui.Println(ui.Dim(ui.Pad(label, 28) + ui.Pad("память", 10) + ui.Pad("CPU", 8) + "процессов"))
-	for i, g := range groups {
-		if i == o.count {
-			ui.Println(ui.Dim(fmt.Sprintf("и ещё %d", len(groups)-o.count)))
-			break
-		}
-		ui.Println(ui.Label(ui.Pad(ui.Clip(g.Name, 27), 28)) + ui.Pad(ui.Bytes(g.RSS), 10) +
-			ui.Pad(strconv.FormatFloat(g.CPU, 'f', 1, 64)+"%", 8) + ui.Dim(strconv.Itoa(g.Count)))
+	t := report.Table{Columns: []report.Column{{Title: label, Style: report.Key}, {Title: "ПАМЯТЬ", Kind: report.Bytes}, {Title: "CPU", Kind: report.Number},
+		{Title: "ПРОЦЕССОВ", Kind: report.Number, Style: report.Muted}}}
+	for _, g := range groups[:min(o.count, len(groups))] {
+		t.Rows = append(t.Rows, []any{ui.Clip(g.Name, 32), g.RSS, fmt.Sprintf("%.1f%%", g.CPU), g.Count})
+	}
+	blocks := []report.Block{t}
+	if len(groups) > o.count {
+		blocks = append(blocks, report.Note(fmt.Sprintf("и ещё %d", len(groups)-o.count)))
 	}
 	if o.by == "project" {
-		ui.Println(ui.Dim("всего у папок работы " + ui.Bytes(total)))
+		blocks = append(blocks, report.Note("всего у папок работы "+ui.Bytes(total)))
 	}
-	return nil
+	return view.Show(report.Report{Blocks: blocks}, false)
 }
 
 // projectOf: папка работы по рабочей папке процесса - корень git-репозитория или сама папка;

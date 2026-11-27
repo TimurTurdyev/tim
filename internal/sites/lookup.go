@@ -62,12 +62,6 @@ func certJSONOf(host, port string) certJSON {
 	return c
 }
 
-func hijackNote() {
-	if dnsq.Hijacked() {
-		ui.Println(ui.Dim(hijackText))
-	}
-}
-
 // dnsData: записи для --json; CAA и DNSSEC - если резолвер ответил.
 type dnsData struct {
 	Host    string           `json:"host"`

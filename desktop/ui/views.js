@@ -148,11 +148,19 @@ export function serverCard(s) {
     `<div class="stack">${runButton("Кто ломится", `server ${s.name} --attacks`)}${button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`])}</div>` + findings(list);
 }
 
+/** @param {any} f */
+function fact(f) {
+  const tone = f.level === "info" ? "dim" : f.level === "skip" ? "" : f.level ?? "";
+  // "~" в конце - значение обрезано, копировать обрезок нельзя.
+  const copy = f.value.endsWith("~") ? "" : `<button class="copy" title="Скопировать" data-act="copy" data-args="${esc(JSON.stringify([f.value]))}">${icon("copy")}</button>`;
+  return `<dt>${esc(f.key)}</dt><dd class="${tone}">${esc(f.value)}${copy}</dd>`;
+}
+
 /** @param {Block} b @param {number} next номер блока next среди таких же @param {boolean} mod шаги мода выполняются через оболочку, у разбора - только команды tim */
 function block(b, next, mod) {
   if (b.heading !== undefined) return `<h2>${esc(b.heading)}</h2>`;
   if (b.note !== undefined) return `<div class="dim small sel">${esc(b.note)}</div>`;
-  if (b.facts) return facts(b.facts.map((f) => [f.key, f.value, f.level === "info" ? "dim" : f.level === "skip" ? "" : f.level]));
+  if (b.facts) return `<dl class="sel">${b.facts.map(fact).join("")}</dl>`;
   if (b.findings) return findings(b.findings);
   if (b.next) return `<div class="steps">${b.next.map((s, i) => commandIn(s.command) === s.command.replace(/^tim /, "") ? runButton(s.text || s.command, commandIn(s.command)) : !mod ? button(s.text || s.command, "copy", "copy", [s.command]) : `<button data-step="${next}:${i}" title="${esc(s.command)}">${esc(s.text || s.command)}</button>`).join("")}</div>`;
   return b.table ? table(b.table.columns, b.table.rows ?? []) : "";

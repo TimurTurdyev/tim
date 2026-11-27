@@ -58,7 +58,7 @@ var readers = []reader{
 	{"server", "Состояние сервера по ssh", "алиас", nameRe, []string{"--attacks", "--traffic", "--deep"}},
 	{"port", "Кто держит порт", "8080", numRe, nil},
 	{"ip", "Внешний IP или чей это адрес", "", regexp.MustCompile(`^[\da-fA-F.:]+$`), nil},
-	{"top", "Кто занял память и процессор", "", nil, []string{"--cpu"}},
+	{"top", "Кто занял память и процессор", "", regexp.MustCompile(`^(app|project)$`), []string{"--cpu", "--by"}},
 	{"vpn", "Туннели, подключения и куда идет трафик", "", nil, nil},
 	{"net", "Проверка сети по шагам", "", regexp.MustCompile(`^check$`), nil},
 	{"hw", "Железо и его загрузка", "", nil, nil},

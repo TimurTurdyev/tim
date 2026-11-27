@@ -9,6 +9,7 @@ func TestJudgeLine(t *testing.T) {
 		"  tim   domain пример.рф --fast ":  runNow,
 		"http https://example.com/a?b=c -L": runNow,
 		"top":                               runNow,
+		"top --by project":                  runNow,
 		"net check":                         runNow,
 		"port 8080":                         runNow,
 		"server prod --attacks":             runNow,
