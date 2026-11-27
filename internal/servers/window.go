@@ -16,6 +16,9 @@ func (s serverState) Summary() (level.Level, string) { return s.level(), s.state
 // Last: последнее известное состояние и когда его сняли - без захода на сервер.
 func Last(s Server) (State, time.Time, bool) { return saved(s.Alias) }
 
+// News: что на сервере нового с прошлого раза и еще не отмечено своим.
+func News(alias string) []string { return pendingWords(alias) }
+
 // Each опрашивает серверы и отдает каждый по готовности: медленный не держит остальных. fn зовется
 // из разных горутин.
 func Each(targets []Server, fn func(State)) {

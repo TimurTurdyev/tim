@@ -1,4 +1,4 @@
-// Окно tim: порты, серверы и моды на экране, значок в строке меню. Данные и решения берет из пакетов tim,
+// Окно tim: беды, порты, сайты, серверы и моды на экране, значок в строке меню. Данные и решения берет из пакетов tim,
 // само только показывает.
 package main
 
@@ -39,8 +39,8 @@ func main() {
 		log.Printf("конфиг %s: %v", config.Path(), err)
 		cfg = config.Default()
 	}
-	a := &desk{env: &app.Env{Cfg: cfg}}
-	a.view.Mac = isMac
+	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted()}
+	a.view.Mac, a.view.started = isMac, now()
 
 	files, err := fs.Sub(pages, "ui")
 	if err != nil {
@@ -52,7 +52,7 @@ func main() {
 
 	a.app = application.New(application.Options{
 		Name:           "tim",
-		Description:    "Порты, серверы и свои отчеты",
+		Description:    "Что не так на Mac, сайтах и серверах",
 		Icon:           appIcon,
 		Assets:         application.AssetOptions{Handler: mux, DisableLogging: true},
 		OnShutdown:     runner.StopCaptures,

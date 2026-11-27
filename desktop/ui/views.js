@@ -1,10 +1,14 @@
 // Разделы окна: данные на входе, разметка на выходе. Состояния здесь нет.
-import { bytes, esc, icon, span } from "./html.js";
+import { ago, bytes, count, esc, icon, span } from "./html.js";
 
-/** @import { Block, Cell, Column, Finding, Mod, Port, Server, View } from "./types.js" */
+/** @import { Block, Cell, Column, Finding, Mod, Port, Server, Site, Trouble, View } from "./types.js" */
 
 export const portGroups = ["Забытые", "Проекты и программы", "Контейнеры", "Службы системы"];
 export const serverGroups = ["Беда", "Есть замечания", "В порядке", "Не отвечают", "Еще не опрошены"];
+export const siteGroups = ["Беда", "Есть замечания", "В порядке", "Еще не проверены"];
+export const troubleGroups = ["Требует внимания", "Замечания", "Скрытые"];
+const siteCols = ["сайт", "сертификат", "почта", "домен"];
+const siteLamps = ["bad", "warn", "ok", "skip"];
 const serverLamps = ["bad", "warn", "ok", "skip", "skip"];
 const severity = ["bad", "warn", "info", "ok", "skip"];
 
@@ -12,6 +16,10 @@ const severity = ["bad", "warn", "info", "ok", "skip"];
 export const forgotten = (v) => (v.ports ?? []).filter((p) => p.group === 0);
 /** @param {View} v */
 export const troubled = (v) => (v.servers ?? []).filter((s) => s.group === 0);
+/** @param {View} v */
+export const urgent = (v) => (v.troubles ?? []).filter((t) => t.group === 0);
+/** Самая давняя проверка: по ней видно, насколько можно верить списку. @param {{ at: number }[] | null} list */
+export const oldest = (list) => Math.min(...(list ?? []).filter((x) => x.at).map((x) => x.at));
 
 /** @param {Port} p */
 export const portText = (p) => `${p.project} ${p.kind} ${p.ports.join(" ")} ${p.agent ?? ""} ${p.command}`.toLowerCase();
@@ -32,16 +40,65 @@ export function nav(v, at, key) {
   /** @param {string} id @param {string} title @param {string} ic @param {string} tail */
   const link = (id, title, ic, tail) => `<a data-go="${esc(id)}" class="${at === id ? "on" : ""}">${icon(ic)}<span class="cut">${esc(title)}</span>${tail}</a>`;
   /** @param {number} n @param {string} cls */
-  const count = (n, cls) => n ? `<b class="${cls}">${n}</b>` : "";
+  const badge = (n, cls) => n ? `<b class="${cls}">${n}</b>` : "";
   /** @param {Mod} m */
   const lamp = (m) => {
     const l = m.error ? "bad" : m.report?.verdict?.level;
     return l === "warn" || l === "bad" ? `<i class="dot ${l}"></i>` : "";
   };
   return `<a class="find" data-find>${icon("search")}<span>Найти</span><small>${key}</small></a>` +
-    link("ports", "Порты", "plug", count(forgotten(v).length, "warn")) + link("servers", "Серверы", "server", count(troubled(v).length, "bad")) +
+    link("now", "Сейчас", "pulse", badge(urgent(v).length, urgent(v).some((t) => t.level === "bad") ? "bad" : "warn")) +
+    link("ports", "Порты", "plug", badge(forgotten(v).length, "warn")) + link("sites", "Сайты", "globe", badge((v.sites ?? []).filter((s) => s.group === 0).length, "bad")) +
+    link("servers", "Серверы", "server", badge(troubled(v).length, "bad")) +
     `<p>Моды</p>${(v.mods ?? []).map((m) => link(`mod:${m.name}`, m.title, m.icon, lamp(m))).join("")}` +
     `<a class="end" data-act="mods" data-args="[]">${icon("folder")}<span>Папка модов</span></a>`;
+}
+
+/** @param {View} v */
+export function tiles(v) {
+  const m = v.machine, sites = v.sites ?? [], servers = v.servers ?? [], old = forgotten(v).length;
+  /** @param {string} title @param {string} main @param {string} note @param {string} to */
+  const tile = (title, main, note, to) => `<div class="tile" ${to && `data-go="${to}"`}><span class="dim">${title}</span><b>${main}</b><span class="dim cut">${note}</span></div>`;
+  /** @param {{ group: number, at: number }[]} list */
+  const fine = (list) => `${list.filter((x) => x.group === 2).length} из ${list.length}`;
+  /** @param {{ group: number, at: number, busy: boolean }[]} list @param {string} none */
+  const when = (list, none) => list.some((x) => x.busy) ? "проверяю..." : list.some((x) => x.at) ? `в порядке, ${span((Date.now() - oldest(list)) / 1000)}` : none;
+  return tile(v.mac ? "Mac" : "Компьютер", m.at ? `${bytes(m.diskFree)}` : "...", m.at ? "диск, свободно" : "", "") +
+    tile("Порты", v.portsAt ? String(v.ports?.length ?? 0) : "...", old ? `забытых ${old}` : "забытых нет", "ports") +
+    tile("Сайты", sites.length ? fine(sites) : "-", sites.length ? when(sites, "не проверены") : "нет в конфиге", "sites") +
+    tile("Серверы", servers.length ? fine(servers) : "-", servers.length ? when(servers, "не опрошены") : "нет в ssh config", "servers");
+}
+
+/** @param {Trouble} t @param {boolean} on */
+export const troubleRow = (t, on) => `<div class="row trouble ${on ? "on" : ""} ${t.group === 2 ? "down" : ""}" data-row="${esc(t.id)}"><i class="dot ${
+  t.level}"></i><span class="cut">${esc(t.title)}</span><span class="dim cut">${esc(t.text)}</span></div>`;
+
+/** Карточка беды - это карточка того, с кем она случилась. @param {View} v @param {Trouble} t */
+export function troubleCard(v, t) {
+  const port = v.ports?.find((x) => x.id === t.ref), site = v.sites?.find((x) => x.name === t.ref), server = v.servers?.find((x) => x.name === t.ref);
+  const body = t.from === "ports" && port ? portCard(port) : t.from === "sites" && site ? siteCard(site) : t.from === "servers" && server ? serverCard(server)
+    : `<div><h1 class="sel">${esc(t.title)}</h1><div class="${t.level} sel">${esc(t.text)}</div></div>` + (t.why ? `<div class="sel wrap">${esc(t.why)}</div>` : "") +
+      (t.fix ? `<div class="info sel wrap">${esc(t.fix)}</div>` : "") + (t.command ? `<div class="mono sel">${esc(t.command)}</div>${button("Скопировать команду", "copy", "copy", [t.command])}` : "") +
+      (t.from === "mod" ? `<button data-go="mod:${esc(t.ref)}">${icon("mod")}Открыть отчет</button>` : "");
+  return body + (t.group === 2 ? button("Больше не скрывать", "", "unmute", [t.id]) + '<div class="dim small">Скрыто, пока не изменится</div>'
+    : button("Скрыть, пока не изменится", "hide", "mute", [t.id], "quiet"));
+}
+
+/** @param {Site} s @param {boolean} on */
+export const siteRow = (s, on) => `<div class="row site ${on ? "on" : ""} ${s.group === 3 ? "down" : ""} ${s.busy ? "busy" : ""}" data-row="${esc(s.name)}"><i class="dot ${siteLamps[s.group]}"></i><span class="cut">${
+  esc(s.name)}</span>${siteCols.map((name) => {
+  const c = s.checks?.find((x) => x.name === name);
+  return `<span class="cut ${c?.level === "bad" || c?.level === "warn" ? c.level : "dim"}">${esc(!c || c.level === "skip" ? "-" : c.text)}</span>`;
+}).join("")}</div>`;
+
+/** @param {Site} s */
+export function siteCard(s) {
+  const list = [...s.checks ?? []].filter((c) => c.level === "bad" || c.level === "warn").sort((a, b) => severity.indexOf(a.level) - severity.indexOf(b.level));
+  return `<h1 class="sel">${esc(s.name)}</h1>` + (s.at ? facts([...(s.checks ?? []).filter((c) => c.level !== "skip").map((c) => /** @type {[string, string, string]} */ ([c.name, c.text, c.level === "ok" ? "" : c.level])),
+    ["проверен", ago(s.at)]]) : '<div class="dim">Этот сайт еще не проверяли</div>') +
+    findings(list.map((c) => ({ area: c.name, level: c.level, text: c.why || c.text, fix: c.fix }))) +
+    `<div class="stack">${s.busy ? '<button disabled>Проверяю...</button>' : button("Проверить сейчас", "refresh", "sites", [s.name])}${button("Открыть в браузере", "globe", "site", [s.name])}${
+      button("Команда разбора домена", "copy", "copy", [`tim domain ${s.name}`])}</div>`;
 }
 
 /** @param {Port} p @param {boolean} on */
@@ -63,6 +120,7 @@ export function portCard(p) {
     facts([[p.ports.length > 1 ? "порты" : "порт", p.ports.join(", ")], ["что", p.image ?? p.kind], ["работает", span(p.uptime)],
       ["память", bytes(p.memory)], ["процесс", p.pid || "чужой"], ["поднял", what], ...(p.network ? [/** @type {[string, string, string]} */ (["виден", "всем в этой сети", "warn"])] : [])]) +
     (p.agentTitle ? `<div class="dim clamp">${esc(p.agentTitle)}</div>` : "") +
+    (p.neighbour ? `<div class="warn sel wrap">Этот же порт слушает ${esc(p.neighbour)}. Остановка его не тронет.</div>` : "") +
     `<div class="stack">${button("Открыть в браузере", "globe", "browse", [p.ports[0] ?? 0])}${p.dir ? button("Показать папку", "folder", "folder", [p.id]) : ""}${
       p.command ? button("Скопировать команду", "copy", "copy", [p.command]) : ""}${
       p.engine ? '<div class="dim small">Это сам движок контейнеров: его остановка погасила бы все сразу.</div>'
@@ -73,9 +131,10 @@ export function portCard(p) {
 export function serverCard(s) {
   const list = [...s.findings ?? []].sort((a, b) => severity.indexOf(a.level ?? "info") - severity.indexOf(b.level ?? "info"));
   return `<h1 class="sel">${esc(s.name)}</h1>` + (s.error ? `<div class="warn sel">Не ответил: ${esc(s.error)}${s.at ? ". Ниже прошлые данные" : ""}</div>` : "") +
+    (s.news?.length ? `<div class="warn sel">Новое: ${esc(s.news.join(", "))}</div>` : "") +
     (s.at ? facts([["система", s.os], ["работает", span(s.uptime)], ["память", `${bytes(s.memUsed)} из ${bytes(s.memTotal)}`],
       ["нагрузка", s.loads.map((l) => l.toFixed(2)).join("  ")], ...(s.disks ?? []).map((d) => /** @type {[string, string]} */ ([d.mount, `${bytes(d.used)} из ${bytes(d.size)}`])),
-      ["снято", `${span((Date.now() - s.at) / 1000)} назад`]]) : s.error ? "" : '<div class="dim">Этот сервер еще не опрашивали</div>') +
+      ["снято", ago(s.at)]]) : s.error ? "" : '<div class="dim">Этот сервер еще не опрашивали</div>') +
     button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`]) + findings(list);
 }
 
@@ -118,13 +177,12 @@ export function modPage(m) {
 
 /** @param {View} v */
 export function trayMenu(v) {
-  const bad = troubled(v), old = forgotten(v);
-  /** @param {string} title @param {number} n */
-  const head = (title, n) => `<div class="head">${title}<i>${n}</i></div>`;
+  const list = urgent(v), notes = (v.troubles ?? []).filter((t) => t.group === 1).length, shown = 9;
   /** @param {string[]} args */
   const to = (...args) => `data-act="show" data-args="${esc(JSON.stringify(args))}"`;
-  return (bad.length || old.length ? "" : '<div class="row"><i class="dot ok"></i><span>Все спокойно</span></div>') +
-    (bad.length ? head("Серверы с бедой", bad.length) + bad.slice(0, 5).map((s) => `<div class="row" ${to("servers", s.name)}><i class="dot bad"></i><span class="cut">${esc(s.name)}</span></div>`).join("") : "") +
-    (old.length ? head("Забытые процессы", old.length) + old.slice(0, 6).map((p) => `<div class="row" ${to("ports", p.id)}><b class="warn">${p.ports[0]}</b><span class="cut">${esc(p.project)}</span><span class="dim">${span(p.uptime)}</span></div>`).join("") : "") +
+  return (list.length ? `<div class="head">${troubleGroups[0]}<i>${list.length}</i></div>` : '<div class="row"><i class="dot ok"></i><span>Все спокойно</span></div>') +
+    list.slice(0, shown).map((t) => `<div class="row" ${to("now", t.id)}><i class="dot ${t.level}"></i><span class="cut">${esc(t.title)}</span><span class="dim cut">${esc(t.text)}</span></div>`).join("") +
+    (list.length > shown ? `<div class="row" ${to("now")}><i></i><span class="dim">и еще ${list.length - shown}</span></div>` : "") +
+    (notes ? `<div class="row" ${to("now")}><i></i><span class="dim">${count(notes, "замечание", "замечания", "замечаний")}</span></div>` : "") +
     `<hr><div class="row" data-act="open" data-args="[]"><span>Открыть tim</span><i></i><span class="dim">${v.mac ? "\u2303\u2325T" : "Ctrl Alt T"}</span></div><div class="row" data-act="quit" data-args="[]"><span>Выйти</span></div>`;
 }

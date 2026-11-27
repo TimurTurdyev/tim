@@ -12,11 +12,16 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/TimurTurdyev/tim/internal/app"
+	"github.com/TimurTurdyev/tim/internal/cache"
+	"github.com/TimurTurdyev/tim/report"
 )
 
 const (
 	portsShown  = 10 * time.Second
 	portsHidden = time.Minute
+	macShown    = 30 * time.Second
+	macHidden   = 3 * time.Minute
+	savedTick   = time.Minute
 	modsTick    = 2 * time.Second
 	menuWidth   = 320
 )
@@ -26,13 +31,20 @@ var extra func(a *desk, what, arg string)
 
 // view: все, что знает страница. Времена - миллисекунды эпохи, 0 - еще не было.
 type view struct {
-	Mac          bool     `json:"mac"`
-	Ports        []port   `json:"ports"`
-	PortsAt      int64    `json:"portsAt"`
-	PortsError   string   `json:"portsError"`
-	Servers      []server `json:"servers"`
-	ServersKnown bool     `json:"serversKnown"` // список из ~/.ssh/config прочитан
-	Mods         []*mod   `json:"mods"`
+	Mac          bool      `json:"mac"`
+	Ports        []port    `json:"ports"`
+	PortsAt      int64     `json:"portsAt"`
+	PortsError   string    `json:"portsError"`
+	Servers      []server  `json:"servers"`
+	ServersKnown bool      `json:"serversKnown"` // список из ~/.ssh/config прочитан
+	Mods         []*mod    `json:"mods"`
+	Sites        []site    `json:"sites"`
+	SitesKnown   bool      `json:"sitesKnown"` // список из конфига прочитан
+	Machine      mac       `json:"machine"`
+	Troubles     []trouble `json:"troubles"`
+
+	domainNews []report.Finding
+	started    int64
 }
 
 // desk: окно, меню у значка и данные для них.
@@ -42,7 +54,10 @@ type desk struct {
 	mu   sync.Mutex
 	view view
 
-	portsBusy, serversBusy atomic.Bool
+	muted      map[string]string // скрытые беды: что именно было не так
+	mutedDirty bool
+
+	portsBusy, serversBusy, macBusy atomic.Bool
 
 	app       *application.App
 	win, menu *application.WebviewWindow
@@ -55,18 +70,11 @@ func now() int64 { return time.Now().UnixMilli() }
 func (a *desk) change(fn func(v *view)) {
 	a.mu.Lock()
 	fn(&a.view)
-	n := 0
-	for _, p := range a.view.Ports {
-		if p.Group == portForgotten {
-			n++
-		}
-	}
-	for _, s := range a.view.Servers {
-		if s.Group == serverBad {
-			n++
-		}
-	}
+	n, muted := a.judge()
 	a.mu.Unlock()
+	if muted != nil {
+		a.failed(cache.Store(mutedPath(), muted, 0o600))
+	}
 	a.win.ExecJS("window.tim?.pull()")
 	a.menu.ExecJS("window.tim?.pull()")
 	if a.tray != nil {
@@ -87,16 +95,17 @@ func (a *desk) say(text string)           { a.call("toast", text) }
 func (a *desk) result(title, text string) { a.call("result", title, text) }
 
 func (a *desk) start() {
-	go a.listServers()
+	go a.follow()
+	go func() {
+		for {
+			a.loadMac()
+			a.pause(macShown, macHidden)
+		}
+	}()
 	go func() {
 		for {
 			a.loadPorts()
-			// Показ окна обновляет порты сам, поэтому долгая пауза ему не мешает.
-			if a.win.IsVisible() {
-				time.Sleep(portsShown)
-			} else {
-				time.Sleep(portsHidden)
-			}
+			a.pause(portsShown, portsHidden)
 		}
 	}()
 	go func() {
@@ -107,6 +116,15 @@ func (a *desk) start() {
 	}()
 }
 
+// pause: показ окна обновляет порты и Mac сам, поэтому долгая пауза скрытого ему не мешает.
+func (a *desk) pause(shown, hidden time.Duration) {
+	if a.win.IsVisible() {
+		time.Sleep(shown)
+	} else {
+		time.Sleep(hidden)
+	}
+}
+
 func (a *desk) show(fn string, args ...string) {
 	a.menu.Hide()
 	a.win.Show()
@@ -115,6 +133,7 @@ func (a *desk) show(fn string, args ...string) {
 		a.call(fn, args...)
 	}
 	go a.loadPorts()
+	go a.loadMac()
 }
 
 // api: внутренний адрес страницы. Сетевого порта за ним нет, снаружи он не виден.
@@ -149,6 +168,18 @@ func (a *desk) do(what string, args []string) {
 		return n
 	}
 	switch what {
+	case "now": // только эта машина: сайты и серверы проверяются отдельной кнопкой
+		go a.loadPorts()
+		a.loadMac()
+	case "outside":
+		go a.loadSites("")
+		a.loadServers()
+	case "sites":
+		a.loadSites(arg)
+	case "mute":
+		a.mute(arg, true)
+	case "unmute":
+		a.mute(arg, false)
 	case "ports":
 		a.loadPorts()
 	case "servers":
@@ -167,6 +198,10 @@ func (a *desk) do(what string, args []string) {
 	case "browse":
 		if n := num(0); n > 0 {
 			a.failed(a.app.Browser.OpenURL("http://localhost:" + strconv.Itoa(n)))
+		}
+	case "site":
+		if a.isSite(arg) {
+			a.failed(a.app.Browser.OpenURL("https://" + arg))
 		}
 	case "folder":
 		if p, ok := a.port(arg); ok && p.Dir != "" {
@@ -197,7 +232,7 @@ func (a *desk) do(what string, args []string) {
 
 func (a *desk) failed(err error) {
 	if err != nil {
-		a.say("Не открылось: " + err.Error())
+		a.say("Не вышло: " + err.Error())
 	}
 }
 

@@ -1,16 +1,22 @@
-// Данные от Go: поля те же, что в desk.go, ports.go, servers.go и mods.go.
+// Данные от Go: поля те же, что в desk.go и файлах разделов.
 export type Level = "skip" | "info" | "ok" | "warn" | "bad";
 
 export interface Port {
   id: string; ports: number[]; project: string; kind: string; group: number; why?: string;
   agent?: string; agentTitle?: string; network: boolean; uptime: number; memory: number;
-  pid: string; command: string; dir?: string; container?: string; image?: string; engine: boolean;
+  pid: string; command: string; dir?: string; container?: string; image?: string; neighbour?: string; engine: boolean;
 }
 export interface Finding { area?: string; level?: Level; text: string; why?: string; fix?: string }
 export interface Server {
   name: string; group: number; busy: boolean; at: number; error?: string; os: string; uptime: number;
   disk: number; memory: number; load: number; loads: number[]; memUsed: number; memTotal: number;
-  disks: { mount: string; used: number; size: number }[] | null; findings: Finding[] | null;
+  disks: { mount: string; used: number; size: number }[] | null; findings: Finding[] | null; news: string[] | null;
+}
+export interface Check { name: string; level: Level; text: string; why?: string; fix?: string }
+export interface Site { name: string; group: number; busy: boolean; at: number; checks: Check[] | null }
+export interface Trouble {
+  id: string; group: number; level: Level; from: "mac" | "ports" | "sites" | "domain" | "servers" | "mod"; ref?: string;
+  title: string; text: string; why?: string; fix?: string; command?: string;
 }
 export type Cell = string | number | null | { text: string; level?: Level };
 export interface Column { title: string; kind?: "text" | "number" | "bytes" | "duration"; style?: "plain" | "key" | "muted" }
@@ -23,6 +29,8 @@ export interface Mod { name: string; title: string; icon: string; path: string; 
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
   servers: Server[] | null; serversKnown: boolean; mods: Mod[] | null;
+  sites: Site[] | null; sitesKnown: boolean; troubles: Trouble[] | null;
+  machine: { at: number; disk: number; diskFree: number; memFree: number };
 }
 
 declare global {

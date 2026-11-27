@@ -1,11 +1,19 @@
 #!/usr/bin/env python3
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
 модами и пробным процессом. Снимки - build/shots. Запуск: make check."""
-import json, os, pathlib, subprocess, sys, tempfile, time, urllib.request
+import datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 SHOTS = HERE / "build/shots"
-PORT, MCP = 47812, 9099
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+PORT, MCP = free_port(), free_port()
 KEEP = ("PATH", "LANG", "TMPDIR", "USER", "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
         "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "LIBGL_ALWAYS_SOFTWARE")
 failed, calls = [], 0
@@ -96,7 +104,61 @@ def shot(name, light=False, window="main"):
             return
 
 
-def scenario(home, probe, mark):
+def saved_site(home, name, mail):
+    checks = [("сайт", "ok", "200", ""), ("сертификат", "ok", "60 дн", ""), ("почта", mail, "плохо" if mail == "bad" else "ок", "почта: нет DMARC" if mail == "bad" else ""), ("домен", "ok", "200 дн", "")]
+    row = {"Name": name, "Checks": [dict(zip(("Name", "Level", "Text", "Detail"), c)) for c in checks]}
+    at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3)
+    path = home / f".local/state/tim/checks/{name}.json"
+    path.write_text(json.dumps({"fetched": at.isoformat(), "value": row}))
+
+
+def now_section(home):
+    ok("первым открыт раздел Сейчас", wait("text('h1') === 'Сейчас' && document.querySelectorAll('.tile').length === 4"))
+    ok("беда сайта из прошлой проверки", wait("$('[data-row=\"site:mail.invalid\"] .dot')?.className === 'dot bad'"), js("text('.scroll')"))
+    ok("исправный сайт не в списке", js("!$('[data-row=\"site:fine.invalid\"]')") is True)
+    ok("находка мода в общем списке", wait("text('[data-row=\"mod:good:диск\"]').includes('кончается')"), js("text('.scroll')"))
+    ok("Mac измерен", wait("v.machine.at > 0 && v.machine.diskFree > 0", 15, view))
+    click("[data-row='site:mail.invalid']")
+    ok("карточка сайта на месте", wait("text('aside').includes('нет DMARC')"), js("text('aside')"))
+    shot("now-dark")
+    shot("now-light", light=True)
+    urgent = view("v.troubles.filter(t => t.group === 0).length")
+    click("[data-act=mute]")
+    ok("скрытая беда не считается", wait(f"v.troubles.filter(t => t.group === 0).length === {urgent - 1} && v.troubles.find(t => t.id === 'site:mail.invalid').group === 2", 5, view))
+    ok("скрытое записано", "site:mail.invalid" in (home / ".local/state/tim/window/muted.json").read_text())
+    ok("скрытая внизу", wait("text('.scroll').includes('Скрытые')"))
+    click("[data-act=unmute]")
+    ok("скрытая возвращается", wait("v.troubles.find(t => t.id === 'site:mail.invalid').group === 0", 5, view))
+
+    key("Digit3", meta=True)
+    ok("сайты со временем проверки", wait("document.querySelectorAll('.row.site').length === 2 && text('footer').includes('3 ч назад')"), js("text('footer')"))
+    click("[data-row='fine.invalid']")
+    shot("sites")
+    click("[data-act=sites]")
+    ok("один сайт проверен отдельно", wait("v.sites.find(s => s.name === 'fine.invalid').group === 0 && !v.sites.some(s => s.busy)", 60, view), str(view("v.sites")))
+    ok("второй не тронут", view("v.sites.find(s => s.name === 'mail.invalid').at < Date.now() - 3600e3") is True)
+    ok("новая беда сразу в списке", view("v.troubles.some(t => t.id === 'site:fine.invalid')") is True)
+
+
+def neighbour(home, twin):
+    """Две программы на одном порту: остановка гасит только ту, что на карточке."""
+    port, pids = twin[0].port, {str(p.pid): p for p in twin}
+    row = view(f"v.ports.filter(p => p.ports.includes({port})).map(p => [p.id, p.pid, p.neighbour ?? ''])")
+    if len(row) != 1 or row[0][1] not in pids:
+        raise SystemExit(f"порт {port} держат не только пробные процессы: {row}")
+    mine = pids.pop(row[0][1])
+    other = next(iter(pids.values()))
+    ok("сосед по порту назван", str(other.pid) in row[0][2], str(row))
+    js(f"window.tim.go('ports', {json.dumps(row[0][0])})")
+    click("[data-stop]")
+    ok("вопрос говорит о соседе", wait(f"text('.ask').includes('останется') && text('.ask').includes('{mine.pid}')"), js("text('.ask')"))
+    click("[data-yes]")
+    ok("остановлен только выбранный", wait("text('#toast').startsWith('Остановлено')") and mine.poll() is not None and other.poll() is None, js("text('#toast')"))
+
+
+def scenario(home, probe, twin, mark):
+    now_section(home)
+    key("Digit2", meta=True)
     ok("порты пришли", wait(f"v.ports?.some(p => p.ports.includes({PORT})) ?? false", 20, view))
     ok("серверы из ssh config", wait("v.servers?.length === 3", 10, view))
     ok("список портов на экране", wait("document.querySelectorAll('.row.port').length > 0"))
@@ -121,21 +183,29 @@ def scenario(home, probe, mark):
     ok("обновление не сбивает выбор, прокрутку и выделение",
        js("$('.row.on').dataset.row") == row and js("$('.scroll').scrollTop") == top and js("String(getSelection()).trim()") == "shop")
 
+    # Дальше сценарий останавливает процесс по-настоящему: только свой, чужой на том же порту не трогать.
+    mine = view(f"v.ports.filter(p => p.ports.includes({PORT})).map(p => p.pid)")
+    if mine != [str(probe.pid)] or js("$('[data-stop]').dataset.stop") != f"{probe.pid}-{PORT}":
+        raise SystemExit(f"порт {PORT} держит не только пробный процесс: {mine}, дальше нельзя")
     click("[data-stop]")
     shot("stop")
     key("Escape")
     ok("отмена не останавливает", probe.poll() is None and js("!$('.box')") is True)
     click("[data-stop]")
+    if js("$('.ask .text').innerText.includes('процесс " + str(probe.pid) + "')") is not True:
+        raise SystemExit("окно спрашивает не о пробном процессе, дальше нельзя")
     click("[data-yes]")
     ok("остановлен и пропал", wait(f"!v.ports.some(p => p.ports.includes({PORT}))", 15, view) and probe.wait(5) is not None)
     ok("итог показан", wait("text('#toast').startsWith('Остановлено')"), js("text('#toast')"))
+    neighbour(home, twin)
 
-    key("Digit2", meta=True)
+    key("Digit4", meta=True)
     ok("до опроса данных нет", wait("text('.scroll').includes('Еще не опрошены') || text('.scroll').toLowerCase().includes('еще не опрошены')"))
     click("[data-refresh]")
     ok("быстрый сервер не ждет медленного", wait("v.servers.find(s => s.name === 'alpha').at > 0 && v.servers.find(s => s.name === 'beta').busy", 10, view))
     ok("недоступный помечен", wait("v.servers.find(s => s.name === 'gamma').group === 3", 20, view))
     ok("медленный дошел", wait("v.servers.find(s => s.name === 'beta').at > 0", 20, view))
+    ok("не ответивший - в замечаниях", view("v.troubles.find(t => t.id === 'server:gamma:silent')?.group") == 1)
     click("[data-row=alpha]")
     ok("карточка сервера", wait("text('aside').includes('Ubuntu')"))
     shot("servers")
@@ -157,7 +227,7 @@ def scenario(home, probe, mark):
     ok("ошибка формата названа", wait("text('.fail').includes('неизвестный блок')"), js("text('.mod')"))
     ok("зависший мод не мешает и сам гаснет", wait("v.mods.find(m => m.name === 'hang').error?.includes('не ответил') ?? false", 30, view))
     (home / ".config/tim/commands/tim-bad").unlink()
-    ok("удаленный мод пропал", wait("document.querySelectorAll('[data-go^=mod]').length === 2 && text('h1') === 'Порты'"))
+    ok("удаленный мод пропал", wait("document.querySelectorAll('[data-go^=mod]').length === 2 && text('h1') === 'Сейчас'"))
 
     tool("window_control", action="set_size", width=980, height=480)
     time.sleep(.3)
@@ -171,10 +241,13 @@ def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         home = pathlib.Path(tmp).resolve()
-        for d in ("bin", ".ssh", ".config/tim/commands", "Dev/shop"):
+        for d in ("bin", ".ssh", ".config/tim/commands", ".local/state/tim/checks", "Dev/shop"):
             (home / d).mkdir(parents=True)
         mark = home / "mark"
         (home / ".ssh/config").write_text("Host alpha\nHost beta\nHost gamma\n")
+        (home / ".config/tim/config.toml").write_text('sites = ["mail.invalid", "fine.invalid"]\n')
+        saved_site(home, "mail.invalid", "bad")
+        saved_site(home, "fine.invalid", "ok")
         files = {"bin/ssh": SSH.replace("@SAMPLE@", str(HERE.parent / "internal/srvinfo/testdata/ubuntu.txt")),
                  ".config/tim/commands/tim-good": GOOD.replace("@MARK@", str(mark)),
                  ".config/tim/commands/tim-bad": '#!/bin/sh\n# tim: title=Плохой\necho \'{"blocks":[{"chart":1}]}\'\n',
@@ -187,6 +260,11 @@ def main():
         env |= {"HOME": str(home), "PATH": f"{home}/bin:{env['PATH']}", "WAILS_MCP_PORT": str(MCP)}
         log = open(HERE / "build/check.log", "w")
         probe = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "--bind", "127.0.0.1"], cwd=home / "Dev/shop", env=env, stdout=log, stderr=log)
+        both = free_port()
+        listen = "import socket, time; s = socket.socket(socket.%s); s.bind(('%s', %d)); s.listen(); time.sleep(600)"
+        twin = [subprocess.Popen([sys.executable, "-c", listen % (family, addr, both)], cwd=home / "Dev/shop", env=env, stdout=log, stderr=log)
+                for family, addr in (("AF_INET", "127.0.0.1"), ("AF_INET6", "::1"))]
+        twin[0].port = both
         window = subprocess.Popen([HERE / "build/tim-desktop-check"], env=env, stdout=log, stderr=log)
         try:
             for _ in range(80):
@@ -196,7 +274,7 @@ def main():
                     break
                 except OSError:
                     pass
-            scenario(home, probe, mark)
+            scenario(home, probe, twin, mark)
             hang = home / ".config/tim/commands/tim-hang"
             os.utime(hang)
             running = lambda: subprocess.run(["pgrep", "-f", str(hang)], capture_output=True).returncode == 0
@@ -210,7 +288,7 @@ def main():
             time.sleep(.5)
             ok("выход гасит работающие моды", was and not running())
         finally:
-            for p in (window, probe):
+            for p in (window, probe, *twin):
                 if p.poll() is None:
                     p.terminate()
                     try:

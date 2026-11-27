@@ -35,6 +35,9 @@ type server struct {
 	MemTotal int64            `json:"memTotal"`
 	Disks    []volume         `json:"disks"`
 	Findings []report.Finding `json:"findings"`
+	News     []string         `json:"news"` // новое с прошлого раза, еще не отмеченное своим
+
+	tried int64 // когда не ответил
 }
 
 type volume struct {
@@ -62,6 +65,7 @@ func serverOf(s servers.State, at time.Time) server {
 			out.Findings = append(out.Findings, f.Finding())
 		}
 	}
+	out.News = servers.News(s.Target)
 	switch worst, _ := s.Summary(); worst {
 	case report.Bad:
 		out.Group = serverBad
@@ -84,7 +88,21 @@ func (a *desk) listServers() []servers.Server {
 		list = append(list, server{Name: t.Alias, Group: serverUnknown, Disk: -1, Memory: -1, Load: -1})
 	}
 	slices.SortFunc(list, func(x, y server) int { return strings.Compare(x.Name, y.Name) })
-	a.change(func(v *view) { v.Servers, v.ServersKnown = list, true })
+	a.change(func(v *view) {
+		for i, s := range list {
+			j := slices.IndexFunc(v.Servers, func(o server) bool { return o.Name == s.Name })
+			if j < 0 {
+				continue
+			}
+			old := v.Servers[j]
+			// Не ответивший остается таким, пока кто-нибудь не снял с него данные позже.
+			if old.Group == serverSilent && s.At <= old.tried {
+				list[i].Group, list[i].Error, list[i].tried = old.Group, old.Error, old.tried
+			}
+			list[i].Busy = old.Busy
+		}
+		v.Servers, v.ServersKnown = list, true
+	})
 	return targets
 }
 
@@ -100,16 +118,20 @@ func (a *desk) loadServers() {
 		}
 	})
 	servers.Each(targets, func(s servers.State) {
+		var fresh server
+		if s.Err == "" {
+			fresh = serverOf(s, time.Now())
+		}
 		a.change(func(v *view) {
 			i := slices.IndexFunc(v.Servers, func(o server) bool { return o.Name == s.Target })
 			if i < 0 {
 				return
 			}
 			if s.Err != "" { // прошлые данные остаются в карточке со своим временем
-				v.Servers[i].Busy, v.Servers[i].Group, v.Servers[i].Error = false, serverSilent, s.Err
+				v.Servers[i].Busy, v.Servers[i].Group, v.Servers[i].Error, v.Servers[i].tried = false, serverSilent, s.Err, now()
 				return
 			}
-			v.Servers[i] = serverOf(s, time.Now())
+			v.Servers[i] = fresh
 		})
 	})
 }

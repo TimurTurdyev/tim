@@ -1,5 +1,5 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
-import { age, esc, icon, put } from "./html.js";
+import { age, ago, esc, icon, put } from "./html.js";
 import * as views from "./views.js";
 
 /** @import { Mod, View } from "./types.js" */
@@ -9,8 +9,11 @@ const maxHits = 9;
 const inMenu = location.search === "?menu";
 
 /** @type {View} */
-let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, mods: null };
-let at = "ports";
+let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, mods: null,
+  sites: null, sitesKnown: false, troubles: null, machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
+const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
+  { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }];
+let at = "now";
 let filter = "";
 /** @type {Record<string, string | undefined>} */
 const chosen = {};
@@ -24,7 +27,7 @@ let menuHeight = 0;
 const $ = (q) => document.querySelector(q);
 /** @param {string} what @param {...string} args */
 const act = (what, ...args) => fetch(`/api/do?${new URLSearchParams([["what", what], ...args.map((a) => ["arg", a])])}`, { method: "POST" });
-const isList = () => at === "ports" || at === "servers";
+const isList = () => sections.some((s) => s.id === at);
 const openMod = () => data.mods?.find((m) => `mod:${m.name}` === at);
 
 /** Группы списка с учетом фильтра. @returns {{ title: string, ids: string[], rows: string[] }[]} */
@@ -35,6 +38,8 @@ function groups() {
     const part = list.filter((x) => x.group === i);
     return { title, ids: part.map(id), rows: part.map((x) => row(x, id(x) === on)) };
   }).filter((g) => g.ids.length);
+  if (at === "now") return split(views.troubleGroups, (data.troubles ?? []).filter((t) => `${t.title} ${t.text}`.toLowerCase().includes(q)), (t) => t.id, views.troubleRow);
+  if (at === "sites") return split(views.siteGroups, (data.sites ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, views.siteRow);
   return at === "ports"
     ? split(views.portGroups, (data.ports ?? []).filter((p) => views.portText(p).includes(q)), (p) => p.id, views.portRow)
     : split(views.serverGroups, (data.servers ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, views.serverRow);
@@ -43,11 +48,11 @@ function groups() {
 function draw() {
   if (inMenu) return drawMenu();
   const mod = openMod();
-  if (!mod && !isList()) at = "ports";
+  if (!mod && !isList()) at = "now";
   const root = $("#app"), kind = mod ? "mod" : "list";
   if (root && root.dataset.kind !== kind) {
     root.dataset.kind = kind;
-    root.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols server"></div><div class="scroll"></div><footer></footer></section>${mod ? "" : "<aside></aside>"}</main>`;
+    root.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${mod ? "" : "<aside></aside>"}</main>`;
   }
   put($("nav"), views.nav(data, at, data.mac ? "\u2318K" : "Ctrl K"));
   if (mod) drawMod(mod);
@@ -62,18 +67,43 @@ function drawMod(m) {
   put($("footer"), foot(age(m.at)));
 }
 
+/** Чем разделы отличаются друг от друга. @returns {{ note: string, cols?: string, empty: string, card: string, hint: string, foot: string, error?: string, tool?: string }} */
+function section() {
+  const servers = data.servers ?? [], sites = data.sites ?? [], id = chosen[at];
+  /** @param {{ busy: boolean, at: number }[]} list @param {string} none */
+  const state = (list, none) => {
+    const waiting = list.filter((x) => x.busy).length;
+    return waiting ? `проверяю, осталось ${waiting}` : list.some((x) => x.at) ? `данные ${ago(views.oldest(list))}` : none;
+  };
+  if (at === "now") {
+    const t = data.troubles?.find((x) => x.id === id), n = views.urgent(data).length, ready = data.machine.at && data.portsAt;
+    const busy = [...servers, ...sites].some((x) => x.busy);
+    return { note: n ? "" : ready ? "все спокойно" : "", cols: views.tiles(data), empty: ready ? "Все спокойно" : "Смотрю, что происходит...", card: t ? views.troubleCard(data, t) : "", hint: data.troubles?.length ? "Выбери строку слева" : "",
+      foot: age(Math.min(data.machine.at, data.portsAt)), error: data.portsError,
+      tool: busy ? "<button disabled>Проверяю...</button>" : views.button("Сайты и серверы", "refresh", "outside") };
+  }
+  if (at === "ports") {
+    const p = data.ports?.find((x) => x.id === id), old = views.forgotten(data).length;
+    return { note: old ? `забытых ${old}` : "забытых нет", empty: data.portsAt ? "Порты никто не слушает" : "Собираю порты...", card: p ? views.portCard(p) : "", hint: "Выбери порт слева", foot: age(data.portsAt), error: data.portsError };
+  }
+  if (at === "sites") {
+    const s = sites.find((x) => x.name === id);
+    return { note: `в порядке ${sites.filter((x) => x.group === 2).length} из ${sites.length}`, cols: sites.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
+      empty: data.sitesKnown ? 'Сайтов нет: добавь их в ~/.config/tim/config.toml - sites = ["example.com"]' : "Читаю конфиг...", card: s ? views.siteCard(s) : "", hint: sites.length ? "Выбери сайт слева" : "", foot: state(sites, "нажми, чтобы проверить") };
+  }
+  const s = servers.find((x) => x.name === id);
+  return { note: `на связи ${servers.filter((x) => x.group < 3).length} из ${servers.length}`, cols: "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>",
+    empty: data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: s ? views.serverCard(s) : "", hint: "Выбери сервер слева", foot: state(servers, "нажми, чтобы опросить") };
+}
+
 function drawList() {
-  const ports = at === "ports", servers = data.servers ?? [], old = views.forgotten(data).length;
-  const waiting = servers.filter((s) => s.busy).length;
-  const note = ports ? (old ? `забытых ${old}` : "забытых нет") : `на связи ${servers.filter((s) => s.group < 3).length} из ${servers.length}`;
-  put($("header"), `<h1>${ports ? "Порты" : "Серверы"}</h1><span class="grow dim cut">${note}</span><input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">`);
-  put($(".cols"), ports ? "" : "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>");
-  const empty = filter ? "Ничего не нашлось" : ports ? (data.portsAt ? "Порты никто не слушает" : "Собираю порты...") : data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...";
-  put($(".scroll"), groups().map((g) => `<div class="head">${g.title}<i>${g.ids.length}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${empty}</div>`);
-  const p = ports && data.ports?.find((x) => x.id === chosen.ports), s = !ports && servers.find((x) => x.name === chosen.servers);
-  put($("aside"), p ? views.portCard(p) : s ? views.serverCard(s) : `<div class="empty">${ports ? "Выбери порт слева" : "Выбери сервер слева"}</div>`);
-  const newest = Math.max(0, ...servers.map((x) => x.at));
-  put($("footer"), ports ? foot(age(data.portsAt), data.portsError) : foot(waiting ? `опрашиваю, осталось ${waiting}` : newest ? age(newest) : "нажми, чтобы опросить"));
+  const s = section(), cols = $(".cols"), title = sections.find((x) => x.id === at)?.title;
+  put($("header"), `<h1>${title}</h1><span class="grow dim cut">${s.note}</span><input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
+  if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : "server"}`;
+  put(cols, s.cols ?? "");
+  put($(".scroll"), groups().map((g) => `<div class="head">${g.title}<i>${g.ids.length}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
+  put($("aside"), s.card || `<div class="empty">${s.hint}</div>`);
+  put($("footer"), foot(s.foot, s.error));
 }
 
 /** @param {string} text @param {string} error */
@@ -94,16 +124,20 @@ function hits() {
   /** @param {string} t */
   const fits = (t) => words.every((w) => t.toLowerCase().includes(w));
   /** @type {Hit[]} */
-  const servers = (words.length ? (data.servers ?? []).filter((s) => fits(s.name)) : views.troubled(data).slice(0, 3))
+  const urgent = words.length ? [] : views.urgent(data).slice(0, 5).map((t) => ({ icon: "pulse", title: t.title, note: t.text, go: ["now", t.id] }));
+  /** @type {Hit[]} */
+  const sites = (words.length ? data.sites ?? [] : []).filter((s) => fits(s.name)).map((s) => ({ icon: "globe", title: s.name, note: (views.siteGroups[s.group] ?? "").toLowerCase(), go: ["sites", s.name] }));
+  /** @type {Hit[]} */
+  const servers = (words.length ? data.servers ?? [] : []).filter((s) => fits(s.name))
     .map((s) => ({ icon: "server", title: s.name, note: (views.serverGroups[s.group] ?? "").toLowerCase(), go: ["servers", s.name] }));
   /** @type {Hit[]} */
-  const ports = (words.length ? (data.ports ?? []).filter((p) => fits(views.portText(p))).sort((a, b) => Number(!a.why) - Number(!b.why)) : views.forgotten(data).slice(0, 5))
+  const ports = (words.length ? data.ports ?? [] : []).filter((p) => fits(views.portText(p))).sort((a, b) => Number(!a.why) - Number(!b.why))
     .map((p) => ({ icon: "plug", title: `${p.ports[0]}  ${p.project}`, note: p.why ? "забыт" : p.kind, go: ["ports", p.id] }));
   /** @type {Hit[]} */
-  const sections = [{ icon: "plug", title: "Порты", note: "раздел", go: ["ports"] }, { icon: "server", title: "Серверы", note: "раздел", go: ["servers"] },
+  const places = [...sections.map((s) => /** @type {Hit} */ ({ icon: s.icon, title: s.title, note: "раздел", go: [s.id] })),
     ...(data.mods ?? []).map((m) => /** @type {Hit} */ ({ icon: m.icon, title: m.title, note: "мод", go: [`mod:${m.name}`] }))];
-  const pages = sections.filter((h) => fits(h.title));
-  return (words.length ? [...pages, ...servers, ...ports] : [...servers, ...ports, ...pages]).slice(0, maxHits);
+  const pages = places.filter((h) => fits(h.title));
+  return (words.length ? [...pages, ...sites, ...servers, ...ports] : [...urgent, ...pages]).slice(0, maxHits);
 }
 
 function drawHits() {
@@ -121,7 +155,7 @@ function popup(html) {
 const close = () => popup("");
 
 function find() {
-  popup('<div class="box"><input id="query" placeholder="Порт, сервер, проект или мод" spellcheck="false" autocomplete="off"><div class="hits"></div></div>');
+  popup('<div class="box"><input id="query" placeholder="Порт, сайт, сервер, проект или мод" spellcheck="false" autocomplete="off"><div class="hits"></div></div>');
   search = { query: "", pos: 0 };
   drawHits();
   $("#query")?.focus();
@@ -181,7 +215,7 @@ const refresh = () => { const m = openMod(); return m ? act("mod", m.name) : act
 /** @param {string} id */
 function askStop(id) {
   const p = data.ports?.find((x) => x.id === id);
-  if (p) ask(`Остановить ${p.project}?`, `${p.container ? "Контейнер" : p.kind}, порт ${p.ports.join(", ")}${p.container ? "" : `, процесс ${p.pid}`}\n${p.command.slice(0, 200)}`, "Остановить", "danger", () => act("stop", p.id));
+  if (p) ask(`Остановить ${p.project}?`, `${p.container ? "Контейнер" : p.kind}, порт ${p.ports.join(", ")}${p.container ? "" : `, процесс ${p.pid}`}${p.neighbour ? `\nНа этом порту останется ${p.neighbour}` : ""}\n${p.command.slice(0, 200)}`, "Остановить", "danger", () => act("stop", p.id));
 }
 
 /** @param {string} where номер блока и шага: 0:1 */
@@ -236,7 +270,7 @@ document.addEventListener("keydown", (e) => {
   const command = data.mac ? e.metaKey : e.ctrlKey;
   /** @type {Record<string, (() => unknown) | undefined>} */
   const keys = command
-    ? { KeyK: () => search ? close() : find(), KeyF: () => $("#filter")?.focus(), KeyR: refresh, Digit1: () => go("ports"), Digit2: () => go("servers") }
+    ? { KeyK: () => search ? close() : find(), KeyF: () => $("#filter")?.focus(), KeyR: refresh, ...Object.fromEntries(sections.map((s, i) => [`Digit${i + 1}`, () => go(s.id)])) }
     : { ArrowUp: () => step(-1), ArrowDown: () => step(1), Escape: () => { close(); blur(); }, Enter: document.activeElement instanceof HTMLButtonElement ? undefined : confirmed ? accept : search ? () => openHit() : undefined };
   const run = keys[e.code];
   if (run) { e.preventDefault(); run(); }

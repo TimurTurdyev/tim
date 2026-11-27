@@ -13,7 +13,10 @@ import (
 	"github.com/TimurTurdyev/tim/report"
 )
 
-const stepLimit = 2 * time.Minute
+const (
+	stepLimit  = 2 * time.Minute
+	modsHidden = 10 * time.Minute
+)
 
 // mod: страница мода. После сбоя Report остается прошлым, а Error говорит, что случилось.
 type mod struct {
@@ -29,6 +32,9 @@ type mod struct {
 	ran   time.Time
 	busy  bool
 	steps []report.Next
+
+	verdict  report.Verdict
+	findings []report.Finding
 }
 
 // tickMods: новые, измененные и удаленные файлы и те моды, которым пора обновиться.
@@ -44,7 +50,8 @@ func (a *desk) tickMods(shown bool) {
 		case i < 0:
 			list, changed = append(list, &mod{Name: m.Name, Title: m.Title, Icon: m.Icon, Path: m.Path, Error: m.Problem, src: m}), true
 		case !old[i].src.Changed.Equal(m.Changed):
-			next := &mod{Name: m.Name, Title: m.Title, Icon: m.Icon, Path: m.Path, Report: old[i].Report, At: old[i].At, steps: old[i].steps, src: m}
+			next := &mod{Name: m.Name, Title: m.Title, Icon: m.Icon, Path: m.Path, Report: old[i].Report, At: old[i].At, src: m,
+				steps: old[i].steps, verdict: old[i].verdict, findings: old[i].findings}
 			list, changed = append(list, next), true
 		default:
 			list = append(list, old[i])
@@ -52,7 +59,11 @@ func (a *desk) tickMods(shown bool) {
 	}
 	var due []*mod
 	for _, m := range list {
-		if !m.busy && (m.ran.IsZero() || shown && time.Since(m.ran) >= m.src.Every) {
+		every := m.src.Every
+		if !shown { // беда из мода нужна и значку, но без окна можно пореже
+			every = max(every, modsHidden)
+		}
+		if !m.busy && (m.ran.IsZero() || time.Since(m.ran) >= every) {
 			due = append(due, m)
 		}
 	}
@@ -80,10 +91,13 @@ func (a *desk) loadMod(m *mod) {
 			m.Error = err.Error()
 			return
 		}
-		m.Report, m.At, m.steps = raw, now(), nil
+		m.Report, m.At, m.steps, m.verdict, m.findings = raw, now(), nil, r.Verdict, nil
 		for _, b := range r.Blocks {
-			if n, ok := b.(report.Next); ok {
-				m.steps = append(m.steps, n)
+			switch b := b.(type) {
+			case report.Next:
+				m.steps = append(m.steps, b)
+			case report.Findings:
+				m.findings = append(m.findings, b...)
 			}
 		}
 	})

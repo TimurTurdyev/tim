@@ -8,7 +8,7 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 body { font: 13px/1.35 -apple-system, system-ui, "Ubuntu", sans-serif; background: var(--page); color: var(--text); cursor: default; user-select: none; -webkit-user-select: none; }
 #app { height: 100%; display: grid; grid-template-columns: 190px minmax(0, 1fr); }
 button, input { font: inherit; color: inherit; }
-button { cursor: default; border: 1px solid var(--line); background: var(--soft); border-radius: 6px; height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 8px; }
+button { cursor: default; white-space: nowrap; border: 1px solid var(--line); background: var(--soft); border-radius: 6px; height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 8px; }
 button:hover { background: var(--on); } button.danger { color: var(--danger); border-color: transparent; background: color-mix(in srgb, var(--danger) 20%, transparent); }
 svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .dim { color: var(--dim); } .bad { color: var(--danger); } .warn { color: var(--amber); } .ok { color: var(--good); } .info { color: var(--accent); } .skip { color: var(--dim); }
@@ -29,12 +29,16 @@ input { width: 150px; height: 26px; padding: 0 9px; border-radius: 6px; border: 
 .row { display: grid; align-items: center; gap: 10px; height: 33px; padding: 0 10px; border-radius: 6px; font-variant-numeric: tabular-nums; } .row:hover { background: var(--soft); } .row.on { background: var(--on); }
 .port { grid-template-columns: 52px minmax(0, 1fr) 96px 84px 52px; } .port b { color: var(--accent); } .port b.warn { color: var(--amber); } .right { text-align: right; }
 .server { grid-template-columns: 7px minmax(0, 1fr) 88px 88px 88px; } .server.down { opacity: .55; } .cols { font-size: 11px; color: var(--faint); padding: 8px 18px 0; display: grid; gap: 10px; }
+.site { grid-template-columns: 7px minmax(0, 1fr) 84px 84px 72px 84px; } .site.down, .trouble.down { opacity: .55; } .trouble { grid-template-columns: 7px minmax(0, 2fr) minmax(0, 3fr); }
+.cols.tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 14px 16px 4px; color: var(--text); }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; display: grid; gap: 2px; } .tile[data-go]:hover { background: var(--on); } .tile b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.wrap { overflow-wrap: anywhere; white-space: pre-line; } button.quiet { color: var(--dim); border-color: transparent; background: none; padding: 0; } button.quiet:hover { color: var(--text); } button:disabled { opacity: .6; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 .meter { display: grid; grid-template-columns: 44px 1fr; gap: 6px; align-items: center; } .meter u { height: 5px; border-radius: 3px; background: light-dark(#1f23281a, #e4e6ea1a); overflow: hidden; } .meter u i { display: block; height: 100%; border-radius: 3px; background: currentColor; min-width: 3px; }
 .busy { opacity: .6; } .key { font-weight: 600; } .steps { display: flex; flex-wrap: wrap; gap: 8px; }
 footer { height: 28px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-top: 1px solid var(--line); font-size: 11px; color: var(--dim); }
 aside { background: var(--panel); border-left: 1px solid var(--line); padding: 18px; overflow-y: auto; height: 100vh; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; } aside > * { flex: none; max-width: 100%; }
-dl { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 5px 12px; font-variant-numeric: tabular-nums; } dt { color: var(--dim); } dd { overflow-wrap: anywhere; }
+dl { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 5px 12px; font-variant-numeric: tabular-nums; } dt { color: var(--dim); } dd { overflow-wrap: anywhere; }
 .stack { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; } .clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; flex: none; }
 .finding { display: grid; grid-template-columns: 7px minmax(0, 1fr); gap: 8px; margin-bottom: 12px; } .finding .dot { margin-top: 5px; } .finding div div { font-size: 11px; overflow-wrap: anywhere; }
 .empty { margin: auto; padding: 60px 0; color: var(--dim); align-self: center; text-align: center; }
@@ -46,9 +50,8 @@ dl { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 5px 12px; f
 .hits .row { grid-template-columns: 15px minmax(0, 1fr) auto; height: 32px; margin-bottom: 1px; } .ask { width: 440px; padding: 18px; display: flex; flex-direction: column; gap: 12px; } .ask .text { color: var(--dim); overflow-wrap: anywhere; white-space: pre-line; } .ask pre { max-height: 340px; overflow: auto; white-space: pre-wrap; }
 .ask .end { display: flex; justify-content: flex-end; gap: 8px; }
 #toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); max-width: 600px; padding: 9px 14px; border-radius: 18px; background: var(--side); border: 1px solid var(--line); box-shadow: 0 4px 16px #0004; opacity: 0; transition: opacity .15s; pointer-events: none; } #toast.on { opacity: 1; }
-#app.menu { display: block; height: auto; padding: 8px; overflow: hidden; } .menu .row { grid-template-columns: auto minmax(0, 1fr) auto; height: 31px; } .menu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+#app.menu { display: block; height: auto; padding: 8px; overflow: hidden; } .menu .row { grid-template-columns: 7px minmax(0, 2fr) minmax(0, 3fr); height: 31px; } .menu .row[data-act="open"], .menu .row[data-act="quit"] { grid-template-columns: minmax(0, 1fr) auto auto; } .menu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 footer a { display: flex; align-items: center; gap: 8px; } footer a:hover { color: var(--text); }
-.menu .row b { width: 44px; }
 /* На Mac содержимое заходит под прозрачную шапку окна, кнопки окна лежат поверх боковой панели. */
 #bar { display: none; }
 .mac #bar { display: block; position: fixed; inset: 0 0 auto; height: 36px; z-index: 1; padding: 7px 0 0 80px; font-weight: 600; color: var(--dim); --wails-draggable: drag; }

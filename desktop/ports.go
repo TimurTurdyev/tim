@@ -41,7 +41,8 @@ type port struct {
 	Dir        string `json:"dir,omitempty"`
 	Container  string `json:"container,omitempty"`
 	Image      string `json:"image,omitempty"`
-	Engine     bool   `json:"engine"` // сам Docker или OrbStack: останавливать нельзя
+	Neighbour  string `json:"neighbour,omitempty"` // чужая программа на том же порту
+	Engine     bool   `json:"engine"`              // сам Docker или OrbStack: останавливать нельзя
 
 	row machine.PortRow
 }
@@ -58,6 +59,11 @@ func portOf(r machine.PortRow) port {
 	if r.Agent != nil {
 		p.Agent, p.AgentTitle = r.Agent.Name, r.Agent.Title
 	}
+	var names []string
+	for _, n := range r.Neighbours() {
+		names = append(names, fmt.Sprintf("%s (pid %s)", filepath.Base(cmp.Or(n.Command, "чужой процесс")), n.PID))
+	}
+	p.Neighbour = strings.Join(names, ", ")
 	if r.Container != nil {
 		p.Container, p.Image = r.Container.Name, r.Container.Image
 	}
