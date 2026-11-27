@@ -174,8 +174,14 @@ func Handover(path string, args, env []string) error {
 // Capture: вывод своей команды из папки dir. Не уложилась в limit - останавливается вместе со всем,
 // что запустила: зависший sleep из скрипта не остаётся жить.
 func Capture(limit time.Duration, dir string, env []string, path string, args ...string) (string, error) {
+	return CaptureUntil(context.Background(), limit, dir, env, path, args...)
+}
+
+// CaptureUntil: Capture, который можно прервать раньше срока отменой stop.
+func CaptureUntil(stop context.Context, limit time.Duration, dir string, env []string, path string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(captures, limit)
 	defer cancel()
+	defer context.AfterFunc(stop, cancel)()
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
@@ -186,6 +192,8 @@ func Capture(limit time.Duration, dir string, env []string, path string, args ..
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
 	switch {
+	case stop.Err() != nil:
+		err = stop.Err()
 	case ctx.Err() == context.DeadlineExceeded:
 		err = fmt.Errorf("не ответил за %s", limit)
 	case err != nil && errOut.Len() > 0:
