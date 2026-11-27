@@ -1,5 +1,5 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
-import { age, ago, esc, icon, put, span } from "./html.js";
+import { age, ago, bytes, esc, icon, put, span } from "./html.js";
 import * as views from "./views.js";
 
 /** @import { Mod, Result, View } from "./types.js" */
@@ -10,9 +10,11 @@ const inMenu = location.search === "?menu";
 
 /** @type {View} */
 let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, mods: null,
-  sites: null, sitesKnown: false, troubles: null, runs: null, commands: null, machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
+  sites: null, sitesKnown: false, troubles: null, runs: null, commands: null,
+  disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
+  machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
-  { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }];
+  { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }, { id: "disk", title: "Диск", icon: "disk" }];
 let at = "now";
 let filter = "";
 /** @type {Record<string, string | undefined>} */
@@ -42,6 +44,10 @@ function groups() {
   }).filter((g) => g.ids.length);
   if (at === "now") return split(views.troubleGroups, (data.troubles ?? []).filter((t) => `${t.title} ${t.text}`.toLowerCase().includes(q)), (t) => t.id, views.troubleRow);
   if (at === "sites") return split(views.siteGroups, (data.sites ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, views.siteRow);
+  if (at === "disk") {
+    const list = data.disk.places ?? [], top = Math.max(...list.map((p) => p.size));
+    return split((data.disk.groups ?? []).map((g) => `${g.title}, ${bytes(g.total)}`), list.filter((p) => `${p.name} ${p.show ?? ""}`.toLowerCase().includes(q)), (p) => p.id, (p, on) => views.placeRow(p, on, top));
+  }
   return at === "ports"
     ? split(views.portGroups, (data.ports ?? []).filter((p) => views.portText(p).includes(q)), (p) => p.id, views.portRow)
     : split(views.serverGroups, (data.servers ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, views.serverRow);
@@ -108,6 +114,12 @@ function section() {
     return { note: `в порядке ${sites.filter((x) => x.group === 2).length} из ${sites.length}`, cols: sites.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
       empty: data.sitesKnown ? 'Сайтов нет: добавь их в ~/.config/tim/config.toml - sites = ["example.com"]' : "Читаю конфиг...", card: s ? views.siteCard(s) : "", hint: sites.length ? "Выбери сайт слева" : "", foot: state(sites, "нажми, чтобы проверить") };
   }
+  if (at === "disk") {
+    const d = data.disk, p = d.places?.find((x) => x.id === id);
+    return { note: d.size ? `свободно ${bytes(d.free)} из ${bytes(d.size)}` : "", cols: views.measuring(d), empty: !d.known ? "Читаю прошлый замер..." : d.busy ? "Первый замер идет несколько минут" : "Диск еще не меряли",
+      card: p ? views.placeCard(p) : views.diskCard(d, data.mac), hint: "", foot: d.busy ? d.at ? `прошлый замер ${ago(d.at)}` : "замера еще нет" : d.at ? `замер ${ago(d.at)}` : "нажми, чтобы померить", error: d.error,
+      tool: d.busy ? views.button("Остановить", "stop", "disk-stop") : views.button(d.at ? "Померить заново" : "Померить", "refresh", "disk") };
+  }
   const s = servers.find((x) => x.name === id);
   return { note: `на связи ${servers.filter((x) => x.group < 3).length} из ${servers.length}`, cols: "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>",
     empty: data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: s ? views.serverCard(s) : "", hint: "Выбери сервер слева", foot: state(servers, "нажми, чтобы опросить") };
@@ -116,7 +128,7 @@ function section() {
 function drawList() {
   const s = section(), cols = $(".cols"), title = sections.find((x) => x.id === at)?.title;
   put($("header"), `<h1>${title}</h1><span class="grow dim cut">${s.note}</span><input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
-  if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : "server"}`;
+  if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : at === "disk" ? "measuring" : "server"}`;
   put(cols, s.cols ?? "");
   put($(".scroll"), groups().map((g) => `<div class="head">${g.title}<i>${g.ids.length}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
   put($("aside"), s.card || `<div class="empty">${s.hint}</div>`);
@@ -166,7 +178,7 @@ function hits() {
   /** @type {Hit[]} */
   const places = [...sections.map((s) => /** @type {Hit} */ ({ icon: s.icon, title: s.title, note: "раздел", go: [s.id] })),
     ...(data.mods ?? []).map((m) => /** @type {Hit} */ ({ icon: m.icon, title: m.title, note: "мод", go: [`mod:${m.name}`] }))];
-  const pages = places.filter((h) => fits(h.title));
+  const pages = places.filter((h) => fits(`${h.title} ${h.go[0]}`));
   return (words.length ? [...commandHits(), ...pages, ...sites, ...servers, ...ports] : [...urgent, ...pages]).slice(0, maxHits);
 }
 
@@ -319,7 +331,7 @@ addEventListener("pointerdown", () => { held = true; });
 for (const name of ["pointerup", "pointercancel", "blur"]) addEventListener(name, release);
 $("#bar")?.addEventListener("dblclick", () => act("zoom"));
 setInterval(redraw, 5000);
-setInterval(() => { if (data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
+setInterval(() => { if (at === "disk" && data.disk.busy || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
 
 window.tim = { pull, open, askRun, find, go, toast, result };
 pull();

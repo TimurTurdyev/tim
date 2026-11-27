@@ -1,7 +1,7 @@
 // Разделы окна: данные на входе, разметка на выходе. Состояния здесь нет.
 import { ago, bytes, count, esc, icon, span } from "./html.js";
 
-/** @import { Block, Cell, Column, Finding, Mod, Port, Result, Run, Server, Site, Trouble, View } from "./types.js" */
+/** @import { Block, Cell, Column, Disk, Finding, Mod, Place, Port, Result, Run, Server, Site, Trouble, View } from "./types.js" */
 
 export const portGroups = ["Забытые", "Проекты и программы", "Контейнеры", "Службы системы"];
 export const serverGroups = ["Беда", "Есть замечания", "В порядке", "Не отвечают", "Еще не опрошены"];
@@ -58,7 +58,7 @@ export function nav(v, at, key) {
   return `<a class="find" data-find>${icon("search")}<span>Найти</span><small>${key}</small></a>` +
     link("now", "Сейчас", "pulse", badge(urgent(v).length, urgent(v).some((t) => t.level === "bad") ? "bad" : "warn")) +
     link("ports", "Порты", "plug", badge(forgotten(v).length, "warn")) + link("sites", "Сайты", "globe", badge((v.sites ?? []).filter((s) => s.group === 0).length, "bad")) +
-    link("servers", "Серверы", "server", badge(troubled(v).length, "bad")) +
+    link("servers", "Серверы", "server", badge(troubled(v).length, "bad")) + link("disk", "Диск", "disk", v.disk.busy ? '<i class="dot info pulse"></i>' : "") +
     ((v.runs ?? []).length ? `<p>Разборы</p>${(v.runs ?? []).slice(0, 5).map((r) => link(`run:${r.line}`, r.line.replace(" --fast", ""), "report", r.busy ? '<i class="dot info pulse"></i>' : r.error ? '<i class="dot warn"></i>' : "")).join("")}` : "") +
     `<p>Моды</p>${(v.mods ?? []).map((m) => link(`mod:${m.name}`, m.title, m.icon, lamp(m))).join("")}` +
     `<a class="end" data-act="mods" data-args="[]">${icon("folder")}<span>Папка модов</span></a>`;
@@ -68,12 +68,12 @@ export function nav(v, at, key) {
 export function tiles(v) {
   const m = v.machine, sites = v.sites ?? [], servers = v.servers ?? [], old = forgotten(v).length;
   /** @param {string} title @param {string} main @param {string} note @param {string} to */
-  const tile = (title, main, note, to) => `<div class="tile" ${to ? `data-go="${to}"` : 'data-run="status"'}><span class="dim">${title}</span><b>${main}</b><span class="dim cut">${note}</span></div>`;
+  const tile = (title, main, note, to) => `<div class="tile" ${`data-go="${to}"`}><span class="dim">${title}</span><b>${main}</b><span class="dim cut">${note}</span></div>`;
   /** @param {{ group: number, at: number }[]} list */
   const fine = (list) => `${list.filter((x) => x.group === 2).length} из ${list.length}`;
   /** @param {{ group: number, at: number, busy: boolean }[]} list @param {string} none */
   const when = (list, none) => list.some((x) => x.busy) ? "проверяю..." : list.some((x) => x.at) ? `в порядке, ${span((Date.now() - oldest(list)) / 1000)}` : none;
-  return tile(v.mac ? "Mac" : "Компьютер", m.at ? `${bytes(m.diskFree)}` : "...", m.at ? "диск, свободно" : "", "") +
+  return tile(v.mac ? "Mac" : "Компьютер", m.at ? `${bytes(m.diskFree)}` : "...", m.at ? "диск, свободно" : "", "disk") +
     tile("Порты", v.portsAt ? String(v.ports?.length ?? 0) : "...", old ? `забытых ${old}` : "забытых нет", "ports") +
     tile("Сайты", sites.length ? fine(sites) : "-", sites.length ? when(sites, "не проверены") : "нет в конфиге", "sites") +
     tile("Серверы", servers.length ? fine(servers) : "-", servers.length ? when(servers, "не опрошены") : "нет в ssh config", "servers");
@@ -135,6 +135,40 @@ export function portCard(p) {
       p.command ? button("Скопировать команду", "copy", "copy", [p.command]) : ""}${
       p.engine ? '<div class="dim small">Это сам движок контейнеров: его остановка погасила бы все сразу.</div>'
         : `<button class="danger" data-stop="${esc(p.id)}">${icon("stop")}Остановить...</button>`}</div><div class="mono sel">${esc(p.command)}</div>`;
+}
+
+/** @param {Place} p @param {boolean} on @param {number} top самое большое место */
+export const placeRow = (p, on, top) => `<div class="row place ${on ? "on" : ""}" data-row="${esc(p.id)}"><span class="cut">${esc(p.name)}</span><span class="dim cut">${
+  esc(p.show)}</span><div class="meter"><u class="info"><i style="width:${Math.round(p.size / Math.max(top, 1) * 100)}%"></i></u></div><span class="right">${bytes(p.size)}</span></div>`;
+
+/** @param {Place} p */
+export function placeCard(p) {
+  return `<div><h1 class="sel wrap">${esc(p.name)}</h1>${p.show ? `<div class="mono sel">${esc(p.show)}</div>` : ""}</div>` +
+    facts([["размер", bytes(p.size)], ...(p.touched ? [/** @type {[string, string]} */ (["менялось", ago(p.touched)])] : [])]) +
+    (p.warn ? `<div class="warn sel wrap">${esc(p.warn)}</div>` : "") + (p.hint ? `<div class="info sel wrap">${esc(p.hint)}</div>` : "") +
+    `<div class="stack">${p.show ? button("Показать папку", "folder", "place", [p.id]) + button("Скопировать путь", "copy", "copy", [p.show]) : ""}${
+      p.command ? button("Скопировать команду", "terminal", "copy", [p.command]) : ""}</div>` +
+    (p.items?.length ? `<div class="items sel">${p.items.slice(0, 20).map((x) => `<span>${esc(x.name)}${x.note ? `<div class="dim small">${esc(x.note)}</div>` : ""}</span><span class="dim right">${bytes(x.size)}</span>`).join("")}</div>${p.items.length > 20 ? `<div class="dim">и еще ${p.items.length - 20}</div>` : ""}` : "");
+}
+
+/** Ход замера. Папки разного веса, поэтому счет папок и время, а не проценты. @param {Disk} d */
+export function measuring(d) {
+  if (!d.busy) return "";
+  const s = d.step, gone = span((Date.now() - d.started) / 1000);
+  return `<div class="cut">${s.total && s.done === s.total ? "Свожу итог" : s.total ? `${s.where === "~" ? "Домашняя папка" : esc(s.where)}: ${s.done} из ${s.total}` : "Начинаю замер"}</div><div class="meter wide"><u class="info"><i class="pulse" style="width:${
+    s.total ? Math.round(s.done / s.total * 100) : 0}%"></i></u></div><div class="dim right">идет ${gone}${d.took ? `, прошлый занял ${span(d.took)}` : ""}</div>`;
+}
+
+/** Правая часть, пока место не выбрано. @param {Disk} d @param {boolean} mac */
+export function diskCard(d, mac) {
+  // Свои папки важнее служебных из Library, которых всегда десятки.
+  const inside = (/** @type {string} */ x) => Number(x.startsWith("~/Library/")), without = [...d.without ?? []].sort((a, b) => inside(a) - inside(b)), shown = 6;
+  return (d.size ? facts([["свободно", `${bytes(d.free)} из ${bytes(d.size)}`], ...(d.system ? [/** @type {[string, string]} */ (["система", bytes(d.system)])] : [])]) : "") +
+    (without.length ? `<div class="warn sel">Без прав не прочитано, в размерах этого нет:<div class="mono">${without.slice(0, shown).map(esc).join("<br>")}${without.length > shown ? `<br>и еще ${without.length - shown}` : ""}</div></div>${
+      mac ? button("Дать доступ к диску", "disk", "access") + '<div class="dim small">Включи tim в списке, выйди из него и открой снова.</div>' : ""}` : "") +
+    (d.notes ?? []).map((n) => `<div class="warn sel wrap">${esc(n)}</div>`).join("") +
+    `<div class="dim">Окно само ничего не удаляет. Убрать лишнее в Корзину: tim disk.</div>${button("Скопировать tim disk", "terminal", "copy", ["tim disk"])}` +
+    (mac && !d.at ? '<div class="dim small">Во время замера macOS спросит доступ к папкам: без него их размер не узнать.</div>' : "");
 }
 
 /** @param {Server} s */

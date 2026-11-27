@@ -43,6 +43,7 @@ type view struct {
 	Machine      mac       `json:"machine"`
 	Troubles     []trouble `json:"troubles"`
 	Runs         []*run    `json:"runs"`
+	Disk         diskView  `json:"disk"`
 	Commands     []reader  `json:"commands"`
 
 	domainNews []report.Finding
@@ -58,6 +59,9 @@ type desk struct {
 
 	muted      map[string]string // скрытые беды: что именно было не так
 	mutedDirty bool
+
+	diskMu    sync.Mutex
+	diskSaved time.Time // когда записан показанный замер
 
 	portsBusy, serversBusy, macBusy atomic.Bool
 
@@ -181,6 +185,14 @@ func (a *desk) do(what string, args []string) {
 		a.loadSites(arg)
 	case "run":
 		a.runLine(arg, args[1] == "sure")
+	case "disk":
+		a.measureDisk()
+	case "disk-stop":
+		a.stopMeasure()
+	case "place":
+		a.showPlace(arg)
+	case "access":
+		a.askAccess()
 	case "halt":
 		a.stopRun(arg)
 	case "mute":

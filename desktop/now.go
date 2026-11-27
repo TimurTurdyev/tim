@@ -287,6 +287,7 @@ func (a *desk) follow() {
 	for {
 		a.listSites()
 		a.listServers()
+		a.listDisk()
 		time.Sleep(savedTick)
 	}
 }

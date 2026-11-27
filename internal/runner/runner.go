@@ -179,6 +179,13 @@ func Capture(limit time.Duration, dir string, env []string, path string, args ..
 
 // CaptureUntil: Capture, который можно прервать раньше срока отменой stop.
 func CaptureUntil(stop context.Context, limit time.Duration, dir string, env []string, path string, args ...string) (string, error) {
+	var out bytes.Buffer
+	err := StreamUntil(stop, limit, dir, env, &out, path, args...)
+	return out.String(), err
+}
+
+// StreamUntil: CaptureUntil, который отдаёт вывод в out по мере появления.
+func StreamUntil(stop context.Context, limit time.Duration, dir string, env []string, out io.Writer, path string, args ...string) error {
 	ctx, cancel := context.WithTimeout(captures, limit)
 	defer cancel()
 	defer context.AfterFunc(stop, cancel)()
@@ -188,8 +195,8 @@ func CaptureUntil(stop context.Context, limit time.Duration, dir string, env []s
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
-	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
+	var errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = out, &errOut
 	err := cmd.Run()
 	switch {
 	case stop.Err() != nil:
@@ -199,7 +206,7 @@ func CaptureUntil(stop context.Context, limit time.Duration, dir string, env []s
 	case err != nil && errOut.Len() > 0:
 		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(errOut.String()))
 	}
-	return out.String(), err
+	return err
 }
 
 // Stream запускает команду со своими stdin и stdout; note дописывается к строке dry-run (например "> файл").

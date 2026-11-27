@@ -25,6 +25,12 @@ case "$*" in *-G*) printf 'hostname %s.invalid\\nport 22\\nuser deploy\\n' "$hos
 case "$host" in beta) sleep 3;; gamma) exit 255;; esac
 cat "@SAMPLE@"
 """
+DU = """#!/bin/sh
+# Подставной du: каждая папка весит 2 GB, а с файлом slow замер не кончается.
+for last; do :; done
+[ -e "$HOME/slow" ] && exec sleep 97
+printf '2097152\\t%s\\n' "$last"
+"""
 GOOD = """#!/bin/sh
 # tim: title="Пробный мод" every=5s icon=box
 cat <<J
@@ -183,6 +189,35 @@ def run_section(home):
     ok("ошибка команды словами", wait("text('h1') === 'cert mail.invalid' && text('.fail').length > 20", 15), js("text('.mod')"))
 
 
+def disk_section(home):
+    """Замер с подставным du: настоящий диск не читается."""
+    key("Digit5", meta=True)
+    ok("без замера сказано, что делать", wait("text('h1') === 'Диск' && text('.scroll').includes('еще не меряли')"), js("text('.scroll')"))
+    click("header [data-act=disk]")
+    ok("замер закончен, места на экране", wait("!v.disk.busy && v.disk.at > 0", 60, view) and wait("!!$('.row.place')"), str(view("v.disk"))[:300])
+    ok("закрытая папка названа", view("v.disk.without") == ["~/Closed"], str(view("v.disk.without")))
+    ok("своя папка среди мест", wait("[...document.querySelectorAll('.row.place')].some(r => r.innerText.includes('~/Dev/shop'))"), js("text('.scroll')")[:300])
+    before = view("v.disk.at")
+    shot("disk")
+    js("[...document.querySelectorAll('.row.place')].find(r => r.innerText.includes('~/Dev/shop')).click() ?? 1")
+    ok("карточка места", wait("text('aside').includes('2.0 GB') && !!$('aside [data-act=place]')"), js("text('aside')"))
+    (home / "slow").touch()
+    running = lambda: subprocess.run(["pgrep", "-f", "^sleep 97$"], capture_output=True).returncode == 0
+    click("header [data-act=disk]")
+    ok("ход замера виден", wait("text('.measuring').includes('идет')") and wait("!!$('[data-act=disk-stop]')"), js("text('.cols')"))
+    ok("прошлые места на экране во время замера", js("!!$('.row.place')") is True)
+    for _ in range(30):
+        if running():
+            break
+        time.sleep(.1)
+    was = running()
+    shot("disk-busy")
+    click("[data-act=disk-stop]")
+    ok("остановка гасит и du", wait("!v.disk.busy", 5, view) and was and not running(), str(was))
+    ok("прошлый замер цел", view("v.disk.at") == before and wait("text('footer').includes('остановлен')"), js("text('footer')"))
+    (home / "slow").unlink()
+
+
 def scenario(home, probe, twin, mark):
     now_section(home)
     key("Digit2", meta=True)
@@ -238,6 +273,7 @@ def scenario(home, probe, twin, mark):
     shot("servers")
 
     run_section(home)
+    disk_section(home)
     ok("моды в меню", wait("document.querySelectorAll('[data-go^=mod]').length === 3"))
     click("[data-go='mod:good']")
     ok("отчет мода", wait("text('.mod').includes('5.0 GB') && text('.mod').includes('<b>второй</b>')"), js("text('.mod')"))
@@ -276,7 +312,8 @@ def main():
         (home / ".config/tim/config.toml").write_text('sites = ["mail.invalid", "fine.invalid"]\n')
         saved_site(home, "mail.invalid", "bad")
         saved_site(home, "fine.invalid", "ok")
-        files = {"bin/ssh": SSH.replace("@SAMPLE@", str(HERE.parent / "internal/srvinfo/testdata/ubuntu.txt")),
+        (home / "Closed").mkdir(mode=0)
+        files = {"bin/du": DU, "bin/ssh": SSH.replace("@SAMPLE@", str(HERE.parent / "internal/srvinfo/testdata/ubuntu.txt")),
                  ".config/tim/commands/tim-good": GOOD.replace("@MARK@", str(mark)),
                  ".config/tim/commands/tim-bad": '#!/bin/sh\n# tim: title=Плохой\necho \'{"blocks":[{"chart":1}]}\'\n',
                  ".config/tim/commands/tim-hang": "#!/bin/sh\n# tim: title=Зависший\nsleep 100\n"}

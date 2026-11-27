@@ -29,11 +29,21 @@ export interface Mod { name: string; title: string; icon: string; path: string; 
 export interface Run { line: string; busy: boolean; started: number; at: number; error?: string }
 export interface Result { report?: Report; text?: string }
 export interface Command { name: string; hint: string; arg?: string }
+export interface Place {
+  id: string; group: number; name: string; show?: string; size: number; hint?: string; warn?: string; command?: string;
+  touched?: number; items?: { name: string; note?: string; size: number }[];
+}
+export interface Disk {
+  known: boolean; at: number; took: number; size: number; free: number; system: number;
+  groups: { title: string; total: number }[] | null; places: Place[] | null; notes: string[] | null; without: string[] | null;
+  busy: boolean; started: number; step: { where: string; done: number; total: number }; error?: string;
+}
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
   servers: Server[] | null; serversKnown: boolean; mods: Mod[] | null;
   sites: Site[] | null; sitesKnown: boolean; troubles: Trouble[] | null;
   runs: Run[] | null; commands: Command[] | null;
+  disk: Disk;
   machine: { at: number; disk: number; diskFree: number; memFree: number };
 }
 

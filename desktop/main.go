@@ -40,6 +40,10 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == measureWord {
+		measure(os.Stdout)
+		return
+	}
 	runner.NoInput = true
 	cfg, err := config.Load()
 	if err != nil {

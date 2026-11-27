@@ -32,6 +32,9 @@ input { width: 150px; height: 26px; padding: 0 9px; border-radius: 6px; border: 
 .site { grid-template-columns: 7px minmax(0, 1fr) 84px 84px 72px 84px; } .site.down, .trouble.down { opacity: .55; } .trouble { grid-template-columns: 7px minmax(0, 2fr) minmax(0, 3fr); }
 .cols.tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 14px 16px 4px; color: var(--text); }
 .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; display: grid; gap: 2px; } .tile[data-go]:hover { background: var(--on); } .tile b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.place { grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) 70px 64px; } .place .meter, .meter.wide { grid-template-columns: 1fr; }
+.cols.measuring:not(:empty) { grid-template-columns: minmax(0, 1fr) 160px auto; align-items: center; padding: 10px 18px 6px; color: var(--text); font-variant-numeric: tabular-nums; }
+.items { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; width: 100%; font-variant-numeric: tabular-nums; } .items span { overflow-wrap: anywhere; }
 .wrap { overflow-wrap: anywhere; white-space: pre-line; } button.quiet { color: var(--dim); border-color: transparent; background: none; padding: 0; } button.quiet:hover { color: var(--text); } button:disabled { opacity: .6; }
 .finding button { margin-top: 6px; height: 24px; font-size: 11px; max-width: 100%; overflow: hidden; } .out { font: 12px/1.45 ui-monospace, Menlo, "Ubuntu Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mod dl { grid-template-columns: fit-content(200px) minmax(0, 1fr); column-gap: 18px; }
