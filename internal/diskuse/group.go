@@ -158,12 +158,15 @@ func Copies(tree Tree, home string) []Row {
 		name  string
 		spots []Spot
 	}
-	var sets []set
+	var alike, sets []set
 	for name, list := range byName {
 		for _, same := range sameSize(outermost(list)) {
-			for _, twins := range sameFiles(same) {
-				sets = append(sets, set{name, twins})
-			}
+			alike = append(alike, set{name, same})
+		}
+	}
+	for i, found := range par.Map(alike, par.Limit, func(s set) [][]Spot { return sameFiles(s.spots) }) {
+		for _, twins := range found {
+			sets = append(sets, set{alike[i].name, twins})
 		}
 	}
 	// Крупные первыми: копия целой папки важнее совпадений внутри неё.
@@ -242,8 +245,9 @@ func sameFiles(list []Spot) [][]Spot {
 	}
 	byPrint := map[string][]Spot{}
 	var order []string
-	for _, s := range list {
-		fp := fingerprint(s.Path)
+	prints := par.Map(list, par.Limit, func(s Spot) string { return fingerprint(s.Path) })
+	for i, s := range list {
+		fp := prints[i]
 		if _, ok := byPrint[fp]; !ok {
 			order = append(order, fp)
 		}

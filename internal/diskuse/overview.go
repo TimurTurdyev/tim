@@ -10,10 +10,14 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/TimurTurdyev/tim/internal/par"
 	"github.com/TimurTurdyev/tim/internal/runner"
 )
+
+// slowDir: сколько ждать du на папке, прежде чем разрезать её.
+const slowDir = 3 * time.Second
 
 // apart: папки внутри цельного места, которые показываются отдельно, - базы brew services не программы.
 var apart = []string{"/opt/homebrew/var", "/usr/local/var", "/home/linuxbrew/.linuxbrew/var"}
@@ -22,8 +26,8 @@ var apart = []string{"/opt/homebrew/var", "/usr/local/var", "/home/linuxbrew/.li
 type Tree map[string]int64
 
 // Measure: размеры папок под root до глубины depth. Один du на всё дерево идёт минуту и больше,
-// поэтому дерево режется по второму уровню и меряется параллельно; файлы первых двух уровней
-// считаются сами. На другие диски (-x) и в skip не заходит. progress получает сделано и всего.
+// поэтому дерево режется по второму уровню и меряется параллельно, а папка, на которой du застрял,
+// режется дальше; файлы выше разрезов считаются сами. На другие диски (-x) и в skip не заходит. progress получает сделано и всего.
 func Measure(root string, depth int, skip map[string]bool, progress func(done, total int)) Tree {
 	t := Tree{}
 	rootDev, _ := device(root)
@@ -63,37 +67,88 @@ func Measure(root string, depth int, skip map[string]bool, progress func(done, t
 			parents[p1] = append(parents[p1], p2)
 		}
 	}
-	var mu sync.Mutex
-	g := par.NewGroup(par.Limit)
-	done := 0
-	for _, p := range tasks {
-		g.Go(func() {
-			// du без прав на часть подпапок пишет ошибки, но итоги печатает - их и берём.
-			out, _ := runner.OutputWithin(0, "du", "-xk", "-d", strconv.Itoa(max(depth-2, 0)), p)
-			got := ParseDuAbs(out)
-			mu.Lock()
-			for k, v := range got {
-				t[k] = v
+	var (
+		mu    sync.Mutex
+		wg    sync.WaitGroup
+		slots = make(chan struct{}, par.Limit)
+		done  int
+		total = len(tasks)
+		cut   []string // разрезанные по ходу папки
+		size  func(p string, level int)
+	)
+	size = func(p string, level int) {
+		defer wg.Done()
+		slots <- struct{}{}
+		defer func() { <-slots }()
+		limit := time.Duration(0)
+		if level < depth && divisible(root, p) {
+			limit = slowDir
+		}
+		// du без прав на часть подпапок пишет ошибки, но итоги печатает - их и берём.
+		began := time.Now()
+		out, _ := runner.OutputWithin(limit, "du", "-xk", "-d", strconv.Itoa(max(depth-level, 0)), p)
+		if limit > 0 && time.Since(began) >= limit {
+			if list, err := os.ReadDir(p); err == nil {
+				mu.Lock()
+				defer mu.Unlock()
+				cut = append(cut, p)
+				total--
+				for _, e := range list {
+					kid := filepath.Join(p, e.Name())
+					if !e.IsDir() {
+						loose[p] += blocks(e)
+						continue
+					}
+					if dev, ok := device(kid); skip[kid] || ok && dev != rootDev {
+						continue
+					}
+					parents[p] = append(parents[p], kid)
+					total++
+					wg.Add(1)
+					go size(kid, level+1)
+				}
+				return
 			}
-			done++
-			if progress != nil {
-				progress(done, len(tasks))
-			}
-			mu.Unlock()
-		})
-	}
-	g.Wait()
-	for _, p1 := range parents[root] {
-		t[p1] = loose[p1]
-		for _, p2 := range parents[p1] {
-			t[p1] += t[p2]
+			out, _ = runner.OutputWithin(0, "du", "-xk", "-d", strconv.Itoa(max(depth-level, 0)), p)
+		}
+		got := ParseDuAbs(out)
+		mu.Lock()
+		defer mu.Unlock()
+		for k, v := range got {
+			t[k] = v
+		}
+		done++
+		if progress != nil {
+			progress(done, total)
 		}
 	}
-	t[root] = loose[root]
-	for _, p1 := range parents[root] {
-		t[root] += t[p1]
+	wg.Add(len(tasks))
+	for _, p := range tasks {
+		go size(p, 2)
 	}
+	wg.Wait()
+	sum := func(dir string) {
+		t[dir] = loose[dir]
+		for _, p := range parents[dir] {
+			t[dir] += t[p]
+		}
+	}
+	// Папка попадает в список раньше своих частей, поэтому складывать с конца.
+	for _, p := range slices.Backward(cut) {
+		sum(p)
+	}
+	for _, p := range parents[root] {
+		sum(p)
+	}
+	sum(root)
 	return t
+}
+
+// divisible: можно ли резать папку. В кэшах, данных программ и пакетах много жёстких ссылок: одному du
+// они один файл, а в разных частях посчитались бы несколько раз.
+func divisible(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && !strings.HasPrefix(rel, ".") && !strings.HasPrefix(rel, "Library/") && filepath.Base(p) != "node_modules" && filepath.Ext(p) != ".app"
 }
 
 // blocks: место на диске, а не длина файла - как считают du и df.

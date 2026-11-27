@@ -2,6 +2,8 @@ package diskuse
 
 import (
 	"cmp"
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -31,6 +33,9 @@ type measured struct {
 	Roots []string `json:"roots"`
 	Tree  Tree     `json:"tree"`
 	Avail int64    `json:"avail,omitempty"`
+	// Denied: папки, которые система не дала прочитать. У окна и терминала права разные.
+	Denied []string `json:"denied,omitempty"`
+	Took   float64  `json:"took,omitempty"` // секунды
 }
 
 // Row: строка обзора - место или группа мест (игры, виртуалки) с разбивкой.
@@ -88,11 +93,12 @@ func CachePath() string { return paths.State("disk-map.json") }
 // Map: дерево размеров. Свежий замер домашней папки идёт десятки секунд, поэтому
 // результат живёт 15 минут: сразу после краткого обзора --all не пересчитывает заново.
 func Map(roots []string, fresh bool, progress func(done, total int, root string)) (Tree, time.Time) {
-	if c, ok := cache.Load[measured](CachePath()); ok && !fresh && c.Fresh(15*time.Minute) && coveredBy(c.Value.Roots, roots) && !moved(c.Value.Avail) {
+	if c, ok := cache.Load[measured](CachePath()); ok && !fresh && c.Fresh(15*time.Minute) && coveredBy(c.Value.Roots, roots) && !moved(c.Value.Avail) &&
+		!slices.ContainsFunc(c.Value.Denied, func(p string) bool { return !denied(p) }) {
 		return c.Value.Tree, c.Fetched
 	}
 	skip := map[string]bool{"/proc": true, "/sys": true, "/dev": true, "/run": true}
-	t := Tree{}
+	t, started := Tree{}, time.Now()
 	for _, r := range roots {
 		for k, v := range Measure(r, 8, skip, func(done, total int) {
 			if progress != nil {
@@ -104,8 +110,60 @@ func Map(roots []string, fresh bool, progress func(done, total int, root string)
 	}
 	t.unclone(roots, paths.Home())
 	pruned := t.Prune(50 << 20)
-	_ = cache.Store(CachePath(), measured{Roots: roots, Tree: pruned, Avail: avail()}, 0o600)
+	_ = cache.Store(CachePath(), measured{Roots: roots, Tree: pruned, Avail: avail(), Denied: deniedIn(roots, skip), Took: time.Since(started).Seconds()}, 0o600)
 	return pruned, time.Now()
+}
+
+// Last: последний замер всего диска, сколько бы ему ни было.
+type Last struct {
+	Tree   Tree
+	At     time.Time
+	Denied []string
+	Took   time.Duration
+}
+
+func LastMap() (Last, bool) {
+	c, ok := cache.Load[measured](CachePath())
+	if !ok || !coveredBy(c.Value.Roots, DefaultRoots()) {
+		return Last{}, false
+	}
+	return Last{Tree: c.Value.Tree, At: c.Fetched, Denied: c.Value.Denied, Took: time.Duration(c.Value.Took * float64(time.Second))}, true
+}
+
+func denied(dir string) bool {
+	f, err := os.Open(dir)
+	if err == nil {
+		_ = f.Close()
+	}
+	return errors.Is(err, fs.ErrPermission)
+}
+
+// deniedIn: закрытые папки первых двух уровней; глубже закрытое слишком мелко, чтобы о нем говорить.
+func deniedIn(roots []string, skip map[string]bool) []string {
+	var out []string
+	var look func(dir string, depth int)
+	look = func(dir string, depth int) {
+		if skip[dir] {
+			return
+		}
+		if denied(dir) {
+			out = append(out, dir)
+			return
+		}
+		if depth == 0 {
+			return
+		}
+		list, _ := os.ReadDir(dir)
+		for _, e := range list {
+			if e.IsDir() {
+				look(filepath.Join(dir, e.Name()), depth-1)
+			}
+		}
+	}
+	for _, r := range roots {
+		look(r, 2)
+	}
+	return out
 }
 
 // moved: свободное место с замера сдвинулось больше чем на 2 GB - что-то удалили или скачали мимо tim,
