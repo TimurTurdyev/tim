@@ -14,6 +14,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"github.com/TimurTurdyev/tim/cmd"
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/paths"
@@ -33,6 +34,12 @@ var (
 
 func main() {
 	environment()
+	if len(os.Args) > 1 && os.Args[1] == runWord {
+		if err := cmd.ExecuteFor(os.Args[2:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	runner.NoInput = true
 	cfg, err := config.Load()
 	if err != nil {
@@ -40,7 +47,7 @@ func main() {
 		cfg = config.Default()
 	}
 	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted()}
-	a.view.Mac, a.view.started = isMac, now()
+	a.view.Mac, a.view.started, a.view.Commands = isMac, now(), readers
 
 	files, err := fs.Sub(pages, "ui")
 	if err != nil {

@@ -26,17 +26,21 @@ export interface Block {
 }
 export interface Report { title?: string; verdict?: { level?: Level; text?: string }; blocks?: Block[] }
 export interface Mod { name: string; title: string; icon: string; path: string; report?: Report; error?: string; at: number }
+export interface Run { line: string; busy: boolean; started: number; at: number; error?: string }
+export interface Result { report?: Report; text?: string }
+export interface Command { name: string; hint: string; arg?: string }
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
   servers: Server[] | null; serversKnown: boolean; mods: Mod[] | null;
   sites: Site[] | null; sitesKnown: boolean; troubles: Trouble[] | null;
+  runs: Run[] | null; commands: Command[] | null;
   machine: { at: number; disk: number; diskFree: number; memFree: number };
 }
 
 declare global {
   interface Window {
     tim?: {
-      pull(): Promise<void>; find(): void; go(section: string, id?: string): void;
+      pull(): Promise<void>; open(section: string): Promise<void>; askRun(line: string): void; find(): void; go(section: string, id?: string): void;
       toast(text: string): void; result(title: string, text: string): void;
     };
   }

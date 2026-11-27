@@ -42,6 +42,8 @@ type view struct {
 	SitesKnown   bool      `json:"sitesKnown"` // список из конфига прочитан
 	Machine      mac       `json:"machine"`
 	Troubles     []trouble `json:"troubles"`
+	Runs         []*run    `json:"runs"`
+	Commands     []reader  `json:"commands"`
 
 	domainNews []report.Finding
 	started    int64
@@ -150,6 +152,7 @@ func (a *desk) api(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(b)
 	})
+	mux.HandleFunc("GET /api/run", a.runResult)
 	mux.HandleFunc("POST /api/do", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		go a.do(q.Get("what"), q["arg"])
@@ -176,6 +179,10 @@ func (a *desk) do(what string, args []string) {
 		a.loadServers()
 	case "sites":
 		a.loadSites(arg)
+	case "run":
+		a.runLine(arg, args[1] == "sure")
+	case "halt":
+		a.stopRun(arg)
 	case "mute":
 		a.mute(arg, true)
 	case "unmute":

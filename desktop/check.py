@@ -156,6 +156,33 @@ def neighbour(home, twin):
     ok("остановлен только выбранный", wait("text('#toast').startsWith('Остановлено')") and mine.poll() is not None and other.poll() is None, js("text('#toast')"))
 
 
+def run_section(home):
+    """Разборы без сети: подставной ssh, свои порты и домен .invalid."""
+    key("KeyK", meta=True)
+    js("($('#query').value = 'server al', $('#query').dispatchEvent(new Event('input', {bubbles: true})))")
+    js("($('#query').value = 'server alpha', $('#query').dispatchEvent(new Event('input', {bubbles: true})))")
+    ok("команда в поиске", wait("text('[data-hit]').startsWith('server alpha')"), js("text('.hits')"))
+    key("Enter")
+    ok("разбор открыт и пришел", wait("text('h1') === 'server alpha' && text('.mod').length > 200", 20), js("text('.mod')"))
+    ok("разбор в меню слева", js("!!$('[data-go=\"run:server alpha\"]')") is True)
+    shot("run")
+    js("window.tim.go('servers', 'beta')")
+    js("fetch('/api/do?' + new URLSearchParams([['what', 'run'], ['arg', 'server beta']]), {method: 'POST'}) && 1")
+    ok("долгий разбор видно", wait("text('h1') === 'server beta' && text('footer').includes('выполняю')", 5), js("text('footer')"))
+    click("[data-act=halt]")
+    ok("разбор остановлен", wait("text('.fail').includes('Остановлено')", 5), js("text('.mod')"))
+    js("fetch('/api/do?' + new URLSearchParams([['what', 'run'], ['arg', 'mod new probe']]), {method: 'POST'}) && 1")
+    ok("меняющая команда спрашивает", wait("text('.ask').includes('tim mod new probe')", 5), js("text('#over')"))
+    shot("run-ask")
+    key("Escape")
+    time.sleep(.5)
+    ok("без согласия не выполнена", not (home / ".config/tim/commands/tim-probe").exists())
+    js("window.tim.go('sites', 'mail.invalid')")
+    ok("разборы в карточке сайта", js("[...document.querySelectorAll('aside [data-run]')].map(b => b.dataset.run).includes('mail mail.invalid')") is True)
+    click("aside [data-run='cert mail.invalid']")
+    ok("ошибка команды словами", wait("text('h1') === 'cert mail.invalid' && text('.fail').length > 20", 15), js("text('.mod')"))
+
+
 def scenario(home, probe, twin, mark):
     now_section(home)
     key("Digit2", meta=True)
@@ -210,6 +237,7 @@ def scenario(home, probe, twin, mark):
     ok("карточка сервера", wait("text('aside').includes('Ubuntu')"))
     shot("servers")
 
+    run_section(home)
     ok("моды в меню", wait("document.querySelectorAll('[data-go^=mod]').length === 3"))
     click("[data-go='mod:good']")
     ok("отчет мода", wait("text('.mod').includes('5.0 GB') && text('.mod').includes('<b>второй</b>')"), js("text('.mod')"))

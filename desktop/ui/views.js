@@ -1,7 +1,7 @@
 // Разделы окна: данные на входе, разметка на выходе. Состояния здесь нет.
 import { ago, bytes, count, esc, icon, span } from "./html.js";
 
-/** @import { Block, Cell, Column, Finding, Mod, Port, Server, Site, Trouble, View } from "./types.js" */
+/** @import { Block, Cell, Column, Finding, Mod, Port, Result, Run, Server, Site, Trouble, View } from "./types.js" */
 
 export const portGroups = ["Забытые", "Проекты и программы", "Контейнеры", "Службы системы"];
 export const serverGroups = ["Беда", "Есть замечания", "В порядке", "Не отвечают", "Еще не опрошены"];
@@ -28,12 +28,21 @@ export const portText = (p) => `${p.project} ${p.kind} ${p.ports.join(" ")} ${p.
 export const button = (label, ic, what, args = [], cls = "") =>
   `<button class="${cls}" data-act="${what}" data-args="${esc(JSON.stringify(args.map(String)))}">${ic && icon(ic)}${esc(label)}</button>`;
 
+/** Кнопка разбора: команда tim выполняется, отчет открывается в окне. @param {string} label @param {string} line */
+export const runButton = (label, line, ic = "report") => `<button data-run="${esc(line)}" title="tim ${esc(line)}">${icon(ic)}${esc(label)}</button>`;
+
+/** Команда tim из подсказки. С местом, которое надо заполнить самому (<алиас>), кнопкой не станет. @param {string | undefined} text */
+export function commandIn(text) {
+  const m = /(?:^|[\s:-])tim ((?:[a-z][a-z0-9-]*)(?: [^\s\u0400-\u04ff;,()<>|&$`"']+)*)( <)?/.exec(text ?? "");
+  return m && !m[2] ? m[1] ?? "" : "";
+}
+
 /** @param {[string, unknown, string?][]} list */
 const facts = (list) => `<dl class="sel">${list.map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="${c ?? ""}">${esc(v)}</dd>`).join("")}</dl>`;
 
 /** @param {Finding[]} list */
 const findings = (list) => `<div class="sel">${list.map((f) => `<div class="finding"><i class="dot ${f.level ?? "info"}"></i><div>${esc(f.area ? `${f.area}: ${f.text}` : f.text)}${
-  f.why ? `<div class="dim">${esc(f.why)}</div>` : ""}${f.fix ? `<div class="info">${esc(f.fix)}</div>` : ""}</div></div>`).join("")}</div>`;
+  f.why ? `<div class="dim">${esc(f.why)}</div>` : ""}${f.fix ? `<div class="info">${esc(f.fix)}</div>` : ""}${commandIn(f.fix) ? runButton(`tim ${commandIn(f.fix)}`, commandIn(f.fix)) : ""}</div></div>`).join("")}</div>`;
 
 /** @param {View} v @param {string} at @param {string} key */
 export function nav(v, at, key) {
@@ -50,6 +59,7 @@ export function nav(v, at, key) {
     link("now", "Сейчас", "pulse", badge(urgent(v).length, urgent(v).some((t) => t.level === "bad") ? "bad" : "warn")) +
     link("ports", "Порты", "plug", badge(forgotten(v).length, "warn")) + link("sites", "Сайты", "globe", badge((v.sites ?? []).filter((s) => s.group === 0).length, "bad")) +
     link("servers", "Серверы", "server", badge(troubled(v).length, "bad")) +
+    ((v.runs ?? []).length ? `<p>Разборы</p>${(v.runs ?? []).slice(0, 5).map((r) => link(`run:${r.line}`, r.line.replace(" --fast", ""), "report", r.busy ? '<i class="dot info pulse"></i>' : r.error ? '<i class="dot warn"></i>' : "")).join("")}` : "") +
     `<p>Моды</p>${(v.mods ?? []).map((m) => link(`mod:${m.name}`, m.title, m.icon, lamp(m))).join("")}` +
     `<a class="end" data-act="mods" data-args="[]">${icon("folder")}<span>Папка модов</span></a>`;
 }
@@ -58,7 +68,7 @@ export function nav(v, at, key) {
 export function tiles(v) {
   const m = v.machine, sites = v.sites ?? [], servers = v.servers ?? [], old = forgotten(v).length;
   /** @param {string} title @param {string} main @param {string} note @param {string} to */
-  const tile = (title, main, note, to) => `<div class="tile" ${to && `data-go="${to}"`}><span class="dim">${title}</span><b>${main}</b><span class="dim cut">${note}</span></div>`;
+  const tile = (title, main, note, to) => `<div class="tile" ${to ? `data-go="${to}"` : 'data-run="status"'}><span class="dim">${title}</span><b>${main}</b><span class="dim cut">${note}</span></div>`;
   /** @param {{ group: number, at: number }[]} list */
   const fine = (list) => `${list.filter((x) => x.group === 2).length} из ${list.length}`;
   /** @param {{ group: number, at: number, busy: boolean }[]} list @param {string} none */
@@ -78,7 +88,7 @@ export function troubleCard(v, t) {
   const port = v.ports?.find((x) => x.id === t.ref), site = v.sites?.find((x) => x.name === t.ref), server = v.servers?.find((x) => x.name === t.ref);
   const body = t.from === "ports" && port ? portCard(port) : t.from === "sites" && site ? siteCard(site) : t.from === "servers" && server ? serverCard(server)
     : `<div><h1 class="sel">${esc(t.title)}</h1><div class="${t.level} sel">${esc(t.text)}</div></div>` + (t.why ? `<div class="sel wrap">${esc(t.why)}</div>` : "") +
-      (t.fix ? `<div class="info sel wrap">${esc(t.fix)}</div>` : "") + (t.command ? `<div class="mono sel">${esc(t.command)}</div>${button("Скопировать команду", "copy", "copy", [t.command])}` : "") +
+      (t.fix ? `<div class="info sel wrap">${esc(t.fix)}</div>` : "") + (t.command ? runButton("Разобрать", t.command.replace(/^tim /, "")) + `<div class="mono sel">${esc(t.command)}</div>` : "") +
       (t.from === "mod" ? `<button data-go="mod:${esc(t.ref)}">${icon("mod")}Открыть отчет</button>` : "");
   return body + (t.group === 2 ? button("Больше не скрывать", "", "unmute", [t.id]) + '<div class="dim small">Скрыто, пока не изменится</div>'
     : button("Скрыть, пока не изменится", "hide", "mute", [t.id], "quiet"));
@@ -98,7 +108,7 @@ export function siteCard(s) {
     ["проверен", ago(s.at)]]) : '<div class="dim">Этот сайт еще не проверяли</div>') +
     findings(list.map((c) => ({ area: c.name, level: c.level, text: c.why || c.text, fix: c.fix }))) +
     `<div class="stack">${s.busy ? '<button disabled>Проверяю...</button>' : button("Проверить сейчас", "refresh", "sites", [s.name])}${button("Открыть в браузере", "globe", "site", [s.name])}${
-      button("Команда разбора домена", "copy", "copy", [`tim domain ${s.name}`])}</div>`;
+      runButton("Разобрать домен", `domain ${s.name} --fast`)}${runButton("Почта", `mail ${s.name}`)}${runButton("Аудит", `audit ${s.name}`)}${runButton("Сертификат", `cert ${s.name}`)}</div>`;
 }
 
 /** @param {Port} p @param {boolean} on */
@@ -135,16 +145,16 @@ export function serverCard(s) {
     (s.at ? facts([["система", s.os], ["работает", span(s.uptime)], ["память", `${bytes(s.memUsed)} из ${bytes(s.memTotal)}`],
       ["нагрузка", s.loads.map((l) => l.toFixed(2)).join("  ")], ...(s.disks ?? []).map((d) => /** @type {[string, string]} */ ([d.mount, `${bytes(d.used)} из ${bytes(d.size)}`])),
       ["снято", ago(s.at)]]) : s.error ? "" : '<div class="dim">Этот сервер еще не опрашивали</div>') +
-    button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`]) + findings(list);
+    `<div class="stack">${runButton("Кто ломится", `server ${s.name} --attacks`)}${button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`])}</div>` + findings(list);
 }
 
-/** @param {Block} b @param {number} next номер блока next среди таких же */
-function block(b, next) {
+/** @param {Block} b @param {number} next номер блока next среди таких же @param {boolean} mod шаги мода выполняются через оболочку, у разбора - только команды tim */
+function block(b, next, mod) {
   if (b.heading !== undefined) return `<h2>${esc(b.heading)}</h2>`;
   if (b.note !== undefined) return `<div class="dim small sel">${esc(b.note)}</div>`;
-  if (b.facts) return facts(b.facts.map((f) => [f.key, f.value, f.level === "info" ? "dim" : f.level]));
+  if (b.facts) return facts(b.facts.map((f) => [f.key, f.value, f.level === "info" ? "dim" : f.level === "skip" ? "" : f.level]));
   if (b.findings) return findings(b.findings);
-  if (b.next) return `<div class="steps">${b.next.map((s, i) => `<button data-step="${next}:${i}" title="${esc(s.command)}">${esc(s.text || s.command)}</button>`).join("")}</div>`;
+  if (b.next) return `<div class="steps">${b.next.map((s, i) => commandIn(s.command) === s.command.replace(/^tim /, "") ? runButton(s.text || s.command, commandIn(s.command)) : !mod ? button(s.text || s.command, "copy", "copy", [s.command]) : `<button data-step="${next}:${i}" title="${esc(s.command)}">${esc(s.text || s.command)}</button>`).join("")}</div>`;
   return b.table ? table(b.table.columns, b.table.rows ?? []) : "";
 }
 
@@ -160,17 +170,29 @@ function table(cols, rows) {
   const cell = (v, c) => {
     const mark = v !== null && typeof v === "object" ? v : undefined;
     const raw = mark ? mark.text : v;
-    const shown = typeof raw !== "number" ? raw : c.kind === "bytes" ? bytes(raw) : c.kind === "duration" ? span(raw) : raw;
+    const shown = typeof raw !== "number" ? raw : raw === 0 ? "" : c.kind === "bytes" ? bytes(raw) : c.kind === "duration" ? span(raw) : raw;
     return `<span class="cut ${text(c) ? "" : "right"} ${mark?.level ?? (c.style === "muted" ? "dim" : "")} ${c.style === "key" ? "key" : ""}">${esc(shown)}</span>`;
   };
   return `<div class="table sel">${line(cols.map((c) => `<span class="cut ${text(c) ? "" : "right"}">${esc(c.title)}</span>`))}${
     rows.map((r) => line(cols.map((c, i) => cell(r[i], c)))).join("")}</div>`;
 }
 
+/** @param {import("./types.js").Report | undefined} report @param {boolean} mod */
+function page(report, mod) {
+  let next = -1;
+  return (report?.blocks ?? []).map((b) => block(b, b.next ? ++next : next, mod)).join("");
+}
+
+/** @param {Run | undefined} r @param {Result | undefined} result */
+export function runPage(r, result) {
+  const body = result?.report ? page(result.report, false) : result?.text ? `<pre class="out sel">${esc(result.text)}</pre>` : "";
+  return `<div class="mod">${r?.error ? `<div class="fail"><b class="bad">${body ? "Не вышло, ниже прошлый результат" : "Не вышло"}</b><div class="mono sel">${esc(r.error)}</div></div>` : ""}${
+    body || (r?.error ? "" : !r || r.busy ? '<div class="dim">Собираю данные...</div>' : '<div class="dim">Готово, команда ничего не напечатала</div>')}</div>`;
+}
+
 /** @param {Mod} m */
 export function modPage(m) {
-  let next = -1;
-  const blocks = (m.report?.blocks ?? []).map((b) => block(b, b.next ? ++next : next)).join("");
+  const blocks = page(m.report, true);
   return `<div class="mod">${m.error ? `<div class="fail"><b class="bad">${m.report ? "Мод сломался, ниже прошлые данные" : "Мод не сработал"}</b><div class="mono sel">${esc(m.error)}</div></div>` : ""}${
     blocks || (m.error ? "" : m.report ? '<div class="dim">Отчет пустой</div>' : '<div class="dim">Собираю данные...</div>')}</div>`;
 }

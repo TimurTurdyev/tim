@@ -1,16 +1,16 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
-import { age, ago, esc, icon, put } from "./html.js";
+import { age, ago, esc, icon, put, span } from "./html.js";
 import * as views from "./views.js";
 
-/** @import { Mod, View } from "./types.js" */
-/** @typedef {{ icon: string, title: string, note: string, go: [string, string?] }} Hit */
+/** @import { Mod, Result, View } from "./types.js" */
+/** @typedef {{ icon: string, title: string, note: string, go: [string, string?], run?: string, type?: string }} Hit */
 
 const maxHits = 9;
 const inMenu = location.search === "?menu";
 
 /** @type {View} */
 let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, mods: null,
-  sites: null, sitesKnown: false, troubles: null, machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
+  sites: null, sitesKnown: false, troubles: null, runs: null, commands: null, machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
   { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }];
 let at = "now";
@@ -22,6 +22,8 @@ let search = null;
 /** @type {(() => void) | null} */
 let confirmed = null;
 let menuHeight = 0;
+/** Итоги разборов: большие, поэтому берутся отдельно и только для открытого. @type {Record<string, { at: number, result?: Result }>} */
+const results = {};
 
 /** @param {string} q @returns {HTMLElement | null} */
 const $ = (q) => document.querySelector(q);
@@ -47,16 +49,31 @@ function groups() {
 
 function draw() {
   if (inMenu) return drawMenu();
-  const mod = openMod();
-  if (!mod && !isList()) at = "now";
-  const root = $("#app"), kind = mod ? "mod" : "list";
+  const mod = openMod(), run = at.startsWith("run:");
+  if (!mod && !run && !isList()) at = "now";
+  const root = $("#app"), kind = mod || run ? "mod" : "list";
   if (root && root.dataset.kind !== kind) {
     root.dataset.kind = kind;
-    root.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${mod ? "" : "<aside></aside>"}</main>`;
+    root.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${kind === "mod" ? "" : "<aside></aside>"}</main>`;
   }
   put($("nav"), views.nav(data, at, data.mac ? "\u2318K" : "Ctrl K"));
   if (mod) drawMod(mod);
+  else if (run) drawRun(at.slice(4));
   else drawList();
+}
+
+/** @param {string} line */
+function drawRun(line) {
+  const r = data.runs?.find((x) => x.line === line), have = results[line];
+  if (r?.at && have?.at !== r.at) {
+    results[line] = { at: r.at, result: have?.result };
+    fetch(`/api/run?${new URLSearchParams({ line })}`).then((x) => x.json()).then((result) => { results[line] = { at: r.at, result }; redraw(); });
+  }
+  const rep = have?.result?.report, v = rep?.verdict;
+  put($("header"), `<h1 class="cut">${esc(line.replace(" --fast", ""))}</h1><span class="grow cut ${v?.level ?? ""}">${esc(v?.text)}</span>${r?.busy ? views.button("Остановить", "stop", "halt", [line]) : views.runButton("Повторить", line, "refresh")}`);
+  put($(".cols"), "");
+  put($(".scroll"), views.runPage(r, have?.result));
+  put($("footer"), `<span>${r?.busy ? `выполняю, ${span((Date.now() - r.started) / 1000)}` : age(r?.at ?? 0)}</span>`);
 }
 
 /** @param {Mod} m */
@@ -118,6 +135,19 @@ function drawMenu() {
   if (h !== menuHeight) act("fit", String(menuHeight = h));
 }
 
+/** Разборы по запросу: набранная команда, подходящие по имени или все для домена. @returns {Hit[]} */
+function commandHits() {
+  const query = (search?.query ?? "").trim().replace(/^tim\s+/, ""), [name = "", ...rest] = query.split(/\s+/), list = data.commands ?? [];
+  /** @param {string} line @param {string} note @returns {Hit} */
+  const run = (line, note) => ({ icon: "report", title: line, note, go: [""], run: line });
+  if (/^[^\s/]+\.[a-z\u0430-\u044f]{2,}$/i.test(query)) return ["domain", "mail", "audit", "cert"].map((c) => run(c === "domain" ? `${c} ${query} --fast` : `${c} ${query}`, "разбор"));
+  const exact = list.find((c) => c.name === name);
+  if (exact) return rest.length || !exact.arg ? [run([name, ...rest].join(" "), exact.hint)] : [{ icon: "report", title: `${name} ${exact.arg}`, note: exact.hint, go: [""], type: `${name} ` }];
+  if (rest.length || name.length < 2) return [];
+  return list.filter((c) => c.name.startsWith(name) || c.hint.toLowerCase().includes(name.toLowerCase())).slice(0, 4)
+    .map((c) => c.arg ? { icon: "report", title: `${c.name} ${c.arg}`, note: c.hint, go: [""], type: `${c.name} ` } : run(c.name, c.hint));
+}
+
 /** Без запроса сверху то, что требует внимания. @returns {Hit[]} */
 function hits() {
   const words = (search?.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -137,7 +167,7 @@ function hits() {
   const places = [...sections.map((s) => /** @type {Hit} */ ({ icon: s.icon, title: s.title, note: "раздел", go: [s.id] })),
     ...(data.mods ?? []).map((m) => /** @type {Hit} */ ({ icon: m.icon, title: m.title, note: "мод", go: [`mod:${m.name}`] }))];
   const pages = places.filter((h) => fits(h.title));
-  return (words.length ? [...pages, ...sites, ...servers, ...ports] : [...urgent, ...pages]).slice(0, maxHits);
+  return (words.length ? [...commandHits(), ...pages, ...sites, ...servers, ...ports] : [...urgent, ...pages]).slice(0, maxHits);
 }
 
 function drawHits() {
@@ -155,7 +185,7 @@ function popup(html) {
 const close = () => popup("");
 
 function find() {
-  popup('<div class="box"><input id="query" placeholder="Порт, сайт, сервер, проект или мод" spellcheck="false" autocomplete="off"><div class="hits"></div></div>');
+  popup('<div class="box"><input id="query" placeholder="Порт, сайт, сервер, мод или команда: mail example.com" spellcheck="false" autocomplete="off"><div class="hits"></div></div>');
   search = { query: "", pos: 0 };
   drawHits();
   $("#query")?.focus();
@@ -210,7 +240,7 @@ function step(by) {
   $(".scroll .row.on")?.scrollIntoView({ block: "nearest" });
 }
 
-const refresh = () => { const m = openMod(); return m ? act("mod", m.name) : act(at); };
+const refresh = () => { const m = openMod(); return at.startsWith("run:") ? act("run", at.slice(4)) : m ? act("mod", m.name) : act(at); };
 
 /** @param {string} id */
 function askStop(id) {
@@ -226,7 +256,16 @@ function askStep(where) {
 }
 
 const accept = () => { const run = confirmed; close(); run?.(); };
-const openHit = (n = search?.pos ?? 0) => { const h = hits()[n]; if (h) go(...h.go); };
+const openHit = (n = search?.pos ?? 0) => { const h = hits()[n]; if (!h) return;
+  const input = /** @type {HTMLInputElement | null} */ ($("#query"));
+  if (h.type && input) { input.value = h.type; search = { query: h.type, pos: 0 }; input.focus(); return drawHits(); }
+  if (h.run) { close(); return act("run", h.run); }
+  go(...h.go);
+};
+/** @param {string} line */
+const askRun = (line) => ask("Выполнить команду?", `tim ${line}\nОна может что-то изменить на этой машине или на сервере.`, "Выполнить", "danger", () => act("run", line, "sure"));
+/** Раздел, о котором Go только что сообщил: сначала данные, потом переход. @param {string} section */
+const open = async (section) => { await pull(); go(section); };
 
 // Перерисовка под нажатой кнопкой мыши подменила бы строку, и клик ушел бы не туда.
 let held = false, late = false;
@@ -246,10 +285,11 @@ async function pull() {
 document.addEventListener("click", (e) => {
   if (!(e.target instanceof Element)) return;
   if (e.target.id === "over") return close();
-  const t = e.target.closest("[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close]");
+  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close]");
   if (!(t instanceof HTMLElement)) return;
   const d = t.dataset;
-  if (d.act) act(d.act, ...JSON.parse(d.args ?? "[]"));
+  if (d.run) act("run", d.run);
+  else if (d.act) act(d.act, ...JSON.parse(d.args ?? "[]"));
   else if (d.row) { chosen[at] = d.row; blur(); draw(); }
   else if (d.go) go(d.go);
   else if (d.stop) askStop(d.stop);
@@ -279,6 +319,7 @@ addEventListener("pointerdown", () => { held = true; });
 for (const name of ["pointerup", "pointercancel", "blur"]) addEventListener(name, release);
 $("#bar")?.addEventListener("dblclick", () => act("zoom"));
 setInterval(redraw, 5000);
+setInterval(() => { if (data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
 
-window.tim = { pull, find, go, toast, result };
+window.tim = { pull, open, askRun, find, go, toast, result };
 pull();
