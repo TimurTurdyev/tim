@@ -273,11 +273,17 @@ func (b *board) rowAt(listIdx int) int {
 	return -1
 }
 
-func (b *board) refill() {
-	cur := ""
+func (b *board) currentID() string {
 	if c := b.current(); c != nil {
-		cur = c.ID
+		return c.ID
 	}
+	return ""
+}
+
+func (b *board) refill() { b.refillAt(b.currentID()) }
+
+// refillAt собирает видимые строки и ставит курсор на строку cur, если она осталась.
+func (b *board) refillAt(cur string) {
 	b.shown = b.shown[:0]
 	if q := strings.TrimSpace(b.input.Value()); q != "" {
 		texts := make([]string, len(b.data.Rows))
@@ -317,8 +323,10 @@ func (b *board) refill() {
 func (b *board) Update(msg tea.Msg, app *App) tea.Cmd {
 	switch msg := msg.(type) {
 	case boardDataMsg:
+		// Выделенную строку спросить до подмены: номера shown относятся к прежним строкам.
+		cur := b.currentID()
 		b.data, b.have, b.loading = msg.data, true, false
-		b.refill()
+		b.refillAt(cur)
 		if b.opts.Refresh && !b.fresh {
 			b.fresh = true
 			return b.load(true)

@@ -207,3 +207,18 @@ func checkKey(t *testing.T, fset *token.FileSet, lit *ast.CompositeLit, kd []str
 		t.Errorf("%s: %q - %q, а в keyVerbs %v", fset.Position(lit.Pos()), kd[0], kd[1], allowed)
 	}
 }
+
+// Регрессия: свежий ответ с меньшим числом строк (сервер не пустил по ssh) ронял экран с кэшем.
+func TestBoardShrinksUnderCursor(t *testing.T) {
+	b := NewBoard(BoardOpts{Load: func(bool) BoardData { return BoardData{} }}).(*board)
+	b.Update(boardDataMsg{data: BoardData{Rows: []BoardRow{{ID: "a"}, {ID: "b"}, {ID: "c"}}}}, nil)
+	b.list.Down()
+	b.Update(boardDataMsg{data: BoardData{Rows: []BoardRow{{ID: "c"}, {ID: "b"}}}}, nil)
+	if c := b.current(); c == nil || c.ID != "b" {
+		t.Errorf("курсор ушел с b: %v", c)
+	}
+	b.Update(boardDataMsg{data: BoardData{}}, nil)
+	if b.current() != nil {
+		t.Error("у пустого списка нашлась строка")
+	}
+}
