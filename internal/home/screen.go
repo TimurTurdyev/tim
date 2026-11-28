@@ -156,7 +156,7 @@ func nextAfter(args []string) []tui.CommandEntry {
 
 func (h *Home) load() tui.HomeData {
 	return tui.HomeData{
-		Header:   motd.Lockup(h.env.Cfg, h.env.Build(), false),
+		Header:   motd.HomeHeader(h.env.Build()),
 		Recent:   h.recent(),
 		Sections: h.sections(),
 	}
@@ -201,7 +201,7 @@ func (h *Home) sections() []tui.Section {
 		{Key: "n", Title: "Сеть", Hint: "обход VPN, страж, туннели", Open: push(func() tui.Screen { return bypass.Screen(h.env) })},
 		{Key: "m", Title: "Машина", Hint: "железо, процессы, запущенные, защита", Open: push(func() tui.Screen { return machine.HWScreen(h.env) })},
 		{Key: "d", Title: "Диск", Hint: "обзор, папки, хвосты", Open: push(func() tui.Screen { return diskScreen(h.env, nil) })},
-		{Key: "u", Title: "Утилиты", Hint: "jwt, uuid, base64, cron", Open: push(h.utilsScreen)},
+		{Key: "u", Title: "Утилиты", Hint: "jwt, uuid, base64, cron", Rows: h.utilRows(), Open: push(h.utilsScreen)},
 	}
 }
 

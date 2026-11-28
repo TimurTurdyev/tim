@@ -2,6 +2,7 @@ package tui
 
 import (
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -9,62 +10,71 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/TimurTurdyev/tim/internal/brand"
+	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
-// Главный экран: лок-ап, строка поиска, список из групп ВНИМАНИЕ, НЕДАВНЕЕ и МАШИНА, разделы справа.
-// Верхней строки нет - её место занимает лок-ап.
+// Главный экран: лок-ап, слева разделы, справа содержимое выбранного. Выделение одно: enter ведет
+// внутрь того, что выделено, esc - обратно. Поиск по "/" закрывает разделы собой.
 
-// Группы списка главного экрана.
-const (
-	KindAttention = "внимание"
-	KindRecent    = "недавнее"
-	KindMachine   = "машина"
-)
+// KindRecent: группа недавних команд в поиске.
+const KindRecent = "недавнее"
 
-// Колонки главного экрана: левая - список, справа от неё разделы; у узкого окна всё уже.
-const (
-	homeLeftW      = 55  // левая колонка на обычном окне
-	homeLeftNarrow = 43  // и на 80 колонках
-	homeNameW      = 34  // имя недавнего, пометка "правка в :" внутри него
-	homeMinRecent  = 5   // меньше строк недавнего - блока нет
-	homeAir        = 3   // воздух под списком до МАШИНЫ
-	homeMachineW   = 55  // значение строки машины, по которому выравнивается "куда ведёт"
-	homeWide       = 160 // от стольких колонок - третья колонка: сегодня и хозяйство
-	homeThirdAt    = 115 // третья колонка с 116-й, после бейджей разделов
-)
-
-// Hit: то, что находится поиском и лежит в группах главного - команда, сервер, беда, строка машины.
+// Hit: то, что находится поиском, - команда, сервер, раздел.
 type Hit struct {
-	Kind  string // группа: внимание, недавнее, машина, команды, серверы...
+	Kind  string // группа: недавнее, команды, серверы...
 	Title string
-	Hint  string // серым справа; у беды и строки машины - куда ведёт
-	Note  string // цветное справа, например лампа и порт; у строки машины - значение
+	Hint  string // серым справа
+	Note  string // цветное справа, например лампа и порт
 	Edit  bool   // меняющая команда: enter подставит её в ":" для правки
 	Open  func() Action
 }
 
-// Section: раздел с буквой перехода; Badge - число бед раздела цветом лампы.
-type Section struct {
-	Key, Title, Hint, Badge string
-	Open                    func() Action
+// HomeRow: строка справа. Head - заголовок группы; у строки с Kids enter раскрывает список.
+type HomeRow struct {
+	Key   string // по нему выделение находит строку после обновления
+	Head  bool
+	Level level.Level
+	Name  string
+	Parts []string // что не так; не влезшее сворачивается в "и еще N"
+	Value string   // готовое цветное значение вместо Parts
+	Where string   // раздел, если на экране есть место
+	Note  string   // подробность под списком, когда строка выделена
+	Enter string   // подпись enter
+	Kids  []HomeRow
+	Open  func() Action
 }
 
-// HomeData: быстрая часть главного - лок-ап, недавнее, разделы.
+// Section: раздел с буквой быстрого перехода. Rows - строки, которые известны сразу.
+type Section struct {
+	Key, Title, Hint string
+	Rows             []HomeRow
+	Open             func() Action
+}
+
+// HomeData: быстрая часть главного - шапка, недавнее, разделы.
 type HomeData struct {
-	Header   [][]string
+	Header   []string
 	Recent   []Hit
 	Sections []Section
 }
 
-// HomeMachine: медленная часть - беды, строки машины, настроение и бейджи разделов; хозяйство - для
-// третьей колонки широкого окна.
+// HomeCount: сколько объектов с ошибкой и сколько только с замечаниями.
+type HomeCount struct{ Bad, Warn int }
+
+// HomeBrief: состояние машины коротко для шапки; Net - во вторую строку.
+type HomeBrief struct {
+	Text string
+	Net  bool
+}
+
+// HomeMachine: медленная часть. Ключ карт - буква раздела, пустой - "Сейчас".
 type HomeMachine struct {
-	Mood      brand.Mood
-	Attention []Hit
-	Machine   []Hit
-	Badges    map[string]string // буква раздела -> бейдж
-	Household []string
+	Mood   brand.Mood
+	Brief  []HomeBrief
+	Counts map[string]HomeCount
+	Pages  map[string][]HomeRow
+	Notes  map[string]string // давность проверок
 }
 
 // HomeOpts: источники главного экрана.
@@ -75,19 +85,30 @@ type HomeOpts struct {
 }
 
 type home struct {
-	opts     HomeOpts
-	data     HomeData
-	mach     HomeMachine
-	input    textinput.Model
-	list     List
-	hits     []Hit
-	ready    bool // быстрая часть пришла
-	machOK   bool // и медленная
-	started  time.Time
-	blink    bool
-	shutAt   int // кадр общего тикера, на котором глаза закроются
-	inputRow int
-	hidden   map[int]bool // строки списка, которые не влезли: курсор их пропускает
+	opts      HomeOpts
+	data      HomeData
+	mach      HomeMachine
+	machOK    bool
+	loading   bool
+	started   time.Time
+	sec       string // буква раздела, пусто - "Сейчас"
+	inside    bool   // выделение справа
+	expanded  map[string]bool
+	rows      []homeLine
+	list      List
+	input     textinput.Model
+	searching bool
+	hits      []Hit
+	found     List
+	blink     bool
+	shutAt    int // кадр общего тикера, на котором глаза закроются
+	inputRow  int
+}
+
+// homeLine: видимая строка справа; kid - внутри раскрытой группы.
+type homeLine struct {
+	HomeRow
+	kid bool
 }
 
 type (
@@ -100,7 +121,7 @@ func NewHome(opts HomeOpts) Screen {
 	in := textinput.New()
 	in.Prompt = symPointer + " "
 	// Пробел первым: курсор стоит на нём, а не закрывает первую букву подсказки.
-	in.Placeholder = " / - найти команду, сервер, домен, раздел"
+	in.Placeholder = " команда, сервер, домен, раздел"
 	in.SetWidth(56)
 	st := in.Styles()
 	st.Focused.Prompt = stylePrompt
@@ -109,13 +130,13 @@ func NewHome(opts HomeOpts) Screen {
 	in.SetStyles(st)
 	in.SetVirtualCursor(false)
 	in.Blur()
-	return &home{opts: opts, input: in}
+	return &home{opts: opts, input: in, expanded: map[string]bool{}}
 }
 
 // Cursor: настоящий курсор в строке ввода; её строку знает View.
 func (h *home) Cursor() *tea.Cursor {
 	c := h.input.Cursor()
-	if c == nil || !h.input.Focused() {
+	if c == nil || !h.searching {
 		return nil
 	}
 	c.X += 3
@@ -124,17 +145,15 @@ func (h *home) Cursor() *tea.Cursor {
 }
 
 func (h *home) Init() tea.Cmd {
-	h.started = time.Now()
 	return tea.Batch(textinput.Blink, h.reload())
 }
 
 func (h *home) reload() tea.Cmd {
-	h.machOK = false
-	cmds := []tea.Cmd{
+	h.started, h.loading = time.Now(), true
+	return tea.Batch(
 		func() tea.Msg { return homeDataMsg(h.opts.Load()) },
 		func() tea.Msg { return homeMachineMsg(h.opts.Machine()) },
-	}
-	return tea.Batch(cmds...)
+	)
 }
 
 // Animating: маскот моргает, пока главный открыт; секунды сбора идут, пока он не закончен.
@@ -148,63 +167,255 @@ func (h *home) Tick(frame int) {
 	}
 }
 
-// Escape: esc закрывает поиск и стирает набранное; без поиска - дальше, к выходу.
+// Escape: esc закрывает поиск, потом возвращает к разделам; дальше - к выходу.
 func (h *home) Escape() bool {
-	if !h.input.Focused() && h.input.Value() == "" {
+	switch {
+	case h.searching:
+		h.searching = false
+		h.input.Blur()
+		h.input.SetValue("")
+	case h.inside:
+		h.inside = false
+	default:
 		return false
 	}
-	h.input.Blur()
-	h.input.SetValue("")
-	h.refill()
 	return true
 }
 
 func (h *home) Crumbs() []string { return nil }
 func (h *home) Status() string   { return "" }
 func (h *home) Command() string  { return "" }
-func (h *home) Typing() bool     { return h.input.Focused() }
+func (h *home) Typing() bool     { return h.searching }
 
 func (h *home) Keys() []Key {
-	if h.Typing() {
-		return []Key{{"enter", "открыть"}, {"tab", "дополнить"}, {"esc", "очистить"}}
+	switch {
+	case h.searching:
+		return []Key{{"enter", "открыть"}, {"tab", "дополнить"}, {"esc", "закрыть"}}
+	case h.inside:
+		var keys []Key
+		if r := h.row(); r != nil && len(r.Kids) > 0 {
+			keys = append(keys, Key{"enter", map[bool]string{false: "раскрыть", true: "свернуть"}[h.expanded[r.Key]]})
+		} else if r != nil && r.Open != nil {
+			keys = append(keys, Key{"enter", r.Enter})
+		}
+		return append(keys, Key{symUpDown + symLR, "выбор"}, Key{"/", "найти"}, Key{"esc", "к разделам"})
+	case h.selectable():
+		return []Key{{"enter", "внутрь"}, {symUpDown + symLR, "выбор"}, {"/", "найти"}}
 	}
-	return []Key{{"enter", "открыть"}, {"/", "найти"}}
+	return []Key{{"/", "найти"}}
 }
 
-// refill: в поиске - находки, иначе группы ВНИМАНИЕ, НЕДАВНЕЕ и МАШИНА; курсор - на недавнем.
+// HelpKeys: в справке - еще стрелки и буквы разделов.
+func (h *home) HelpKeys() []Key {
+	keys := append(h.Keys(), Key{"ctrl+r", "обновить"})
+	for _, s := range h.data.Sections {
+		keys = append(keys, Key{s.Key, s.Title + " целиком"})
+	}
+	return keys
+}
+
+func (h *home) section() *Section {
+	for i := range h.data.Sections {
+		if h.data.Sections[i].Key == h.sec {
+			return &h.data.Sections[i]
+		}
+	}
+	return nil
+}
+
+// refill собирает строки выбранного раздела; выделение остается на той же строке, а если ее
+// больше нет - на том же месте.
 func (h *home) refill() {
-	if q := strings.TrimSpace(h.input.Value()); q != "" && h.opts.Search != nil {
-		h.hits = h.opts.Search(q)
-	} else {
-		h.hits = nil
-		h.hits = append(h.hits, h.mach.Attention...)
-		h.hits = append(h.hits, h.data.Recent...)
-		h.hits = append(h.hits, h.mach.Machine...)
+	key := ""
+	if r := h.row(); r != nil {
+		key = r.Key
 	}
-	h.list.Rows = nil
-	lastKind := ""
-	for i := range h.hits {
-		e := &h.hits[i]
-		if e.Kind != lastKind {
-			lastKind = e.Kind
-			h.list.Rows = append(h.list.Rows, Row{Header: true, Text: e.Kind})
+	h.rows = nil
+	add := func(rows []HomeRow) {
+		for _, r := range rows {
+			h.rows = append(h.rows, homeLine{HomeRow: r})
+			if len(r.Kids) > 0 && h.expanded[r.Key] {
+				for _, k := range r.Kids {
+					h.rows = append(h.rows, homeLine{k, true})
+				}
+			}
 		}
-		h.list.Rows = append(h.list.Rows, Row{Text: e.Title})
 	}
-	h.list.Cursor = 0
-	for i, r := range h.list.Rows {
-		if r.Header && r.Text == KindRecent {
-			h.list.Cursor = i
-			break
-		}
+	if s := h.section(); s != nil {
+		add([]HomeRow{{Key: "open", Name: "Открыть раздел целиком", Note: s.Title + ": " + s.Hint, Enter: "раздел", Open: s.Open}})
+		add(s.Rows)
+	}
+	add(h.mach.Pages[h.sec])
+	h.list.Rows = make([]Row, len(h.rows))
+	for i, r := range h.rows {
+		h.list.Rows[i] = Row{Header: r.Head}
+	}
+	h.list.Cursor = max(0, min(h.list.Cursor, len(h.rows)-1))
+	if i := slices.IndexFunc(h.rows, func(r homeLine) bool { return !r.Head && r.Key == key }); i >= 0 {
+		h.list.Cursor = i
 	}
 	h.list.Skip(1)
+	if !h.selectable() {
+		h.inside = false
+	}
+}
+
+func (h *home) selectable() bool {
+	return slices.ContainsFunc(h.rows, func(r homeLine) bool { return !r.Head })
+}
+
+// row: выделенная строка справа; nil - выделять нечего.
+func (h *home) row() *homeLine {
+	if i := h.list.Cursor; i >= 0 && i < len(h.rows) && !h.rows[i].Head {
+		return &h.rows[i]
+	}
+	return nil
+}
+
+func (h *home) Update(msg tea.Msg, app *App) tea.Cmd {
+	switch msg := msg.(type) {
+	case homeDataMsg:
+		h.data = HomeData(msg)
+		h.refill()
+		if h.searching {
+			h.search()
+		}
+		return nil
+	case homeMachineMsg:
+		h.mach, h.machOK, h.loading = HomeMachine(msg), true, false
+		h.refill()
+		return nil
+	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+r" {
+			return h.reload()
+		}
+		if h.searching {
+			return h.searchKey(msg, app)
+		}
+		return h.key(msg, app)
+	}
+	var cmd tea.Cmd
+	h.input, cmd = h.input.Update(msg)
+	return cmd
+}
+
+func (h *home) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
+	k := msg.String()
+	switch k {
+	case "/":
+		h.searching = true
+		h.search()
+		return h.input.Focus()
+	case "right", "l":
+		h.inside = h.inside || h.selectable()
+		return nil
+	case "left", "h":
+		h.inside = false
+		return nil
+	case "enter":
+		if !h.inside {
+			h.inside = h.selectable()
+			return nil
+		}
+		return h.enter(app)
+	}
+	if h.inside && h.list.Key(k, 10) {
+		return nil
+	}
+	if !h.inside && h.moveSection(k) {
+		return nil
+	}
+	for _, s := range h.data.Sections {
+		if s.Key == k && s.Open != nil {
+			return app.Do(s.Open())
+		}
+	}
+	return nil
+}
+
+func (h *home) enter(app *App) tea.Cmd {
+	r := h.row()
+	switch {
+	case r == nil:
+		return nil
+	case len(r.Kids) > 0:
+		h.expanded[r.Key] = !h.expanded[r.Key]
+		h.refill()
+		return nil
+	case r.Open != nil:
+		return app.Do(r.Open())
+	}
+	return nil
+}
+
+// moveSection: движение по разделам слева; у нового раздела список с начала.
+func (h *home) moveSection(k string) bool {
+	keys := []string{""}
+	for _, s := range h.data.Sections {
+		keys = append(keys, s.Key)
+	}
+	l := List{Rows: make([]Row, len(keys)), Cursor: max(0, slices.Index(keys, h.sec))}
+	if !l.Key(k, len(keys)) {
+		return false
+	}
+	if keys[l.Cursor] != h.sec {
+		h.sec, h.list, h.rows = keys[l.Cursor], List{}, nil
+		h.refill()
+	}
+	return true
+}
+
+func (h *home) searchKey(msg tea.KeyPressMsg, app *App) tea.Cmd {
+	hit := h.hitAt(h.found.Cursor)
+	switch k := msg.String(); k {
+	case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown":
+		h.found.Key(k, 10)
+		return nil
+	case "tab":
+		if hit != nil {
+			h.input.SetValue(hit.Title)
+			h.input.CursorEnd()
+			h.search()
+		}
+		return nil
+	case "enter":
+		// Поиск остается открытым: из найденного esc возвращает к тем же находкам.
+		if hit != nil && hit.Open != nil {
+			return app.Do(hit.Open())
+		}
+		return nil
+	}
+	var cmd tea.Cmd
+	before := h.input.Value()
+	h.input, cmd = h.input.Update(msg)
+	if h.input.Value() != before {
+		h.search()
+	}
+	return cmd
+}
+
+// search: находки по набранному; пустой запрос - недавние команды.
+func (h *home) search() {
+	h.hits = h.data.Recent
+	if q := strings.TrimSpace(h.input.Value()); q != "" {
+		h.hits = h.opts.Search(q)
+	}
+	h.found = List{}
+	last := ""
+	for _, e := range h.hits {
+		if e.Kind != last {
+			last = e.Kind
+			h.found.Rows = append(h.found.Rows, Row{Header: true, Text: e.Kind})
+		}
+		h.found.Rows = append(h.found.Rows, Row{Text: e.Title})
+	}
+	h.found.Skip(1)
 }
 
 // hitAt: находка под строкой списка i; заголовок - nil.
 func (h *home) hitAt(i int) *Hit {
 	n := 0
-	for j, r := range h.list.Rows {
+	for j, r := range h.found.Rows {
 		if r.Header {
 			continue
 		}
@@ -216,98 +427,6 @@ func (h *home) hitAt(i int) *Hit {
 	return nil
 }
 
-func (h *home) Update(msg tea.Msg, app *App) tea.Cmd {
-	switch msg := msg.(type) {
-	case homeDataMsg:
-		h.data, h.ready = HomeData(msg), true
-		h.refill()
-		return nil
-	case homeMachineMsg:
-		h.mach, h.machOK = HomeMachine(msg), true
-		h.refill()
-		return nil
-	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "up", "ctrl+p":
-			h.move(-1)
-			return nil
-		case "down", "ctrl+n":
-			h.move(1)
-			return nil
-		case "pgup", "pgdown", "home", "end":
-			h.list.Key(msg.String(), 10)
-			return nil
-		case "tab":
-			if e := h.hitAt(h.list.Cursor); e != nil && h.Typing() {
-				h.input.SetValue(e.Title)
-				h.input.CursorEnd()
-				h.refill()
-			}
-			return nil
-		case "enter":
-			if e := h.hitAt(h.list.Cursor); e != nil && e.Open != nil {
-				h.input.Blur()
-				return app.Do(e.Open())
-			}
-			return nil
-		case "ctrl+r":
-			return h.reload()
-		}
-		// Без поиска буква - действие, как на остальных экранах: раздел сразу, j k - строка, / - поиск.
-		if !h.input.Focused() {
-			return h.key(msg, app)
-		}
-	}
-	var cmd tea.Cmd
-	before := h.input.Value()
-	h.input, cmd = h.input.Update(msg)
-	if h.input.Value() != before {
-		h.refill()
-	}
-	return cmd
-}
-
-// key: клавиша без поиска.
-func (h *home) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
-	switch k := msg.String(); k {
-	case "/":
-		return h.input.Focus()
-	case "j":
-		h.move(1)
-	case "k":
-		h.move(-1)
-	case "g", "G":
-		h.list.Key(k, 10)
-	default:
-		for _, s := range h.data.Sections {
-			if s.Key == k && s.Open != nil {
-				return app.Do(s.Open())
-			}
-		}
-	}
-	return nil
-}
-
-// move: курсор на соседнюю видимую строку; не влезшие строки групп пропускаются.
-func (h *home) move(dir int) {
-	from := h.list.Cursor
-	for {
-		before := h.list.Cursor
-		if dir < 0 {
-			h.list.Up()
-		} else {
-			h.list.Down()
-		}
-		switch {
-		case h.list.Cursor == before:
-			h.list.Cursor = from
-			return
-		case !h.hidden[h.list.Cursor]:
-			return
-		}
-	}
-}
-
 // look: настроение машины, поверх него - исход последнего действия сессии; моргание.
 func (h *home) look() brand.Look {
 	l := brand.Look{Mood: sessionMood(h.mach.Mood), Light: ui.Light()}
@@ -315,53 +434,4 @@ func (h *home) look() brand.Look {
 		l.Mood |= brand.Blink
 	}
 	return l
-}
-
-func (h *home) View(width, height int) string {
-	out := ui.Header(h.data.Header, ui.HeaderOpts{Look: h.look(), Indent: 2, Width: width,
-		Sprite: width >= 70 && !dimmed, Keep: true})
-	if height >= 30 {
-		out = append(out, "")
-	}
-	h.inputRow = len(out)
-	out = append(out, "   "+h.input.View(), "")
-	if h.Typing() {
-		return strings.Join(append(out, h.searchView(width, height-len(out))...), "\n")
-	}
-	h.hidden = map[int]bool{}
-	leftW := homeLeftW
-	if width < 110 {
-		leftW = homeLeftNarrow
-	}
-	mach := h.machineView(width, height < 30 || width < 110)
-	room := height - len(out) - len(mach) - 1
-	if height >= 30 {
-		room -= homeAir
-	}
-	left := h.groupsView(leftW, room)
-	right := h.sectionsView(width-leftW, width >= 110)
-	var third []string
-	if width >= homeWide {
-		third = h.thirdView(width - homeThirdAt - 2)
-	}
-	n := max(len(left), len(right), len(third))
-	for i := range n {
-		l, r, t := "", "", ""
-		if i < len(left) {
-			l = left[i]
-		}
-		if i < len(right) {
-			r = right[i]
-		}
-		if i < len(third) {
-			t = third[i]
-		}
-		line := ui.Fit(l, leftW) + r
-		if t != "" {
-			line = ui.Fit(line, homeThirdAt) + t
-		}
-		out = append(out, strings.TrimRight(line, " "))
-	}
-	out = append(append(out, ""), mach...)
-	return strings.Join(out, "\n")
 }

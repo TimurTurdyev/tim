@@ -56,10 +56,12 @@ const labelW = brand.MascotCompactWidth + 2
 // Dest: экран, куда ведёт строка карточки.
 type Dest int
 
-// Line: строка карточки. Пустая подпись - продолжение строки выше.
+// Line: строка карточки. Пустая подпись - продолжение строки выше. Brief - то же коротко, для шапки
+// главного экрана.
 type Line struct {
 	Label, Value string
 	Dest         Dest
+	Brief        string
 }
 
 // Text: строка для терминала, с отступом подписи.
@@ -187,6 +189,11 @@ func Lockup(cfg *config.Config, build string, withDate bool) [][]string {
 		func() { where = placeLine(cfg) },
 	)
 	return [][]string{{ui.Strong(brand.Name) + "  " + ui.Dim(build)}, who, where}
+}
+
+// HomeHeader: шапка главного экрана - имя и машина одной строкой; состояние под ней дописывает экран.
+func HomeHeader(build string) []string {
+	return append([]string{ui.Strong(brand.Name) + "  " + ui.Dim(build)}, machineLine(false)...)
 }
 
 // machineLine: пользователь и машина, система, дата, сколько работает, батарея.

@@ -59,15 +59,33 @@ func (h *Home) utilsScreen() tui.Screen {
 		},
 		Load: func(bool) tui.BoardData { return data },
 		Actions: append([]tui.BoardAction{
-			{Key: "enter", Label: "ввести", Do: func(row *tui.BoardRow) tui.Action {
-				if runsBare[row.ID] {
-					return h.result([]string{row.ID})
-				}
-				return h.askUtil(row.ID)
-			}},
+			{Key: "enter", Label: "ввести", Do: func(row *tui.BoardRow) tui.Action { return h.runUtil(row.ID) }},
 			{Key: "1-3", Label: "дальше", Free: true},
 		}, h.exampleKeys()...),
 	})
+}
+
+func (h *Home) runUtil(name string) tui.Action {
+	if runsBare[name] {
+		return h.result([]string{name})
+	}
+	return h.askUtil(name)
+}
+
+// utilRows: утилиты строками главного экрана.
+func (h *Home) utilRows() []tui.HomeRow {
+	var out []tui.HomeRow
+	for _, n := range h.utils {
+		if c, _, err := h.root.Find([]string{n}); err == nil && c != h.root {
+			row := tui.HomeRow{Key: "util " + n, Name: n, Parts: []string{c.Short}, Note: c.Short, Enter: "ввести",
+				Open: func() tui.Action { return h.runUtil(n) }}
+			if runsBare[n] {
+				row.Enter = "выполнить"
+			}
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 // askUtil: строка ввода внизу с примером в подсказке; пустой enter - утилита без аргумента (cron

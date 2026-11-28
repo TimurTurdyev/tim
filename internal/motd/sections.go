@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/TimurTurdyev/tim/internal/bypass"
@@ -56,10 +57,24 @@ func system(*config.Config) []Line {
 		case loadOK:
 			parts = append(parts, ui.Dim("нагрузка ")+ui.Percent(loadPct))
 		}
-		out = append(out, Line{"память", ui.Bar(int(memUsed*100/memTotal), barW) + tail(parts...), ToProcs})
+		pct := int(memUsed * 100 / memTotal)
+		brief := ui.Dim("память " + strconv.Itoa(pct) + "%")
+		if h.MemoryShort() {
+			brief = ui.Warn("память " + strconv.Itoa(pct) + "%")
+		}
+		if h.SwapShort() {
+			brief += ui.Warn(", swap " + ui.Bytes(h.SwapUsed))
+		}
+		out = append(out, Line{"память", ui.Bar(pct, barW) + tail(parts...), ToProcs, brief})
 	}
 	if diskOK {
-		out = append(out, Line{"диск", ui.Bar(disk.Percent(), barW) + tail(ui.Dim("свободно "+ui.Bytes(int64(disk.Avail)))), ToDisk})
+		brief := "диск " + ui.Bytes(int64(disk.Avail)) + " свободно"
+		if disk.Percent() >= 85 {
+			brief = ui.Warn(brief)
+		} else {
+			brief = ui.Dim(brief)
+		}
+		out = append(out, Line{"диск", ui.Bar(disk.Percent(), barW) + tail(ui.Dim("свободно "+ui.Bytes(int64(disk.Avail)))), ToDisk, brief})
 	}
 	return out
 }
@@ -68,7 +83,7 @@ func system(*config.Config) []Line {
 func network(cfg *config.Config) []Line {
 	phys, _ := netinfo.Physical()
 	if phys.Device == "" {
-		return []Line{{"сеть", ui.Bad("\u2715 активного интерфейса нет"), ToNet}}
+		return []Line{{"сеть", ui.Bad("\u2715 активного интерфейса нет"), ToNet, ui.Bad("сети нет")}}
 	}
 	name := phys.Name
 	if name != phys.Device {
@@ -77,17 +92,17 @@ func network(cfg *config.Config) []Line {
 	if ip := netinfo.IfaceIPv4(phys.Device); ip != "" {
 		name += "  " + ip
 	}
-	parts := []string{name}
+	parts, brief := []string{name}, []string{ui.Dim(phys.Name)}
 	inet := netinfo.InternetIface()
 	if netinfo.IsTunnelIface(inet) {
-		parts = append(parts, ui.Warn("VPN "+inet))
+		parts, brief = append(parts, ui.Warn("VPN "+inet)), append(brief, ui.Dim("VPN включен"))
 		if len(cfg.Hosts) > 0 {
 			if ok, total, known := bypass.QuickCount(); known {
 				state := fmt.Sprintf("обход %d из %d", ok, total)
 				if ok < total {
 					state = ui.Warn(state)
 				}
-				parts = append(parts, state)
+				parts, brief = append(parts, state), append(brief, ui.Dim(state))
 			}
 		}
 	}
@@ -103,7 +118,7 @@ func network(cfg *config.Config) []Line {
 	if len(tun) > 0 {
 		parts = append(parts, ui.Info("туннели: "+strings.Join(tun, " ")))
 	}
-	return []Line{{"сеть", strings.Join(parts, ui.Dim(" \u00b7 ")), ToNet}}
+	return []Line{{"сеть", strings.Join(parts, ui.Dim(" \u00b7 ")), ToNet, strings.Join(brief, ui.Dim(" \u00b7 "))}}
 }
 
 // ports: что запущено в папках работы - по папке, с портами; давнее - янтарным.
@@ -135,7 +150,7 @@ func ports(cfg *config.Config) []Line {
 	for i, n := range names {
 		items[i] = n + "  " + ui.Dim(strings.Join(byFolder[n], ", "))
 	}
-	return []Line{{"запущено", strings.Join(items, ui.Dim(" \u00b7 ")), ToRunning}}
+	return []Line{{"запущено", strings.Join(items, ui.Dim(" \u00b7 ")), ToRunning, ""}}
 }
 
 // services: службы brew и упавшие; контейнеры docker - тут же, это те же базы и очереди.
