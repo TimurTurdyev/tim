@@ -46,7 +46,6 @@ func Header(lines [][]string, o HeaderOpts) []string {
 	pad := strings.Repeat(" ", o.Indent)
 	textAt := o.Indent + artW + headerGap
 	rows := max(len(art), len(lines)+1, brand.MascotCompactHeight)
-	// Текст на рядах 1-3 значка: напротив экрана, полосы и ножек, а крыша над первой строкой.
 	const first = 1
 	out := make([]string, rows)
 	for i := range out {

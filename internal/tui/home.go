@@ -318,14 +318,11 @@ func (h *home) look() brand.Look {
 }
 
 func (h *home) View(width, height int) string {
-	var out []string
+	out := ui.Header(h.data.Header, ui.HeaderOpts{Look: h.look(), Indent: 2, Width: width,
+		Sprite: width >= 70 && !dimmed, Keep: true})
 	if height >= 30 {
 		out = append(out, "")
 	}
-	head := ui.Header(h.data.Header, ui.HeaderOpts{Look: h.look(), Indent: 2, Width: width,
-		Sprite: width >= 70 && !dimmed, Keep: true})
-	out = append(out, head...)
-	out = append(out, "")
 	h.inputRow = len(out)
 	out = append(out, "   "+h.input.View(), "")
 	if h.Typing() {
