@@ -77,10 +77,10 @@ func (h *Home) utilRows() []tui.HomeRow {
 	var out []tui.HomeRow
 	for _, n := range h.utils {
 		if c, _, err := h.root.Find([]string{n}); err == nil && c != h.root {
-			row := tui.HomeRow{Key: "util " + n, Name: n, Parts: []string{c.Short}, Note: c.Short, Enter: "ввести",
+			row := tui.HomeRow{Key: "util " + n, Name: n, Parts: []string{c.Short}, Note: c.Short, Enter: "ввести", Goes: "ввести значение",
 				Open: func() tui.Action { return h.runUtil(n) }}
 			if runsBare[n] {
-				row.Enter = "выполнить"
+				row.Enter, row.Goes = "выполнить", "выполнить сразу"
 			}
 			out = append(out, row)
 		}

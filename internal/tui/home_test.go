@@ -45,8 +45,8 @@ func TestHomeTightView(t *testing.T) {
 	h := NewHome(HomeOpts{}).(*home)
 	long := strings.Repeat("a", 45) + "." + strings.Repeat("b", 40) + ".example.com"
 	h.Update(homeMachineMsg{Pages: map[string][]HomeRow{"": {
-		{Key: "1", Name: long, Parts: []string{"сайт: 503"}, Where: "Сайты"},
-		{Key: "2", Name: "web3", Parts: []string{"sshd: служба не работает совсем", "диск: занят на 97%"}, Where: "Серверы"}}}}, nil)
+		{Key: "1", Name: long, Parts: []string{"сайт: 503"}},
+		{Key: "2", Name: "web3", Parts: []string{"sshd: служба не работает совсем", "диск: занят на 97%"}}}}}, nil)
 	for _, w := range []int{50, 64, 80, 120, 160} {
 		out := ui.StripANSI(h.View(w, 24))
 		if w < homeOnePane {

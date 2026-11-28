@@ -30,19 +30,29 @@ type Hit struct {
 	Open  func() Action
 }
 
+// HomeDetail: одна беда объекта. Short - коротко, Text - что случилось, Fix - с чего начать.
+type HomeDetail struct {
+	Level                  level.Level
+	Name, Short, Text, Fix string
+}
+
 // HomeRow: строка справа. Head - заголовок группы; у строки с Kids enter раскрывает список.
 type HomeRow struct {
-	Key   string // по нему выделение находит строку после обновления
-	Head  bool
-	Level level.Level
-	Name  string
-	Parts []string // что не так; не влезшее сворачивается в "и еще N"
-	Value string   // готовое цветное значение вместо Parts
-	Where string   // раздел, если на экране есть место
-	Note  string   // подробность под списком, когда строка выделена
-	Enter string   // подпись enter
-	Kids  []HomeRow
-	Open  func() Action
+	Key     string // по нему выделение находит строку после обновления
+	Head    bool
+	Level   level.Level
+	Name    string
+	Kind    string   // что за объект: "сервер", "сайт"
+	Parts   []string // что не так; не влезшее сворачивается в "и еще N"
+	Value   string   // готовое цветное значение вместо Parts
+	Details []HomeDetail
+	Own     int       // сколько первых Details относятся к самой строке, остальные - другие беды объекта
+	At      time.Time // когда проверяли
+	Note    string    // пояснение, если бед нет
+	Enter   string    // подпись enter внизу
+	Goes    string    // куда ведет enter - в подробностях
+	Kids    []HomeRow
+	Open    func() Action
 }
 
 // Section: раздел с буквой быстрого перехода. Rows - строки, которые известны сразу.
@@ -75,6 +85,7 @@ type HomeMachine struct {
 	Counts map[string]HomeCount
 	Pages  map[string][]HomeRow
 	Notes  map[string]string // давность проверок
+	Empty  map[string]string // что сказать, когда бед нет
 }
 
 // HomeOpts: источники главного экрана.
@@ -242,10 +253,15 @@ func (h *home) refill() {
 		}
 	}
 	if s := h.section(); s != nil {
-		add([]HomeRow{{Key: "open", Name: "Открыть раздел целиком", Note: s.Title + ": " + s.Hint, Enter: "раздел", Open: s.Open}})
+		add([]HomeRow{{Key: "open", Name: "Открыть раздел целиком", Note: s.Title + ": " + s.Hint, Enter: "раздел",
+			Goes: "открыть раздел на весь экран", Open: s.Open}})
 		add(s.Rows)
 	}
-	add(h.mach.Pages[h.sec])
+	page := h.mach.Pages[h.sec]
+	if empty := h.mach.Empty[h.sec]; len(page) == 0 && h.sec != "" && empty != "" {
+		page = []HomeRow{{Head: true, Name: empty}}
+	}
+	add(page)
 	h.list.Rows = make([]Row, len(h.rows))
 	for i, r := range h.rows {
 		h.list.Rows[i] = Row{Header: r.Head}

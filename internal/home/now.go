@@ -28,8 +28,8 @@ const (
 	secDisk    = "d"
 )
 
-// sectionNames: как раздел назвать в колонке "где".
-var sectionNames = map[string]string{secServers: "Серверы", secSites: "Сайты", secNet: "Сеть", secMachine: "Машина", secDisk: "Диск"}
+// sectionKeys: разделы, у которых есть своя страница бед или состояния.
+var sectionKeys = []string{secServers, secSites, secNet, secMachine, secDisk}
 
 // causes: заголовок группы по разделу и имени проверки. Он верен для любой находки с этим именем:
 // под одним "порт" бывают и база, и оболочка, а что именно - видно в строке объекта.
@@ -45,7 +45,9 @@ var causes = map[string]string{
 type trouble struct {
 	health.Issue
 	section string
-	enter   string
+	kind    string
+	enter   string // подпись клавиши
+	goes    string // то же полнее
 	now     bool
 	open    func() tui.Action
 }
@@ -71,27 +73,29 @@ func (t trouble) words() string {
 	return t.Check.Name + ": " + t.Check.Text
 }
 
-// detail: беда целиком, для подробности под списком.
-func (t trouble) detail() string {
-	if t.Check.Detail != "" {
-		return t.Check.Detail
+func (t trouble) id() string { return t.section + " " + t.Object }
+
+func (t trouble) detail() tui.HomeDetail {
+	d := tui.HomeDetail{Level: t.Check.Level, Name: t.Check.Name, Short: t.words(), Text: t.Check.Detail, Fix: t.Check.Fix}
+	if d.Text == "" {
+		d.Text = t.Check.Text
 	}
-	return t.words()
+	return d
 }
 
-// noteOf: объект, все его беды и давность проверки.
-func noteOf(list []trouble) string {
-	var details []string
-	for _, t := range list {
-		if d := t.detail(); !slices.Contains(details, d) {
-			details = append(details, d)
+// details: свои беды строки, за ними остальные беды объекта; повтор одной беды не нужен.
+func details(own, all []trouble) (out []tui.HomeDetail, first int) {
+	add := func(list []trouble) {
+		for _, t := range list {
+			if d := t.detail(); !slices.Contains(out, d) {
+				out = append(out, d)
+			}
 		}
 	}
-	note := list[0].Object + ": " + strings.Join(details, "; ")
-	if at := list[0].At; !at.IsZero() {
-		note += " \u00b7 проверено " + ui.Ago(at)
-	}
-	return note
+	add(own)
+	first = len(out)
+	add(all)
+	return out, first
 }
 
 // machine: беды, состояние машины и содержимое разделов - то, что считается дольше остального.
@@ -100,25 +104,26 @@ func (h *Home) machine() tui.HomeMachine {
 	srv, web := servers.Known(h.env), sites.Known(h.env.Cfg)
 	list := h.machineTroubles(m)
 	for _, i := range web.Issues {
-		list = append(list, trouble{Issue: i, section: secSites, enter: "домен",
+		list = append(list, trouble{Issue: i, section: secSites, kind: "сайт", enter: "домен",
+			goes: "открыть и проверить домен",
 			open: func() tui.Action { return tui.Action{Push: sites.DomainScreen(h.env, i.Object)} }})
 	}
 	for _, i := range srv.Issues {
-		list = append(list, trouble{Issue: i, section: secServers, enter: "сервер",
+		list = append(list, trouble{Issue: i, section: secServers, kind: "сервер", enter: "сервер",
+			goes: "открыть и обновить по ssh",
 			open: func() tui.Action { return tui.Action{Push: servers.Screen(h.env, i.Object)} }})
 	}
 	out := tui.HomeMachine{Mood: m.Mood(time.Now()), Counts: map[string]tui.HomeCount{}, Pages: map[string][]tui.HomeRow{},
 		Notes: map[string]string{
 			"":         knownNote("сайты", web, true) + " \u00b7 " + knownNote("серверы", srv, true),
 			secServers: knownNote("серверы", srv, false), secSites: knownNote("сайты", web, false),
-		}}
+		},
+		Empty: map[string]string{"": nowEmpty(web, srv), secServers: knownEmpty(srv),
+			secSites: knownEmpty(web)}}
 	out.Pages[""] = nowPage(list)
-	for key := range sectionNames {
+	for _, key := range sectionKeys {
 		own := only(list, func(t trouble) bool { return t.section == key })
-		out.Pages[key], out.Counts[key] = objectRows(own, "sec"), countOf(own)
-		for i := range out.Pages[key] {
-			out.Pages[key][i].Where = ""
-		}
+		out.Pages[key], out.Counts[key] = objectRows(own, byObject(own), "sec"), countOf(own)
 	}
 	out.Counts[""] = countOf(only(list, trouble.urgent))
 	for _, l := range lines {
@@ -146,11 +151,11 @@ func (h *Home) machineTroubles(m health.Machine) []trouble {
 		}
 		dest, key, open := h.trouble(w, m.MemHolder)
 		f := w.Finding()
-		out = append(out, trouble{section: key, enter: strings.ToLower(dest), now: w.Kind != health.Guard, open: open,
+		out = append(out, trouble{section: key, enter: strings.ToLower(dest), goes: "открыть: " + dest, now: w.Kind != health.Guard, open: open,
 			Issue: health.Issue{Object: name, Check: health.Check{Level: f.Level, Text: text, Detail: strings.TrimPrefix(w.Full(), name+": ")}}})
 	}
 	if n := len(machine.Forgotten(machine.PortsFull(h.env.Cfg), machine.ForgottenAfter)); n > 0 {
-		out = append(out, trouble{section: secMachine, enter: "запущенные",
+		out = append(out, trouble{section: secMachine, enter: "запущенные", goes: "открыть: Машина \u203a Запущенные",
 			open:  func() tui.Action { return tui.Action{Push: machine.RunningScreen(h.env)} },
 			Issue: health.Issue{Object: "забытые процессы", Check: health.Check{Level: level.Warn, Text: strconv.Itoa(n) + " на портах"}}})
 	}
@@ -165,8 +170,8 @@ func (h *Home) machineRow(l motd.Line) (string, tui.HomeRow) {
 	case motd.ToNet:
 		key = secNet
 	}
-	_, open := h.lineDest(l.Dest)
-	return key, tui.HomeRow{Key: "line " + l.Label, Name: l.Label, Value: l.Value, Enter: "открыть", Open: open}
+	dest, open := h.lineDest(l.Dest)
+	return key, tui.HomeRow{Key: "line " + l.Label, Name: l.Label, Value: l.Value, Enter: "открыть", Goes: "открыть: " + dest, Open: open}
 }
 
 // nowPage: срочное поштучно, у многих сразу - строкой с раскрытием; остальное по причинам.
@@ -183,6 +188,7 @@ func nowPage(list []trouble) []tui.HomeRow {
 		}
 		return 1
 	})
+	all := byObject(list)
 	var out []tui.HomeRow
 	if len(urgent) > 0 {
 		out = append(out, tui.HomeRow{Head: true, Name: "ТРЕБУЕТ ВНИМАНИЯ"})
@@ -190,79 +196,91 @@ func nowPage(list []trouble) []tui.HomeRow {
 		var groups []tui.HomeRow
 		for _, g := range byCause(urgent) {
 			if len(objects(g)) >= groupFrom {
-				groups = append(groups, groupRow(g, "now"))
+				groups = append(groups, groupRow(g, all, "now"))
 			} else {
 				single = append(single, g...)
 			}
 		}
-		out = append(append(out, objectRows(single, "now")...), groups...)
+		out = append(append(out, objectRows(single, all, "now")...), groups...)
 	}
 	if len(later) > 0 {
 		out = append(out, tui.HomeRow{Head: true, Name: "МОЖНО ПОЗЖЕ"})
 		for _, g := range byCause(later) {
-			out = append(out, groupRow(g, "later"))
+			out = append(out, groupRow(g, all, "later"))
 		}
 	}
 	return out
 }
 
-// objectRows: строка на объект со всеми его бедами; срочные объекты и беды первыми.
-func objectRows(list []trouble, prefix string) []tui.HomeRow {
+// byObject: все беды каждого объекта, худшие первыми.
+func byObject(list []trouble) map[string][]trouble {
+	out := map[string][]trouble{}
+	for _, t := range worstFirst(list) {
+		out[t.id()] = append(out[t.id()], t)
+	}
+	return out
+}
+
+func worstFirst(list []trouble) []trouble {
 	list = slices.Clone(list)
 	slices.SortStableFunc(list, func(a, b trouble) int { return int(b.Check.Level) - int(a.Check.Level) })
-	index := map[string]int{}
-	named := map[string]bool{}
-	var own [][]trouble
+	return list
+}
+
+// objectRows: строка на объект с его бедами из list; срочные объекты и беды первыми. Остальные беды
+// объекта из all видны в подробностях.
+func objectRows(list []trouble, all map[string][]trouble, prefix string) []tui.HomeRow {
+	own := byObject(list)
 	var out []tui.HomeRow
-	for _, t := range list {
-		id := t.section + " " + t.Object
-		i, ok := index[id]
-		words := t.words()
-		// Вторая беда той же проверки - без повтора имени: "юнит: a.service, b.service".
-		if check := id + " " + t.Check.Name; named[check] {
-			words = t.Check.Text
-		} else {
-			named[check] = true
-		}
-		if !ok {
-			index[id] = len(out)
-			out = append(out, tui.HomeRow{Key: prefix + " " + id, Level: t.Check.Level, Name: t.Object, Where: sectionNames[t.section],
-				Parts: []string{words}, Enter: t.enter, Open: t.open})
-			own = append(own, []trouble{t})
+	for _, t := range worstFirst(list) {
+		mine := own[t.id()]
+		if mine == nil {
 			continue
 		}
-		own[i] = append(own[i], t)
-		if !slices.Contains(out[i].Parts, words) {
-			out[i].Parts = append(out[i].Parts, words)
-		}
+		delete(own, t.id())
+		row := tui.HomeRow{Key: prefix + " " + t.id(), Level: t.Check.Level, Name: t.Object, Kind: t.kind, At: t.At,
+			Parts: parts(mine), Enter: t.enter, Goes: t.goes, Open: t.open}
+		row.Details, row.Own = details(mine, all[t.id()])
+		out = append(out, row)
 	}
-	for i := range out {
-		out[i].Note = noteOf(own[i])
+	return out
+}
+
+// parts: беды коротко; вторая беда той же проверки - без повтора имени: "юнит: a.service, b.service".
+func parts(list []trouble) []string {
+	named := map[string]bool{}
+	var out []string
+	for _, t := range list {
+		words := t.words()
+		if named[t.Check.Name] {
+			words = t.Check.Text
+		}
+		named[t.Check.Name] = true
+		if !slices.Contains(out, words) {
+			out = append(out, words)
+		}
 	}
 	return out
 }
 
 // groupRow: беда у нескольких объектов; у одного - сразу он, раскрывать нечего.
-func groupRow(g []trouble, prefix string) tui.HomeRow {
+func groupRow(g []trouble, all map[string][]trouble, prefix string) tui.HomeRow {
 	t, names := g[0], objects(g)
 	if t.Check.Name == "" {
-		return objectRows(g, prefix)[0]
+		return objectRows(g, all, prefix)[0]
 	}
-	row := tui.HomeRow{Key: prefix + " " + t.section + " " + t.cause(), Level: t.Check.Level, Name: t.cause(), Where: sectionNames[t.section]}
-	if len(names) == 1 {
-		row.Parts, row.Note, row.Enter, row.Open = names, noteOf(g), t.enter, t.open
+	key := prefix + " " + t.section + " " + t.cause()
+	kids := objectRows(g, all, key)
+	if len(kids) == 1 {
+		row := kids[0]
+		row.Key, row.Name, row.Kind, row.Parts = key, t.cause(), row.Kind+" "+t.Object, names
 		return row
 	}
-	row.Parts = []string{ui.Count(len(names), "сервер", "сервера", "серверов")}
+	count := ui.Count(len(names), "сервер", "сервера", "серверов")
 	if t.section == secSites {
-		row.Parts = []string{ui.Count(len(names), "сайт", "сайта", "сайтов")}
+		count = ui.Count(len(names), "сайт", "сайта", "сайтов")
 	}
-	row.Kids = objectRows(g, row.Key)
-	for i := range row.Kids {
-		row.Kids[i].Where = ""
-	}
-	row.Note = row.Name + ": " + strings.Join(names, ", ")
-	return row
+	return tui.HomeRow{Key: key, Level: t.Check.Level, Name: t.cause(), Parts: []string{count}, Kids: kids}
 }
 
 // byCause: беды по причине в порядке появления.
@@ -335,4 +353,24 @@ func knownNote(what string, k health.Known, short bool) string {
 		note = "всего " + strconv.Itoa(k.Total) + " \u00b7 " + note
 	}
 	return note
+}
+
+// nowEmpty: бед не видно - потому что их нет или потому что никто не смотрел.
+func nowEmpty(web, srv health.Known) string {
+	if web.Checked+srv.Checked == 0 && web.Total+srv.Total > 0 {
+		return "с машиной все в порядке, а сайты и серверы еще не проверялись: открой их раздел"
+	}
+	return "известных проблем нет"
+}
+
+func knownEmpty(k health.Known) string {
+	switch {
+	case k.Total == 0:
+		return ""
+	case k.Checked == 0:
+		return "еще не проверялись: открой раздел"
+	case k.Checked < k.Total:
+		return "у проверенных замечаний нет"
+	}
+	return "замечаний нет"
 }
