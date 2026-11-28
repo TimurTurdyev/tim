@@ -318,10 +318,10 @@ func fitParts(parts []string, w int) string {
 	return ui.Clip(parts[0], w)
 }
 
-// midClip: длинный адрес теряет середину - начало и зона отличают его от соседних.
+// midClip: длинный адрес теряет середину - начало и зона отличают его от соседних; слова режутся с конца.
 func midClip(s string, w int) string {
 	r := []rune(s)
-	if len(r) <= w || w < 5 {
+	if len(r) <= w || w < 5 || strings.Contains(s, " ") {
 		return ui.Clip(s, w)
 	}
 	tail := (w - 1) / 2
@@ -351,8 +351,8 @@ func (h *home) searchView(width, height int) []string {
 	titleW = min(titleW, 34)
 	var out []string
 	start, end := h.found.window(max(3, height-1))
-	if start > 0 {
-		out = append(out, styleDim.Render("   "+symUp+" еще "+itoa(start)+" выше"))
+	if n := hitsIn(h.found.Rows[:start]); n > 0 {
+		out = append(out, styleDim.Render("   "+symUp+" еще "+itoa(n)+" выше"))
 	}
 	for i := start; i < end; i++ {
 		r := h.found.Rows[i]
@@ -373,8 +373,19 @@ func (h *home) searchView(width, height int) []string {
 		rest := width - 3 - titleW - ui.Width(e.Note)
 		out = append(out, SelRow(sel, width, ui.Fit(name, titleW)+ui.Fit(styleDim.Render(hint), max(8, rest-1))+e.Note))
 	}
-	if end < len(h.found.Rows) {
-		out = append(out, styleDim.Render("   "+symDown+" еще "+itoa(len(h.found.Rows)-end)+" ниже"))
+	if n := hitsIn(h.found.Rows[end:]); n > 0 {
+		out = append(out, styleDim.Render("   "+symDown+" еще "+itoa(n)+" ниже"))
 	}
 	return out
+}
+
+// hitsIn: сколько строк без заголовков.
+func hitsIn(rows []Row) int {
+	n := 0
+	for _, r := range rows {
+		if !r.Header {
+			n++
+		}
+	}
+	return n
 }
