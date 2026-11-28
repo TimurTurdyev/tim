@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +19,7 @@ const (
 	homeWhereW  = 9
 	homeOnePane = 64 // уже - виден только один столбец
 	homeLow     = 16 // ниже - без маскота и состояния машины: место списку
-	homeTall    = 30 // от такой высоты подробность в две строки
+	homeTiny    = 10 // еще ниже - и подробность в одну строку
 )
 
 const symFold, symUnfold = "\u25b8", "\u25be"
@@ -35,16 +36,19 @@ func (h *home) View(width, height int) string {
 		out = append(out, "   "+h.input.View(), "")
 		return strings.Join(append(out, h.searchView(width, height-len(out))...), "\n")
 	}
-	noteH := 1
-	if height >= homeTall {
-		noteH = 2
+	noteH := 2
+	switch {
+	case height < homeTiny:
+		noteH = 1
+	case width < homeOnePane:
+		noteH = 3
 	}
 	room := max(1, height-len(out)-noteH)
 	leftW, rightW := homeLeftW, min(homeRightW, width-homeLeftW-homeGap)
 	if width < homeOnePane {
 		leftW, rightW = width, width
 	}
-	left, right := h.sectionsView(leftW), h.listView(rightW, room)
+	left, right := h.sectionsView(leftW, room), h.listView(rightW, room)
 	for i := range room {
 		l, r := "", ""
 		if i < len(left) {
@@ -76,7 +80,7 @@ func noteLines(note string, width, n int) []string {
 	if i := strings.LastIndex(note, " "+symSep+" "); i >= 0 {
 		head, tail = note[:i], note[i:]
 	}
-	for w := ui.Width(head); ; w -= 4 {
+	for w := min(ui.Width(head), n*width); ; w -= 4 {
 		out := ui.WrapHanging(pad+ui.Clip(head, w)+tail, width, hang)
 		if len(out) <= n || w <= 8 {
 			return out[:min(n, len(out))]
@@ -135,12 +139,33 @@ func (h *home) note() string {
 	return ""
 }
 
-func (h *home) sectionsView(w int) []string {
-	out := []string{h.sectionRow(w, "", "Сейчас", h.mach.Counts[""])}
-	for _, s := range h.data.Sections {
+// sectionsView: разделы; в низком окне список едет за выбранным.
+func (h *home) sectionsView(w, room int) []string {
+	out, at := []string{h.sectionRow(w, "", "Сейчас", h.mach.Counts[""])}, 0
+	for i, s := range h.data.Sections {
 		out = append(out, h.sectionRow(w, s.Key, s.Title, h.mach.Counts[s.Key]))
+		if s.Key == h.sec {
+			at = i + 1
+		}
 	}
-	return out
+	if len(out) <= room {
+		return out
+	}
+	start, end := max(0, at-room+1), 0
+	if room >= 3 {
+		// Крайние строки заняты счетчиками скрытых разделов.
+		view := List{Rows: make([]Row, len(out)), Cursor: at}
+		start, end = view.window(room)
+		crop := out[start:end:end]
+		if start > 0 {
+			crop = append([]string{styleDim.Render("   " + symUp + " еще " + itoa(start))}, crop...)
+		}
+		if n := len(out) - end; n > 0 {
+			crop = append(crop, styleDim.Render("   "+symDown+" еще "+itoa(n)))
+		}
+		return crop
+	}
+	return out[start:min(len(out), start+room)]
 }
 
 func (h *home) sectionRow(w int, key, title string, c HomeCount) string {
@@ -181,12 +206,13 @@ func (h *home) listView(w, room int) []string {
 	view := List{Rows: make([]Row, len(lines)), Cursor: at, top: h.list.top}
 	start, end := view.window(room)
 	h.list.top = view.top
-	w = h.fitWidth(w)
+	cols := h.measure(w)
+	w = cols.width
 	draw := func(i int) string {
 		if lines[i] < 0 {
 			return ""
 		}
-		return h.rowView(lines[i], w, h.nameW(lines[i], w))
+		return h.rowView(lines[i], w, cols.name(h.rows[lines[i]].Value != ""))
 	}
 	hidden := func(from, to int) int {
 		n := 0
@@ -226,30 +252,44 @@ func (h *home) spaced() (lines []int, at int) {
 	return lines, at
 }
 
-// nameW: колонка имени по самому длинному; у строк состояния она своя. Тесно - имя ужимается, но не
-// больше, чем нужно описаниям.
-func (h *home) nameW(i, w int) int {
-	name, text := 0, 0
-	for _, r := range h.rows {
-		if !r.Head && r.Key != "open" && (r.Value == "") == (h.rows[i].Value == "") {
-			name = max(name, ui.Width(r.Name)+2)
-			text = max(text, ui.Width(strings.Join(r.Parts, ", ")+r.Value))
-		}
+// homeCols: ширины списка за один проход по строкам; у строк состояния колонка имени своя.
+type homeCols struct{ facts, values, width int }
+
+func (c homeCols) name(value bool) int {
+	if value {
+		return c.values
 	}
-	return min(name, max(12, (w-5)*9/20, w-5-text))
+	return c.facts
 }
 
-// fitWidth: список не шире своих строк, чтобы колонка "где" стояла рядом с фактом.
-func (h *home) fitWidth(w int) int {
-	need := 0
-	for i, r := range h.rows {
-		text := ui.Width(strings.Join(r.Parts, ", "))
-		if r.Value != "" {
-			text = ui.Width(r.Value)
-		}
-		need = max(need, 3+2+h.nameW(i, w)+text+2+homeWhereW)
+// measure: имя по самому длинному; тесно - ужимается, но не больше, чем нужно описаниям. Список не шире
+// своих строк, чтобы колонка "где" стояла рядом с фактом.
+func (h *home) measure(w int) homeCols {
+	var name, text [2]int
+	avail := w - 5
+	if w >= homeWhereAt && slices.ContainsFunc(h.rows, func(r homeLine) bool { return r.Where != "" }) {
+		avail -= homeWhereW + 1
 	}
-	return min(w, max(need, homeWhereAt))
+	for _, r := range h.rows {
+		if r.Head || r.Key == "open" {
+			continue
+		}
+		k, tw := 0, 0
+		if r.Value != "" {
+			k, tw = 1, ui.Width(r.Value)
+		} else {
+			for i, p := range r.Parts {
+				tw += ui.Width(p) + 2*btoi(i > 0)
+			}
+		}
+		name[k], text[k] = max(name[k], ui.Width(r.Name)+2), max(text[k], tw)
+	}
+	need := homeWhereAt
+	for k := range name {
+		name[k] = min(name[k], max(12, avail*9/20, avail-text[k]))
+		need = max(need, 3+2+name[k]+text[k]+2+homeWhereW)
+	}
+	return homeCols{facts: name[0], values: name[1], width: min(w, need)}
 }
 
 func (h *home) rowView(i, w, nameW int) string {
@@ -301,7 +341,7 @@ func (h *home) rowView(i, w, nameW int) string {
 	return SelRow(sel, w, body+text)
 }
 
-// fitParts: сколько бед влезло, про остальные - "и еще N"; одна длинная режется.
+// fitParts: сколько бед влезло, про остальные - "и еще N"; длинная режется, счет остальных остается.
 func fitParts(parts []string, w int) string {
 	for n := len(parts); n > 0; n-- {
 		line := strings.Join(parts[:n], ", ")
@@ -315,7 +355,11 @@ func fitParts(parts []string, w int) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return ui.Clip(parts[0], w)
+	more := ""
+	if n := len(parts) - 1; n > 0 {
+		more = " и еще " + itoa(n)
+	}
+	return ui.Clip(parts[0], max(1, w-ui.Width(more))) + more
 }
 
 // midClip: длинный адрес теряет середину - начало и зона отличают его от соседних; слова режутся с конца.

@@ -278,7 +278,7 @@ func (h *home) Update(msg tea.Msg, app *App) tea.Cmd {
 		h.data = HomeData(msg)
 		h.refill()
 		if h.searching {
-			h.search()
+			h.searchAgain()
 		}
 		return nil
 	case homeMachineMsg:
@@ -410,6 +410,21 @@ func (h *home) search() {
 		h.found.Rows = append(h.found.Rows, Row{Text: e.Title})
 	}
 	h.found.Skip(1)
+}
+
+// searchAgain: те же находки по свежим данным, выделение остается на прежней.
+func (h *home) searchAgain() {
+	was := h.hitAt(h.found.Cursor)
+	h.search()
+	if was == nil {
+		return
+	}
+	for i := range h.found.Rows {
+		if e := h.hitAt(i); e != nil && e.Kind == was.Kind && e.Title == was.Title {
+			h.found.Cursor = i
+			return
+		}
+	}
 }
 
 // hitAt: находка под строкой списка i; заголовок - nil.

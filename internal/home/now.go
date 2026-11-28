@@ -71,15 +71,25 @@ func (t trouble) words() string {
 	return t.Check.Name + ": " + t.Check.Text
 }
 
-func (t trouble) note() string {
-	note := t.Object
-	if d := t.Check.Detail; d != "" {
-		note += ": " + d
-	} else {
-		note += ": " + t.words()
+// detail: беда целиком, для подробности под списком.
+func (t trouble) detail() string {
+	if t.Check.Detail != "" {
+		return t.Check.Detail
 	}
-	if !t.At.IsZero() {
-		note += " \u00b7 проверено " + ui.Ago(t.At)
+	return t.words()
+}
+
+// noteOf: объект, все его беды и давность проверки.
+func noteOf(list []trouble) string {
+	var details []string
+	for _, t := range list {
+		if d := t.detail(); !slices.Contains(details, d) {
+			details = append(details, d)
+		}
+	}
+	note := list[0].Object + ": " + strings.Join(details, "; ")
+	if at := list[0].At; !at.IsZero() {
+		note += " \u00b7 проверено " + ui.Ago(at)
 	}
 	return note
 }
@@ -202,6 +212,7 @@ func objectRows(list []trouble, prefix string) []tui.HomeRow {
 	slices.SortStableFunc(list, func(a, b trouble) int { return int(b.Check.Level) - int(a.Check.Level) })
 	index := map[string]int{}
 	named := map[string]bool{}
+	var own [][]trouble
 	var out []tui.HomeRow
 	for _, t := range list {
 		id := t.section + " " + t.Object
@@ -216,12 +227,17 @@ func objectRows(list []trouble, prefix string) []tui.HomeRow {
 		if !ok {
 			index[id] = len(out)
 			out = append(out, tui.HomeRow{Key: prefix + " " + id, Level: t.Check.Level, Name: t.Object, Where: sectionNames[t.section],
-				Parts: []string{words}, Note: t.note(), Enter: t.enter, Open: t.open})
+				Parts: []string{words}, Enter: t.enter, Open: t.open})
+			own = append(own, []trouble{t})
 			continue
 		}
+		own[i] = append(own[i], t)
 		if !slices.Contains(out[i].Parts, words) {
 			out[i].Parts = append(out[i].Parts, words)
 		}
+	}
+	for i := range out {
+		out[i].Note = noteOf(own[i])
 	}
 	return out
 }
@@ -234,7 +250,7 @@ func groupRow(g []trouble, prefix string) tui.HomeRow {
 	}
 	row := tui.HomeRow{Key: prefix + " " + t.section + " " + t.cause(), Level: t.Check.Level, Name: t.cause(), Where: sectionNames[t.section]}
 	if len(names) == 1 {
-		row.Parts, row.Note, row.Enter, row.Open = names, t.note(), t.enter, t.open
+		row.Parts, row.Note, row.Enter, row.Open = names, noteOf(g), t.enter, t.open
 		return row
 	}
 	row.Parts = []string{ui.Count(len(names), "сервер", "сервера", "серверов")}
