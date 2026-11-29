@@ -3,7 +3,6 @@ package tui
 import (
 	"math/rand/v2"
 	"slices"
-	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -36,6 +35,9 @@ type HomeDetail struct {
 	Name, Short, Text, Fix string
 }
 
+// HomeFact: что известно об объекте помимо бед; пустой Text - данных нет.
+type HomeFact struct{ Name, Text string }
+
 // HomeRow: строка справа. Head - заголовок группы; у строки с Kids enter раскрывает список.
 type HomeRow struct {
 	Key     string // по нему выделение находит строку после обновления
@@ -45,6 +47,8 @@ type HomeRow struct {
 	Kind    string   // что за объект: "сервер", "сайт"
 	Parts   []string // что не так; не влезшее сворачивается в "и еще N"
 	Value   string   // готовое цветное значение вместо Parts
+	Facts   []HomeFact
+	Unknown bool // состояние неизвестно или известно не все
 	Details []HomeDetail
 	Own     int       // сколько первых Details относятся к самой строке, остальные - другие беды объекта
 	At      time.Time // когда проверяли
@@ -92,6 +96,7 @@ type HomeMachine struct {
 type HomeOpts struct {
 	Load    func() HomeData
 	Machine func() HomeMachine
+	Reread  func() HomeMachine // то же с прежним состоянием машины: заново только сохраненные проверки
 	Search  func(q string) []Hit
 }
 
@@ -101,6 +106,7 @@ type home struct {
 	mach      HomeMachine
 	machOK    bool
 	loading   bool
+	again     bool // вернулись до конца сбора: он мог прочитать проверки раньше, чем их обновили
 	started   time.Time
 	sec       string // буква раздела, пусто - "Сейчас"
 	inside    bool   // выделение справа
@@ -125,6 +131,7 @@ type homeLine struct {
 type (
 	homeDataMsg    HomeData
 	homeMachineMsg HomeMachine
+	homeRereadMsg  HomeMachine
 )
 
 // NewHome создаёт главный экран.
@@ -165,6 +172,15 @@ func (h *home) reload() tea.Cmd {
 		func() tea.Msg { return homeDataMsg(h.opts.Load()) },
 		func() tea.Msg { return homeMachineMsg(h.opts.Machine()) },
 	)
+}
+
+// Returned: пока был открыт другой экран, сервер или сайт могли проверить.
+func (h *home) Returned() tea.Cmd {
+	if h.loading {
+		h.again = true
+		return nil
+	}
+	return func() tea.Msg { return homeRereadMsg(h.opts.Reread()) }
 }
 
 // Animating: маскот моргает, пока главный открыт; секунды сбора идут, пока он не закончен.
@@ -270,6 +286,12 @@ func (h *home) refill() {
 	if i := slices.IndexFunc(h.rows, func(r homeLine) bool { return !r.Head && r.Key == key }); i >= 0 {
 		h.list.Cursor = i
 	}
+	// Пока выделение не внутри, вправо ведет сразу к первому объекту, а не к строке "раздел целиком".
+	if !h.inside && (key == "" || key == "open") {
+		if i := slices.IndexFunc(h.rows, func(r homeLine) bool { return !r.Head && r.Key != "open" }); i >= 0 {
+			h.list.Cursor = i
+		}
+	}
 	h.list.Skip(1)
 	if !h.selectable() {
 		h.inside = false
@@ -299,6 +321,18 @@ func (h *home) Update(msg tea.Msg, app *App) tea.Cmd {
 		return nil
 	case homeMachineMsg:
 		h.mach, h.machOK, h.loading = HomeMachine(msg), true, false
+		h.refill()
+		if h.again {
+			h.again = false
+			return h.Returned()
+		}
+		return nil
+	case homeRereadMsg:
+		if h.loading {
+			h.again = true
+			return nil
+		}
+		h.mach = HomeMachine(msg)
 		h.refill()
 		return nil
 	case tea.KeyPressMsg:
@@ -379,83 +413,6 @@ func (h *home) moveSection(k string) bool {
 		h.refill()
 	}
 	return true
-}
-
-func (h *home) searchKey(msg tea.KeyPressMsg, app *App) tea.Cmd {
-	hit := h.hitAt(h.found.Cursor)
-	switch k := msg.String(); k {
-	case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown":
-		h.found.Key(k, 10)
-		return nil
-	case "tab":
-		if hit != nil {
-			h.input.SetValue(hit.Title)
-			h.input.CursorEnd()
-			h.search()
-		}
-		return nil
-	case "enter":
-		// Поиск остается открытым: из найденного esc возвращает к тем же находкам.
-		if hit != nil && hit.Open != nil {
-			return app.Do(hit.Open())
-		}
-		return nil
-	}
-	var cmd tea.Cmd
-	before := h.input.Value()
-	h.input, cmd = h.input.Update(msg)
-	if h.input.Value() != before {
-		h.search()
-	}
-	return cmd
-}
-
-// search: находки по набранному; пустой запрос - недавние команды.
-func (h *home) search() {
-	h.hits = h.data.Recent
-	if q := strings.TrimSpace(h.input.Value()); q != "" {
-		h.hits = h.opts.Search(q)
-	}
-	h.found = List{}
-	last := ""
-	for _, e := range h.hits {
-		if e.Kind != last {
-			last = e.Kind
-			h.found.Rows = append(h.found.Rows, Row{Header: true, Text: e.Kind})
-		}
-		h.found.Rows = append(h.found.Rows, Row{Text: e.Title})
-	}
-	h.found.Skip(1)
-}
-
-// searchAgain: те же находки по свежим данным, выделение остается на прежней.
-func (h *home) searchAgain() {
-	was := h.hitAt(h.found.Cursor)
-	h.search()
-	if was == nil {
-		return
-	}
-	for i := range h.found.Rows {
-		if e := h.hitAt(i); e != nil && e.Kind == was.Kind && e.Title == was.Title {
-			h.found.Cursor = i
-			return
-		}
-	}
-}
-
-// hitAt: находка под строкой списка i; заголовок - nil.
-func (h *home) hitAt(i int) *Hit {
-	n := 0
-	for j, r := range h.found.Rows {
-		if r.Header {
-			continue
-		}
-		if j == i {
-			return &h.hits[n]
-		}
-		n++
-	}
-	return nil
 }
 
 // look: настроение машины, поверх него - исход последнего действия сессии; моргание.

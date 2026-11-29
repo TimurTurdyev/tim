@@ -1,6 +1,9 @@
 package health
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Issue: проблема одного сайта или сервера и когда ее увидели. News - перемена с прошлого раза,
 // а не постоянная находка.
@@ -11,8 +14,24 @@ type Issue struct {
 	News   bool
 }
 
+// Fact: что известно об объекте помимо бед. Пустой Text - данных нет.
+type Fact struct{ Name, Text string }
+
+// Object: сайт или сервер из списка; нулевое At - его еще не проверяли.
+type Object struct {
+	Name  string
+	At    time.Time
+	Facts []Fact
+}
+
+// Partial: проверяли, но узнали не все.
+func (o Object) Partial() bool {
+	return slices.ContainsFunc(o.Facts, func(f Fact) bool { return f.Text == "" })
+}
+
 // Known: что известно о списке сайтов или серверов из кэша, без новых запросов.
 type Known struct {
+	Objects []Object
 	Issues  []Issue
 	Total   int
 	Checked int

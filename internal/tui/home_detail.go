@@ -42,10 +42,22 @@ func (h *home) noteView(width, n int) []string {
 			age = " " + symSep + " " + age
 		}
 		return wrapFit(width, n, func(w int) string {
-			return name + ": " + briefDetails(r.Details, r.Own, w-ui.Width(name+age)-2) + age
+			w -= ui.Width(name+age) + 2
+			text := briefDetails(r.Details, r.Own, w)
+			if facts := r.factText(w - ui.Width(text) - 3); facts != "" {
+				text += " " + symSep + " " + facts
+			}
+			return name + ": " + text + age
+		})
+	case len(r.Facts) > 0:
+		age := " " + symSep + " " + ageOf(r.At)
+		return wrapFit(width, n, func(w int) string {
+			return name + ": " + r.factText(w-ui.Width(name+age)-2) + age
 		})
 	case r.Value != "":
 		return noteLines(name+": "+ui.StripANSI(r.Value), width, n)
+	case r.Unknown:
+		return noteLines(name+": "+r.Note, width, n)
 	}
 	return noteLines(r.Note, width, n)
 }
@@ -114,7 +126,11 @@ func (h *home) detailView(w, room int) []string {
 		if h.sec == "" {
 			hint = "выбрать проблему"
 		}
-		return dimLines("enter или "+symArrow+" - "+hint, w, 0)
+		out := dimLines("enter или "+symArrow+" - "+hint, w, 0)
+		if h.sec != "" {
+			out = append(out, dimLines(h.sec+" - раздел целиком", w, 0)...)
+		}
+		return out
 	}
 	title := r.Name
 	if r.Key == "open" {
@@ -171,6 +187,8 @@ func (h *home) detailBody(r *homeLine, w, room int, tight bool) []string {
 		return sampleLines(r.Kids, w, room)
 	case r.Value != "":
 		return ui.WrapHanging(r.Value, w, 0)
+	case len(r.Details) == 0 && len(r.Facts) > 0:
+		return r.factLines(w, room)
 	case len(r.Details) == 0:
 		_, note, _ := strings.Cut(r.Note, ": ")
 		if r.Key != "open" {
@@ -226,6 +244,92 @@ func (h *home) detailBody(r *homeLine, w, room int, tight bool) []string {
 			more = "и еще " + itoa(n) + ", есть ошибки"
 		}
 		out = append(out, styleDim.Render(more))
+	}
+	if gap := btoi(!tight); len(r.Facts) > 0 && len(out)+gap < room {
+		out = append(append(out, make([]string, gap)...), r.factLines(w, room-len(out)-gap)...)
+	}
+	return out
+}
+
+// factLines: сведения столбцом, а в тесноте - через запятую.
+func (r HomeRow) factLines(w, room int) []string {
+	if len(r.Facts) > room {
+		for fit := room * w; ; fit -= 4 {
+			if out := dimLines(r.factText(fit), w, 0); len(out) <= room || fit <= w {
+				return out[:min(room, len(out))]
+			}
+		}
+	}
+	nameW := 0
+	for _, f := range r.Facts {
+		nameW = max(nameW, ui.Width(f.Name)+2)
+	}
+	var out []string
+	for _, f := range r.Facts {
+		text := styleDim.Render("нет данных")
+		if f.Text != "" {
+			text = styleText.Render(ui.Clip(f.Text, w-nameW))
+		}
+		out = append(out, styleDim.Render(ui.Pad(f.Name, nameW))+text)
+	}
+	return out
+}
+
+// factText: сведения в w колонок, в конце - чего не узнали: "ответ 200, нет данных: почта". Тесно -
+// неизвестное числом. Не влезшие сведения не считаются: это не беды.
+func (r HomeRow) factText(w int) string {
+	clip := func(s string) string {
+		if ui.Width(s) > w && len(r.Details) > 0 {
+			return "" // после бед обрывок сведений не нужен
+		}
+		return ui.Clip(s, w)
+	}
+	var words []string
+	if len(r.Details) == 0 {
+		words = slices.Clone(r.Parts)
+	}
+	var missing []string
+	for _, f := range r.Facts {
+		switch {
+		case f.Text == "":
+			missing = append(missing, f.Name)
+		case f.Name == "ОС":
+			words = append(words, f.Text)
+		default:
+			words = append(words, f.Name+" "+f.Text)
+		}
+	}
+	if len(missing) == 0 {
+		if out := fitWords(words, w); out != "" || len(words) == 0 {
+			return out
+		}
+		return clip(words[0])
+	}
+	tail := "нет данных: " + strings.Join(missing, ", ")
+	if len(words) == 0 {
+		return clip(tail)
+	}
+	sep := " " + symSep + " "
+	if ui.Width(words[0]+sep+tail) > w {
+		tail = "нет данных: " + itoa(len(missing))
+	}
+	if known := fitWords(words, w-ui.Width(sep+tail)); known != "" {
+		return known + sep + tail
+	}
+	return clip(tail)
+}
+
+// fitWords: сколько частей влезло.
+func fitWords(words []string, w int) string {
+	out := ""
+	for i, s := range words {
+		if i > 0 {
+			s = ", " + s
+		}
+		if ui.Width(out+s) > w {
+			break
+		}
+		out += s
 	}
 	return out
 }
@@ -283,6 +387,9 @@ func noteLines(note string, width, n int) []string {
 // brief: беды строки в w колонок. Если под "и еще N" ушла бы ошибка, вместо
 // описаний идут имена проверок: что сломано, важнее подробностей.
 func (r HomeRow) brief(w int) string {
+	if len(r.Details) == 0 && len(r.Facts) > 0 {
+		return r.factText(w)
+	}
 	n := fitCount(r.Parts, w, 0)
 	var bad []string
 	rest := 0

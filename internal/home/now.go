@@ -50,6 +50,7 @@ type trouble struct {
 	goes    string // то же полнее
 	now     bool
 	open    func() tui.Action
+	about   health.Object // сайт или сервер целиком
 }
 
 func (t trouble) urgent() bool { return t.now || t.Check.Level == level.Bad }
@@ -98,33 +99,56 @@ func details(own, all []trouble) (out []tui.HomeDetail, first int) {
 	return out, first
 }
 
-// machine: беды, состояние машины и содержимое разделов - то, что считается дольше остального.
+// machineState: состояние машины, самая долгая часть главного.
+type machineState struct {
+	lines     []motd.Line
+	health    health.Machine
+	forgotten int
+}
+
+// machine: беды, состояние машины и содержимое разделов.
 func (h *Home) machine() tui.HomeMachine {
 	lines, m := motd.Rows(h.env.Cfg, nil)
+	s := &machineState{lines, m, len(machine.Forgotten(machine.PortsFull(h.env.Cfg), machine.ForgottenAfter))}
+	h.last.Store(s)
+	return h.pages(s)
+}
+
+// reread: сохраненные проверки заново, машина - какой была.
+func (h *Home) reread() tui.HomeMachine {
+	if s := h.last.Load(); s != nil {
+		return h.pages(s)
+	}
+	return h.machine()
+}
+
+func (h *Home) pages(s *machineState) tui.HomeMachine {
+	lines, m := s.lines, s.health
 	srv, web := servers.Known(h.env), sites.Known(h.env.Cfg)
-	list := h.machineTroubles(m)
-	for _, i := range web.Issues {
-		list = append(list, trouble{Issue: i, section: secSites, kind: "сайт", enter: "домен",
-			goes: "открыть и проверить домен",
-			open: func() tui.Action { return tui.Action{Push: sites.DomainScreen(h.env, i.Object)} }})
+	list := h.machineTroubles(m, s.forgotten)
+	siteOf := func(name string) trouble {
+		return trouble{section: secSites, kind: "сайт", enter: "проверить домен", goes: "открыть и проверить домен",
+			open: func() tui.Action { return tui.Action{Push: sites.DomainScreen(h.env, name)} }}
 	}
-	for _, i := range srv.Issues {
-		list = append(list, trouble{Issue: i, section: secServers, kind: "сервер", enter: "сервер",
-			goes: "открыть и обновить по ssh",
-			open: func() tui.Action { return tui.Action{Push: servers.Screen(h.env, i.Object)} }})
+	serverOf := func(name string) trouble {
+		return trouble{section: secServers, kind: "сервер", enter: "обновить по ssh", goes: "открыть и обновить по ssh",
+			open: func() tui.Action { return tui.Action{Push: servers.Screen(h.env, name)} }}
 	}
+	list = append(append(list, about(web, siteOf)...), about(srv, serverOf)...)
 	out := tui.HomeMachine{Mood: m.Mood(time.Now()), Counts: map[string]tui.HomeCount{}, Pages: map[string][]tui.HomeRow{},
 		Notes: map[string]string{
 			"":         knownNote("сайты", web, true) + " \u00b7 " + knownNote("серверы", srv, true),
 			secServers: knownNote("серверы", srv, false), secSites: knownNote("сайты", web, false),
 		},
-		Empty: map[string]string{"": nowEmpty(web, srv), secServers: knownEmpty(srv),
-			secSites: knownEmpty(web)}}
+		Empty: map[string]string{"": nowEmpty(web, srv),
+			secServers: "серверов нет: tim берет их из ~/.ssh/config", secSites: "сайтов нет: их список - sites в конфиге"}}
 	out.Pages[""] = nowPage(list)
 	for _, key := range sectionKeys {
 		own := only(list, func(t trouble) bool { return t.section == key })
 		out.Pages[key], out.Counts[key] = objectRows(own, byObject(own), "sec"), countOf(own)
 	}
+	out.Pages[secSites] = objectPage(out.Pages[secSites], web, siteOf)
+	out.Pages[secServers] = objectPage(out.Pages[secServers], srv, serverOf)
 	out.Counts[""] = countOf(only(list, trouble.urgent))
 	for _, l := range lines {
 		if l.Brief != "" {
@@ -142,7 +166,7 @@ func (h *Home) machine() tui.HomeMachine {
 }
 
 // machineTroubles: память, диск, обход и страж машины и забытые процессы.
-func (h *Home) machineTroubles(m health.Machine) []trouble {
+func (h *Home) machineTroubles(m health.Machine, forgotten int) []trouble {
 	var out []trouble
 	for _, w := range m.Warnings() {
 		name, text, ok := strings.Cut(w.Text, ": ")
@@ -154,10 +178,10 @@ func (h *Home) machineTroubles(m health.Machine) []trouble {
 		out = append(out, trouble{section: key, enter: strings.ToLower(dest), goes: goesTo(dest), now: w.Kind != health.Guard, open: open,
 			Issue: health.Issue{Object: name, Check: health.Check{Level: f.Level, Text: text, Detail: strings.TrimPrefix(w.Full(), name+": ")}}})
 	}
-	if n := len(machine.Forgotten(machine.PortsFull(h.env.Cfg), machine.ForgottenAfter)); n > 0 {
+	if forgotten > 0 {
 		out = append(out, trouble{section: secMachine, enter: "запущенные", goes: goesTo("Запущенные"),
 			open:  func() tui.Action { return tui.Action{Push: machine.RunningScreen(h.env)} },
-			Issue: health.Issue{Object: "забытые процессы", Check: health.Check{Level: level.Warn, Text: strconv.Itoa(n) + " на портах"}}})
+			Issue: health.Issue{Object: "забытые процессы", Check: health.Check{Level: level.Warn, Text: strconv.Itoa(forgotten) + " на портах"}}})
 	}
 	return out
 }
@@ -246,7 +270,8 @@ func objectRows(list []trouble, all map[string][]trouble, prefix string) []tui.H
 			continue
 		}
 		delete(own, t.id())
-		row := tui.HomeRow{Key: prefix + " " + t.id(), Level: t.Check.Level, Name: t.Object, Kind: t.kind, At: t.At,
+		row := tui.HomeRow{Key: prefix + " " + t.id(), Level: t.Check.Level, Name: t.Object, Kind: t.kind, At: t.about.At,
+			Facts: factsOf(t.about, all[t.id()]),
 			Parts: parts(mine), Enter: t.enter, Goes: t.goes, Open: t.open}
 		row.Details, row.Own = details(mine, all[t.id()])
 		out = append(out, row)
@@ -286,7 +311,10 @@ func groupRow(g []trouble, all map[string][]trouble, prefix string) tui.HomeRow 
 		return row
 	}
 	count := ui.Count(len(names), "сервер", "сервера", "серверов")
-	if t.section == secSites {
+	switch {
+	case t.section == secSites && t.News:
+		count = ui.Count(len(names), "домен", "домена", "доменов")
+	case t.section == secSites:
 		count = ui.Count(len(names), "сайт", "сайта", "сайтов")
 	}
 	return tui.HomeRow{Key: key, Level: t.Check.Level, Name: t.cause(), Parts: []string{count}, Kids: kids}
@@ -370,16 +398,4 @@ func nowEmpty(web, srv health.Known) string {
 		return "с машиной все в порядке, а сайты и серверы еще не проверялись: открой их раздел"
 	}
 	return "известных проблем нет"
-}
-
-func knownEmpty(k health.Known) string {
-	switch {
-	case k.Total == 0:
-		return ""
-	case k.Checked == 0:
-		return "еще не проверялись: открой раздел"
-	case k.Checked < k.Total:
-		return "у проверенных замечаний нет"
-	}
-	return "замечаний нет"
 }

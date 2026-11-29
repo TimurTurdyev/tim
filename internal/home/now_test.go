@@ -1,7 +1,10 @@
 package home
 
 import (
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/level"
@@ -33,5 +36,41 @@ func TestNowPage(t *testing.T) {
 	}
 	if c := countOf(list); c.Bad != 4 || c.Warn != 1 {
 		t.Errorf("счетчик %+v, нужно 4 ошибки и 1 замечание", c)
+	}
+}
+
+// Каждый объект раздела - одна строка: новое у домена вне списка не сливается с сайтами, а у сайта с тем
+// же именем не дает второй строки.
+func TestObjectPage(t *testing.T) {
+	now := time.Now()
+	full := []health.Fact{{Name: "ответ", Text: "200"}}
+	k := health.Known{Objects: []health.Object{
+		{Name: "bad.example.com", At: now, Facts: full}, {Name: "example.com", At: now, Facts: full},
+		{Name: "fine.example.com", At: now.Add(-100 * time.Hour), Facts: full}, {Name: "new.example.com"},
+		{Name: "part.example.com", At: now, Facts: append(full, health.Fact{Name: "почта"})}}}
+	issue := func(object string, l level.Level, news bool) {
+		k.Issues = append(k.Issues, health.Issue{Object: object, News: news, Check: health.Check{Name: "x", Level: l, Text: "x"}})
+	}
+	issue("bad.example.com", level.Warn, false)
+	issue("bad.example.com", level.Bad, false)
+	issue("example.com", level.Warn, true)
+	issue("example.org", level.Warn, true)
+	of := func(string) trouble { return trouble{section: secSites, kind: "сайт"} }
+	list := about(k, of)
+	rows := objectPage(objectRows(list, byObject(list), "sec"), k, of)
+	want := []string{"ЕСТЬ ЗАМЕЧАНИЯ", "bad.example.com сайт", "example.com сайт", "example.org домен",
+		"НЕ ХВАТАЕТ ДАННЫХ", "new.example.com сайт", "part.example.com сайт", "БЕЗ ЗАМЕЧАНИЙ", "fine.example.com сайт"}
+	var got []string
+	for _, r := range rows {
+		got = append(got, strings.TrimSpace(r.Name+" "+r.Kind))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("строки:\n%q\nнужно:\n%q", got, want)
+	}
+	if rows[2].At.IsZero() {
+		t.Error("у сайта с новым потерялась давность проверки")
+	}
+	if c := countOf(list); c.Bad != 1 || c.Warn != 2 {
+		t.Errorf("счетчик %+v, нужно 1 и 2", c)
 	}
 }

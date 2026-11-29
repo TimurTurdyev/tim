@@ -48,7 +48,7 @@ var changingCmds = map[string][]string{"direct": {"", "list", "check", "watch"},
 
 func (h *Home) screen() tui.Screen {
 	index := sync.OnceValue(h.newIndex)
-	return tui.NewHome(tui.HomeOpts{Load: h.load, Machine: h.machine,
+	return tui.NewHome(tui.HomeOpts{Load: h.load, Machine: h.machine, Reread: h.reread,
 		Search: func(q string) []tui.Hit { return h.search(index(), q) }})
 }
 

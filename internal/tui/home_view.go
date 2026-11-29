@@ -18,6 +18,7 @@ const (
 	homeDetailW  = 60  // строка длиннее читается хуже
 	homeDetailAt = 116 // от такой ширины подробности рядом со списком, уже - под ним
 	homeDetailH  = 12  // подробностям тесно, если строк меньше
+	homeFactW    = 26  // столько сведений видно и при длинных именах
 	homeOnePane  = 64  // уже - виден только один столбец
 	homeTiny     = 10  // ниже - подробность в одну строку
 	homeLow      = 16  // ниже - без маскота и состояния машины: место списку
@@ -304,6 +305,9 @@ func (h *home) measure(w int) homeCols {
 				tw += ui.Width(p) + 2*btoi(i > 0)
 			}
 		}
+		if len(r.Details) == 0 && len(r.Facts) > 0 {
+			tw = homeFactW
+		}
 		name[k], text[k] = max(name[k], ui.Width(r.Name)+2), max(text[k], tw)
 	}
 	for k := range name {
@@ -315,7 +319,7 @@ func (h *home) measure(w int) homeCols {
 func (h *home) rowView(i, w, nameW int) string {
 	r := h.rows[i]
 	if r.Head {
-		return "   " + styleHead.Render(r.Name)
+		return "   " + styleHead.Render(ui.Clip(r.Name, w-3))
 	}
 	sel := h.inside && i == h.list.Cursor
 	paint := styleText
@@ -323,7 +327,7 @@ func (h *home) rowView(i, w, nameW int) string {
 		paint = styleBold
 	}
 	if r.Key == "open" {
-		return SelRow(sel, w, styleAccent.Render(symArrow)+" "+paint.Render(r.Name))
+		return SelRow(sel, w, styleAccent.Render(symArrow)+" "+paint.Render(r.Name)+"  "+styleKeyCap.Render(" "+h.sec+" "))
 	}
 	mark := " "
 	switch {
@@ -335,6 +339,10 @@ func (h *home) rowView(i, w, nameW int) string {
 		mark = styleBad.Render(symCross)
 	case r.Level == level.Warn:
 		mark = styleAmber.Render(symWarn)
+	case r.Unknown:
+		mark = styleDim.Render("?")
+	case r.Level == level.OK:
+		mark = ui.OK(symLamp)
 	}
 	if r.kid {
 		mark = "  " + mark
@@ -354,59 +362,4 @@ func btoi(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-// searchView: находки поиска во всю ширину, по группам.
-func (h *home) searchView(width, height int) []string {
-	q := strings.TrimSpace(h.input.Value())
-	switch {
-	case len(h.hits) == 0 && q == "":
-		return []string{"   " + styleDim.Render("набери, что ищешь; здесь же появятся недавние команды")}
-	case len(h.hits) == 0:
-		return []string{"   " + styleDim.Render("ничего похожего на \""+q+"\"")}
-	}
-	titleW := 0
-	for _, e := range h.hits {
-		titleW = max(titleW, ui.Width(e.Title)+2)
-	}
-	titleW = min(titleW, 34)
-	var out []string
-	start, end := h.found.window(max(3, height-1))
-	if n := hitsIn(h.found.Rows[:start]); n > 0 {
-		out = append(out, styleDim.Render("   "+symUp+" еще "+itoa(n)+" выше"))
-	}
-	for i := start; i < end; i++ {
-		r := h.found.Rows[i]
-		if r.Header {
-			out = append(out, "   "+styleHead.Render(strings.ToUpper(r.Text)))
-			continue
-		}
-		e := h.hitAt(i)
-		sel := i == h.found.Cursor
-		name := styleText.Render(e.Title)
-		if sel {
-			name = styleBold.Render(e.Title)
-		}
-		hint := e.Hint
-		if e.Edit {
-			hint = "правка в : " + symSep + " " + hint
-		}
-		rest := width - 3 - titleW - ui.Width(e.Note)
-		out = append(out, SelRow(sel, width, ui.Fit(name, titleW)+ui.Fit(styleDim.Render(hint), max(8, rest-1))+e.Note))
-	}
-	if n := hitsIn(h.found.Rows[end:]); n > 0 {
-		out = append(out, styleDim.Render("   "+symDown+" еще "+itoa(n)+" ниже"))
-	}
-	return out
-}
-
-// hitsIn: сколько строк без заголовков.
-func hitsIn(rows []Row) int {
-	n := 0
-	for _, r := range rows {
-		if !r.Header {
-			n++
-		}
-	}
-	return n
 }

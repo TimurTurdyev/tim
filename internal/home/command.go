@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -40,6 +41,7 @@ type Home struct {
 	prepare   func(args []string)
 	utils     []string
 	entries   func() []tui.CommandEntry
+	last      atomic.Pointer[machineState]
 }
 
 // Options: что экранному режиму нужно от корня.

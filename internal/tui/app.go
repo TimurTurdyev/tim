@@ -220,6 +220,10 @@ func (a *App) Replace(s Screen) tea.Cmd {
 func (a *App) Pop() tea.Cmd {
 	if len(a.stack) > 1 {
 		a.stack = a.stack[:len(a.stack)-1]
+		f := a.stack[len(a.stack)-1]
+		if s, ok := f.s.(interface{ Returned() tea.Cmd }); ok {
+			return own(f.id, s.Returned())
+		}
 		return nil
 	}
 	a.quit = true
@@ -406,8 +410,7 @@ func (a *App) escape() tea.Cmd {
 		return nil
 	}
 	if len(a.stack) > 1 {
-		a.stack = a.stack[:len(a.stack)-1]
-		return nil
+		return a.Pop()
 	}
 	if time.Since(a.escAt) < escWindow {
 		a.quit = true
