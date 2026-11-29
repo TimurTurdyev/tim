@@ -68,6 +68,32 @@ func (b *board) head(width int) []string {
 	return out
 }
 
+// card: карточка выбранной строки; действия над строкой - её капы.
+func (b *board) card(row *BoardRow) *Card {
+	if row == nil {
+		return nil
+	}
+	c := row.Card
+	if c == nil && row.Title != "" {
+		c = &Card{Title: row.Title, Sub: row.Sub, Extra: row.Pane}
+	}
+	if c == nil {
+		return nil
+	}
+	out := *c
+	if out.Enter == "" && b.opts.Enter != nil {
+		out.Enter = b.opts.Enter(row)
+	}
+	if len(out.Actions) == 0 {
+		for _, a := range b.opts.Actions {
+			if !a.Free && !a.Hidden && a.Key != "enter" && a.fits(row) {
+				out.Actions = append(out.Actions, CardAction{a.Key, a.Label, a.Note})
+			}
+		}
+	}
+	return &out
+}
+
 // clipRows: не больше n строк; последняя говорит, сколько не влезло.
 func clipRows(rows []string, n int) []string {
 	if len(rows) <= n {

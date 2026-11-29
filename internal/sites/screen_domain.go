@@ -11,10 +11,8 @@ import (
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/app"
-	"github.com/TimurTurdyev/tim/internal/baseline"
 	"github.com/TimurTurdyev/tim/internal/domaudit"
 	"github.com/TimurTurdyev/tim/internal/health"
-	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/par"
 	"github.com/TimurTurdyev/tim/internal/runner"
@@ -29,7 +27,7 @@ type domainLoad struct {
 	keep    bool       // итог проверок сайта - в кэш главной
 	mu      sync.Mutex // сам сбор: вкладки ждут один и тот же
 	rep     *domaudit.Report
-	lamps   []string
+	checks  []health.Check
 	smu     sync.Mutex // этапы и свои адреса - их читает отрисовка, пока сбор держит mu
 	mine    map[string]bool
 	stages  []string
@@ -37,11 +35,11 @@ type domainLoad struct {
 }
 
 // get: отчёт, а по fresh - собрать заново; вкладки ждут один и тот же сбор.
-func (l *domainLoad) get(fresh bool) (*domaudit.Report, []string) {
+func (l *domainLoad) get(fresh bool) (*domaudit.Report, []health.Check) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.rep != nil && !fresh {
-		return l.rep, l.lamps
+		return l.rep, l.checks
 	}
 	l.smu.Lock()
 	l.started, l.stages = time.Now(), nil
@@ -56,7 +54,7 @@ func (l *domainLoad) get(fresh bool) (*domaudit.Report, []string) {
 	opt.FreshCRT, opt.Notify = fresh, note
 	par.All(func() {
 		var row health.Row
-		if l.lamps, row = domainLamps(l.domain, opt.Quiet); l.keep {
+		if l.checks, row = domainChecks(l.domain, opt.Quiet); l.keep {
 			health.SaveRows([]health.Row{row})
 		}
 	}, func() { l.rep = collectDomain(l.domain, opt) })
@@ -66,7 +64,7 @@ func (l *domainLoad) get(fresh bool) (*domaudit.Report, []string) {
 		l.mine[a.IP] = a.Own
 	}
 	l.smu.Unlock()
-	return l.rep, l.lamps
+	return l.rep, l.checks
 }
 
 // own: адрес - сервер домена; зовётся при каждой отрисовке, поэтому мимо замка сбора.
@@ -98,7 +96,7 @@ func (l *domainLoad) check(ip string) (string, error) {
 // wait: заметка сбора - бегунок, секунды и последний этап.
 func (l *domainLoad) wait(width int) []string {
 	l.smu.Lock()
-	stage, started := "лампы сайта, сертификата, почты", l.started
+	stage, started := "сайт, сертификат, домен и почта", l.started
 	if n := len(l.stages); n > 0 {
 		stage = l.stages[n-1]
 	}
@@ -142,10 +140,10 @@ func domainScreen(env *app.Env, domain string, opt domaudit.Options, keep bool) 
 	command := func(*tui.BoardRow) string { return "tim domain " + domain }
 	names := tui.NewBoard(tui.BoardOpts{
 		Crumbs: []string{"Сайты", domain}, Tab: "Имена", Search: true, Order: "проблемные сверху",
-		Command: command, Wait: load.wait,
-		Load: func(fresh bool) tui.BoardData { rep, lamps := load.get(fresh); return namesData(rep, lamps) },
+		Command: command, Wait: load.wait, Refresh: true,
+		Load: load.names(),
 		Actions: []tui.BoardAction{
-			{Key: "enter", Label: "подробно", Do: func(row *tui.BoardRow) tui.Action { return env.Result([]string{"site", plainID(row)}) }},
+			{Key: "enter", Label: "подробно", Do: func(row *tui.BoardRow) tui.Action { return env.Result(detailsOf(domain, row)) }},
 			mapAction, tableAction, acceptAction(outsideObject(domain)),
 		},
 	}).(tui.Tab)
@@ -153,72 +151,6 @@ func domainScreen(env *app.Env, domain string, opt domaudit.Options, keep bool) 
 		Do: func(row *tui.BoardRow) tui.Action { return env.Result([]string{"ip", plainID(row)}) }})
 	mail := mailTab(env, domain)
 	return tui.NewTabs([]string{"Сайты", domain}, []tui.Tab{names, addrs, recordsTab(domain, opt.Quiet), certTab(domain, opt.Quiet), mail, twinsTab(domain)}, 0)
-}
-
-func namesData(rep *domaudit.Report, lamps []string) tui.BoardData {
-	d := tui.BoardData{Status: ui.Count(len(rep.Hosts), "имя", "имени", "имён") + " \u00b7 " + ui.Count(len(rep.Addrs), "адрес", "адреса", "адресов"),
-		Tab: "Имена " + strconv.Itoa(len(rep.Hosts))}
-	d.Head = []string{strings.Join(lamps, "   ")}
-	d.Columns = ui.Pad("ИМЯ", 30) + ui.Pad("ОТВЕТ", 12) + "ЗАМЕТКА"
-	d.Wide = true
-	v := newDomainView(rep)
-	fresh, _ := outsideNew(rep.Domain)
-	group := func(h domaudit.Host) string {
-		if _, ok := fresh[h.Name]; ok {
-			return "НОВОЕ СНАРУЖИ"
-		}
-		return hostGroup(rep, h)
-	}
-	hosts := sortHosts(rep)
-	slices.SortStableFunc(hosts, func(a, b domaudit.Host) int { return newRank(fresh, a) - newRank(fresh, b) })
-	counts := map[string]int{}
-	for _, h := range hosts {
-		counts[group(h)]++
-	}
-	for _, h := range hosts {
-		row := v.row(h)
-		g := group(h)
-		row.Group = g + " \u00b7 " + strconv.Itoa(counts[g])
-		if it, ok := fresh[h.Name]; ok {
-			row.ID = newID + kindHost + " " + h.Name
-			row.Pane = append(row.Pane, ui.Warn("новое имя: "+appearedText(it)+", знает "+h.Source),
-				ui.Dim("\u2192 не твоё - найти, кто завёл запись в DNS; своё - space"))
-		}
-		d.Rows = append(d.Rows, row)
-	}
-	if len(rep.Related) > 0 {
-		d.Foot = append(d.Foot, ui.Dim("в тех же сертификатах: "+strings.Join(cut(rep.Related, 8), " ")))
-	}
-	for _, n := range append(sourceLines(rep, false), rep.Notes...) {
-		d.Foot = append(d.Foot, ui.Dim(n))
-	}
-	for _, e := range rep.Errors {
-		d.Foot = append(d.Foot, ui.Warn("\u25b2 "+e))
-	}
-	d.Empty = "Ни одно имя не резолвится: домена нет, он не делегирован или DNS недоступен"
-	return d
-}
-
-// newRank: сам домен первым, за ним новое снаружи.
-func newRank(fresh map[string]baseline.Item, h domaudit.Host) int {
-	if _, ok := fresh[h.Name]; ok {
-		return 1
-	}
-	if h.Source == "апекс" {
-		return 0
-	}
-	return 2
-}
-
-// hostGroup: беда, сам домен или остальные имена.
-func hostGroup(rep *domaudit.Report, h domaudit.Host) string {
-	switch {
-	case h.Takeover != nil || h.Silent() || h.Internal || h.Status >= 400 || h.CertError != "":
-		return "ВНИМАНИЕ"
-	case h.Name == rep.Domain:
-		return "САМ ДОМЕН"
-	}
-	return "ИМЕНА"
 }
 
 func mailWord(l level.Level) string {
@@ -231,50 +163,6 @@ func mailWord(l level.Level) string {
 		return "в порядке"
 	}
 	return "-"
-}
-
-// siteRow: проверки карточки в том виде, в каком их ведет обход. Почту он смотрит у всего домена, а карточка -
-// у самого имени: у поддомена это разные ответы, поэтому его почта остается непроверенной.
-func siteRow(host string, site, cert, reg health.Check, m *inspect.Mail) health.Row {
-	mail := health.Check{Name: "почта", Level: level.Skip, Text: "-"}
-	if host == inspect.Registrable(host) {
-		mail = health.MailOf(host, m)
-	}
-	return health.Row{Name: host, Checks: []health.Check{site, cert, mail, reg}}
-}
-
-// domainLamps: сайт, сертификат, регистрация и почта домена - по лампе на каждое, и они же строкой обхода.
-func domainLamps(domain string, quiet bool) ([]string, health.Row) {
-	site := health.Site("https://" + domain)
-	cert := health.Cert(domain)
-	lamps := []string{level.Lamp(site.Level, "сайт "+site.Text), level.Lamp(cert.Level, "сертификат "+cert.Text)}
-	if cert.Level >= level.Warn {
-		lamps[1] += ui.Dim("  причина - вкладка Сертификат")
-	}
-	reg, err := registration(domain, quiet)
-	if err == nil && !reg.Expires.IsZero() {
-		c := health.Deadline("домен", reg.Expires, health.DomainWarnDays, health.DomainBadDays)
-		lamp := level.Lamp(c.Level, "домен "+c.Text) + ui.Dim("  "+reg.Registrar)
-		if c.Level >= level.Warn {
-			lamp += ui.Dim(" - продлить там, лучше с автопродлением")
-		}
-		lamps = append(lamps, lamp)
-	}
-	m := inspect.MailCheck(domain, inspect.DKIMSelectors)
-	verdict, reasons := m.Verdict()
-	switch {
-	case m.NullMX:
-		lamps = append(lamps, level.Lamp(level.Skip, "почта: домен её не принимает"))
-	case verdict == level.Skip:
-		lamps = append(lamps, level.Lamp(level.Skip, "почта: "+strings.Join(reasons, ", ")))
-	case verdict == level.OK:
-		lamps = append(lamps, level.Lamp(level.OK, "почта настроена"))
-	case verdict == level.Warn:
-		lamps = append(lamps, level.Lamp(level.Warn, "почта: "+strings.Join(reasons, ", "))+ui.Dim("  что сделать - вкладка Почта"))
-	default:
-		lamps = append(lamps, level.Lamp(level.Bad, "почта: "+strings.Join(reasons, ", "))+ui.Dim("  письма могут уходить в спам, что сделать - вкладка Почта"))
-	}
-	return lamps, siteRow(domain, site, cert, health.RegOf(reg, err), m)
 }
 
 // domainView: отчёт с указателями по адресам для строк имён.
@@ -307,19 +195,43 @@ func (v domainView) row(h domaudit.Host) tui.BoardRow {
 		ip = h.IPs[0]
 	}
 	lvl, word, note := hostState(h)
+	if hostGroup(v.rep, h) == later {
+		lvl = level.Warn // значок сходится с группой и итогом
+	}
 	if note == "" {
 		note = v.note(h, ip)
 		if h.Engine != "" {
 			note = strings.TrimSuffix(h.Engine+" · "+note, " · ")
 		}
 	}
-	row.Cells = ui.Fit(h.Name, 29) + " " + ui.Pad(level.Lamp(lvl, word), 12) + ui.Dim(note)
+	row.Cells = ui.Fit(h.Name, nameCol-1) + " " + ui.Pad(level.Lamp(lvl, word), answerCol) + ui.Dim(note)
+	switch {
+	case h.Takeover != nil:
+		row.Pane = append(row.Pane, ui.Bad("можно захватить через "+h.Takeover.Service+": CNAME "+h.Takeover.Target+", "+h.Takeover.Why),
+			ui.Dim("\u2192 убрать CNAME в DNS или привязать имя в "+h.Takeover.Service))
+	case h.Status == 0 && h.CNAME != "" && len(h.IPs) == 0:
+		row.Pane = append(row.Pane, ui.Warn("CNAME на "+h.CNAME+", а такого имени нет: запись устарела"),
+			ui.Dim("\u2192 удалить CNAME "+h.Name+" в DNS - висячую запись могут захватить"))
+	case h.Internal:
+		row.Pane = append(row.Pane, ui.Warn("имя ведёт на внутренний адрес: снаружи за ним никого, зато видно устройство сети"),
+			ui.Dim("\u2192 убрать "+h.Name+" из общего DNS и держать во внутреннем"))
+	case h.Silent():
+		row.Pane = append(row.Pane, ui.Warn("имя есть в DNS или логах сертификатов, а сайта нет: запись устарела?"),
+			ui.Dim("\u2192 имя не нужно - удалить запись в DNS; нужно - поднять сайт или редирект"))
+	case h.CertError != "":
+		row.Pane = append(row.Pane, ui.Warn("браузер не пустит: сертификат "+h.CertError),
+			ui.Dim("\u2192 выпустить сертификат на "+h.Name+" на сервере или в панели хостинга; имя не нужно - удалить запись в DNS"))
+	}
 	for _, ip := range h.IPs {
 		line := ui.Pad(ip, 17) + " "
 		if a, ok := v.addrs[ip]; ok && a.Internal {
 			line += ui.Dim("внутренний адрес")
 		} else if ok {
-			line += ui.Dim(strings.TrimSpace(ownerText(a)+" "+placeText(a)) + " AS" + a.AS.ASN)
+			about := strings.TrimSpace(ownerText(a) + " " + placeText(a))
+			if a.AS.ASN != "" {
+				about += " AS" + a.AS.ASN
+			}
+			line += ui.Dim(strings.TrimSpace(about))
 			if a.PTR != "" {
 				line += ui.Dim("  " + a.PTR)
 			}
@@ -340,23 +252,6 @@ func (v domainView) row(h domaudit.Host) tui.BoardRow {
 	}
 	if h.CertName != "" {
 		row.Pane = append(row.Pane, ui.Dim("сертификат на "+h.CertName))
-	}
-	switch {
-	case h.Takeover != nil:
-		row.Pane = append(row.Pane, ui.Bad("можно захватить через "+h.Takeover.Service+": CNAME "+h.Takeover.Target+", "+h.Takeover.Why),
-			ui.Dim("\u2192 убрать CNAME в DNS или привязать имя в "+h.Takeover.Service))
-	case h.Status == 0 && h.CNAME != "" && len(h.IPs) == 0:
-		row.Pane = append(row.Pane, ui.Warn("CNAME на "+h.CNAME+", а такого имени нет: запись устарела"),
-			ui.Dim("\u2192 удалить CNAME "+h.Name+" в DNS - висячую запись могут захватить"))
-	case h.Internal:
-		row.Pane = append(row.Pane, ui.Warn("имя ведёт на внутренний адрес: снаружи за ним никого, зато видно устройство сети"),
-			ui.Dim("\u2192 убрать "+h.Name+" из общего DNS и держать во внутреннем"))
-	case h.Silent():
-		row.Pane = append(row.Pane, ui.Warn("имя есть в DNS или логах сертификатов, а сайта нет: запись устарела?"),
-			ui.Dim("\u2192 имя не нужно - удалить запись в DNS; нужно - поднять сайт или редирект"))
-	case h.CertError != "":
-		row.Pane = append(row.Pane, ui.Warn("браузер не пустит: сертификат "+h.CertError),
-			ui.Dim("\u2192 выпустить сертификат на "+h.Name+" на сервере или в панели хостинга; имя не нужно - удалить запись в DNS"))
 	}
 	return row
 }

@@ -98,6 +98,7 @@ type board struct {
 	have    bool
 	loading bool
 	inTabs  bool // строку поиска рисуют вкладки
+	moved   bool // курсор двигали: до этого свежие данные ставят его на первую строку
 	fresh   bool // свежая загрузка после кэша уже шла
 }
 
@@ -326,6 +327,9 @@ func (b *board) Update(msg tea.Msg, app *App) tea.Cmd {
 		// Выделенную строку спросить до подмены: номера shown относятся к прежним строкам.
 		cur := b.currentID()
 		b.data, b.have, b.loading = msg.data, true, false
+		if b.opts.Refresh && !b.moved {
+			cur, b.list = "", List{}
+		}
 		b.refillAt(cur)
 		if b.opts.Refresh && !b.fresh {
 			b.fresh = true
@@ -362,6 +366,7 @@ func (b *board) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
 		return cmd
 	}
 	if b.list.Key(k, 10) {
+		b.moved = true
 		return nil
 	}
 	switch {
@@ -389,32 +394,6 @@ func (b *board) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
 	return nil
 }
 
-// card: карточка выбранной строки; действия над строкой - её капы.
-func (b *board) card(row *BoardRow) *Card {
-	if row == nil {
-		return nil
-	}
-	c := row.Card
-	if c == nil && row.Title != "" {
-		c = &Card{Title: row.Title, Sub: row.Sub, Extra: row.Pane}
-	}
-	if c == nil {
-		return nil
-	}
-	out := *c
-	if out.Enter == "" && b.opts.Enter != nil {
-		out.Enter = b.opts.Enter(row)
-	}
-	if len(out.Actions) == 0 {
-		for _, a := range b.opts.Actions {
-			if !a.Free && !a.Hidden && a.Key != "enter" && a.fits(row) {
-				out.Actions = append(out.Actions, CardAction{a.Key, a.Label, a.Note})
-			}
-		}
-	}
-	return &out
-}
-
 func (b *board) View(width, height int) string {
 	out := []string{""}
 	if b.opts.Search && !b.inTabs {
@@ -437,7 +416,8 @@ func (b *board) View(width, height int) string {
 	if len(b.data.Rows) == 0 {
 		// Пусто - заметка: заголовок до двоеточия, пояснение - после.
 		title, rest, _ := strings.Cut(b.data.Empty, ": ")
-		out = append(out[:len(out)-len(b.head(width))], Notice(title, styleDim.Render(rest), "", width)...)
+		lines := append(ui.Wrap(rest, max(20, width-22)), "", "")
+		out = append(out[:len(out)-len(b.head(width))], Notice(title, styleDim.Render(lines[0]), lines[1], width)...)
 		if len(b.data.Head) > 0 || len(b.data.Lamps) > 0 {
 			out = append(append(out, ""), b.head(width)...)
 		}

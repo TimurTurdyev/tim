@@ -49,7 +49,7 @@ func cardWidth(width int) (int, bool) {
 	return max(cardMinW, min(cardMaxW, width-62)), true
 }
 
-// Lines: карточка шириной w не выше maxH строк. Не влезает - сначала сворачиваются факты, потом путь;
+// Lines: карточка шириной w не выше maxH строк. Не влезает - сначала уходят пустые строки, потом сворачиваются факты, потом путь;
 // имя, строка enter и капы остаются всегда.
 func (c Card) Lines(w, maxH int) []string {
 	line := styleLine.Render(strings.Repeat("\u2500", w))
@@ -87,21 +87,21 @@ func (c Card) Lines(w, maxH int) []string {
 	if len(facts) > 0 {
 		fixed += 2 // пустые строки вокруг фактов
 	}
+	air := len(facts) > 0
+	if air && fixed+len(path)+len(facts) > maxH {
+		air, fixed = false, fixed-2
+	}
 	if fixed+len(path)+len(facts) > maxH {
 		facts = clipRows(facts, maxH-fixed-len(path))
-		if len(facts) == 0 {
-			fixed -= 2
-		}
 		if fixed+len(path)+len(facts) > maxH {
 			path = nil
 		}
 	}
 	out := slices.Concat(top, path)
-	if len(facts) > 0 {
-		out = append(out, "")
-		out = append(out, facts...)
-		out = append(out, "")
+	if air {
+		facts = slices.Concat([]string{""}, facts, []string{""})
 	}
+	out = append(out, facts...)
 	return append(out, tail...)
 }
 
