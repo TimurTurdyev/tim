@@ -7,6 +7,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/level"
+	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
 // Known: беды сайтов и новое у их доменов из кэша. Сеть не трогается: главный открывается сразу.
@@ -52,21 +53,20 @@ func DomainAttention(cfg *config.Config) []health.Alert {
 	return out
 }
 
-// facts: ответ, сроки и почта сайта без бед - те уже названы. Проверки в записи нет - данных нет;
-// есть, но пропущена - узнать было нечего: у домена нет почты или реестр не отдает срок.
+// facts: ответ, сроки и почта сайта без бед - те уже названы. Проверки нет или она не удалась (DNS не
+// ответил, реестр не отдал срок) - данных нет.
 func facts(r health.Row) []health.Fact {
 	var out []health.Fact
-	for _, f := range []struct{ check, name, skipped string }{
-		{"сайт", "ответ", ""}, {"сертификат", "сертификат", ""}, {"домен", "домен", "срок неизвестен"}, {"почта", "почта", "не используется"},
+	for _, f := range []struct{ check, name string }{
+		{"сайт", "ответ"}, {"сертификат", "сертификат"}, {"домен", "домен"}, {"почта", "почта"},
 	} {
-		c := health.Check{}
-		if i := slices.IndexFunc(r.Checks, func(c health.Check) bool { return c.Name == f.check }); i >= 0 {
-			c = r.Checks[i]
-			if c.Level == level.Skip {
-				c.Text = f.skipped
+		switch c := r.Get(f.check); {
+		case c.Level == level.Skip:
+			out = append(out, health.Fact{Name: f.name})
+		case c.Level < level.Warn:
+			if !c.At.IsZero() {
+				c.Text += " (" + ui.Ago(c.At) + ")"
 			}
-		}
-		if c.Level < level.Warn {
 			out = append(out, health.Fact{Name: f.name, Text: c.Text})
 		}
 	}

@@ -96,8 +96,9 @@ type HomeMachine struct {
 type HomeOpts struct {
 	Load    func() HomeData
 	Machine func() HomeMachine
-	Reread  func() HomeMachine // то же с прежним состоянием машины: заново только сохраненные проверки
-	Search  func(q string) []Hit
+	// Reread: то же с прежним состоянием машины, если сохраненные проверки изменились.
+	Reread func() (HomeMachine, bool)
+	Search func(q string) []Hit
 }
 
 type home struct {
@@ -180,7 +181,12 @@ func (h *home) Returned() tea.Cmd {
 		h.again = true
 		return nil
 	}
-	return func() tea.Msg { return homeRereadMsg(h.opts.Reread()) }
+	return func() tea.Msg {
+		if m, ok := h.opts.Reread(); ok {
+			return homeRereadMsg(m)
+		}
+		return nil
+	}
 }
 
 // Animating: маскот моргает, пока главный открыт; секунды сбора идут, пока он не закончен.

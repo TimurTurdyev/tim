@@ -1,6 +1,7 @@
 package home
 
 import (
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/machine"
 	"github.com/TimurTurdyev/tim/internal/motd"
+	"github.com/TimurTurdyev/tim/internal/paths"
 	"github.com/TimurTurdyev/tim/internal/servers"
 	"github.com/TimurTurdyev/tim/internal/sites"
 	"github.com/TimurTurdyev/tim/internal/tui"
@@ -81,6 +83,10 @@ func (t trouble) detail() tui.HomeDetail {
 	if d.Text == "" {
 		d.Text = t.Check.Text
 	}
+	if !t.Check.At.IsZero() {
+		age := " (" + ui.Ago(t.Check.At) + ")"
+		d.Short, d.Text = d.Short+age, strings.TrimSuffix(d.Text, ".")+age
+	}
 	return d
 }
 
@@ -104,22 +110,38 @@ type machineState struct {
 	lines     []motd.Line
 	health    health.Machine
 	forgotten int
+	saved     string // отметка проверок, по которым собраны страницы
+}
+
+// savedMark: меняется с любой записью проверок - файл всегда подменяется целиком, и время папки сдвигается.
+func savedMark() string {
+	var out strings.Builder
+	for _, dir := range []string{"checks", "servers", "servers-explore", "baseline"} {
+		if st, err := os.Stat(paths.State(dir)); err == nil {
+			out.WriteString(dir + st.ModTime().String())
+		}
+	}
+	return out.String()
 }
 
 // machine: беды, состояние машины и содержимое разделов.
 func (h *Home) machine() tui.HomeMachine {
 	lines, m := motd.Rows(h.env.Cfg, nil)
-	s := &machineState{lines, m, len(machine.Forgotten(machine.PortsFull(h.env.Cfg), machine.ForgottenAfter))}
+	s := &machineState{lines, m, len(machine.Forgotten(machine.PortsFull(h.env.Cfg), machine.ForgottenAfter)), savedMark()}
 	h.last.Store(s)
 	return h.pages(s)
 }
 
-// reread: сохраненные проверки заново, машина - какой была.
-func (h *Home) reread() tui.HomeMachine {
-	if s := h.last.Load(); s != nil {
-		return h.pages(s)
+// reread: сохраненные проверки заново, машина - какой была; false - с прошлого раза ничего не записано.
+func (h *Home) reread() (tui.HomeMachine, bool) {
+	s, mark := h.last.Load(), savedMark()
+	if s == nil || s.saved == mark {
+		return tui.HomeMachine{}, false
 	}
-	return h.machine()
+	next := *s
+	next.saved = mark
+	h.last.Store(&next)
+	return h.pages(&next), true
 }
 
 func (h *Home) pages(s *machineState) tui.HomeMachine {
@@ -128,7 +150,7 @@ func (h *Home) pages(s *machineState) tui.HomeMachine {
 	list := h.machineTroubles(m, s.forgotten)
 	siteOf := func(name string) trouble {
 		return trouble{section: secSites, kind: "сайт", enter: "проверить домен", goes: "открыть и проверить домен",
-			open: func() tui.Action { return tui.Action{Push: sites.DomainScreen(h.env, name)} }}
+			open: func() tui.Action { return tui.Action{Push: sites.SiteScreen(h.env, name)} }}
 	}
 	serverOf := func(name string) trouble {
 		return trouble{section: secServers, kind: "сервер", enter: "обновить по ssh", goes: "открыть и обновить по ssh",

@@ -93,7 +93,12 @@ func Cert(host string) Check {
 
 // Mail проверяет записи почты домена.
 func Mail(domain string) Check {
-	c := MailCheck(inspect.MailCheck(domain, inspect.DKIMSelectors).Verdict())
+	return MailOf(domain, inspect.MailCheck(domain, inspect.DKIMSelectors))
+}
+
+// MailOf: то же по уже полученным записям.
+func MailOf(domain string, m *inspect.Mail) Check {
+	c := MailCheck(m.Verdict())
 	if c.Level >= level.Warn {
 		c.Fix = "что добавить в DNS - tim mail " + domain
 	}
@@ -101,8 +106,10 @@ func Mail(domain string) Check {
 }
 
 // DomainReg проверяет, до каких пор оплачен домен.
-func DomainReg(domain string) Check {
-	d, err := Registration(domain)
+func DomainReg(domain string) Check { return RegOf(Registration(domain)) }
+
+// RegOf: то же по уже полученной регистрации.
+func RegOf(d *inspect.Domain, err error) Check {
 	if err != nil || d.Expires.IsZero() {
 		return Check{Name: "домен", Level: level.Skip, Text: "-"}
 	}

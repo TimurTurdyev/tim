@@ -38,7 +38,7 @@ func domain(env *app.Env, arg string, o domainOptions) error {
 		Scan: o.scan || !o.scanSet && !o.fast && ownSite(env.Cfg, name), Direct: directIface(env.Cfg, o.direct)}
 	opt.Inside = insideOf(env, name)
 	if app.Interactive() && !o.json && !o.openMap && o.mapOut == "" && !o.fast {
-		return env.Open(domainScreen(env, name, opt))
+		return env.Open(domainScreen(env, name, opt, false))
 	}
 	if !o.json {
 		opt.Notify = func(s string) { ui.Println(ui.Dim(s)) }

@@ -34,17 +34,20 @@ func SaveRows(rows []Row) {
 	}
 	for _, r := range rows {
 		if old, ok := SavedRow(r.Name); ok {
-			r = merge(old.Row, r)
+			r = merge(old, r)
 		}
 		_ = cache.Store(cache.Path(checksDir(), r.Name), r, 0o644)
 	}
 }
 
-func merge(old, fresh Row) Row {
+func merge(old Saved, fresh Row) Row {
 	out := Row{Name: fresh.Name}
 	for _, c := range fresh.Checks {
 		if prev := old.Get(c.Name); c.Level == level.Skip && prev.Level != level.Skip {
 			c = prev
+			if c.At.IsZero() {
+				c.At = old.At
+			}
 		}
 		out.Checks = append(out.Checks, c)
 	}

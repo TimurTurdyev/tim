@@ -26,6 +26,7 @@ import (
 type domainLoad struct {
 	domain  string
 	opt     domaudit.Options
+	keep    bool       // итог проверок сайта - в кэш главной
 	mu      sync.Mutex // сам сбор: вкладки ждут один и тот же
 	rep     *domaudit.Report
 	lamps   []string
@@ -53,7 +54,12 @@ func (l *domainLoad) get(fresh bool) (*domaudit.Report, []string) {
 	note("сайт, сертификат, домен и почта")
 	opt := l.opt
 	opt.FreshCRT, opt.Notify = fresh, note
-	par.All(func() { l.lamps = domainLamps(l.domain, opt.Quiet) }, func() { l.rep = collectDomain(l.domain, opt) })
+	par.All(func() {
+		var row health.Row
+		if l.lamps, row = domainLamps(l.domain, opt.Quiet); l.keep {
+			health.SaveRows([]health.Row{row})
+		}
+	}, func() { l.rep = collectDomain(l.domain, opt) })
 	l.smu.Lock()
 	l.mine = map[string]bool{}
 	for _, a := range l.rep.Addrs {
@@ -103,12 +109,20 @@ func (l *domainLoad) wait(width int) []string {
 // DomainScreen: домен целиком вкладками - имена, адреса, записи, сертификат, почта, двойники; лампы сайта,
 // сертификата, регистрации и почты над таблицей.
 func DomainScreen(env *app.Env, domain string) tui.Screen {
-	return domainScreen(env, domain, domaudit.Options{Scan: ownSite(env.Cfg, domain), Direct: directIface(env.Cfg, false),
-		Inside: insideOf(env, domain)})
+	return domainScreen(env, domain, cardOptions(env, domain), false)
 }
 
-func domainScreen(env *app.Env, domain string, opt domaudit.Options) tui.Screen {
-	load := &domainLoad{domain: domain, opt: opt, started: time.Now()}
+// SiteScreen: домен с главного; если он из списка сайтов, итог проверок виден на главном после возврата.
+func SiteScreen(env *app.Env, host string) tui.Screen {
+	return domainScreen(env, host, cardOptions(env, host), slices.Contains(siteHosts(env.Cfg, nil), host))
+}
+
+func cardOptions(env *app.Env, domain string) domaudit.Options {
+	return domaudit.Options{Scan: ownSite(env.Cfg, domain), Direct: directIface(env.Cfg, false), Inside: insideOf(env, domain)}
+}
+
+func domainScreen(env *app.Env, domain string, opt domaudit.Options, keep bool) tui.Screen {
+	load := &domainLoad{domain: domain, opt: opt, keep: keep, started: time.Now()}
 	mapAction := tui.BoardAction{Key: "w", Label: "браузер", Doing: "рисую карту домена", Free: true, Run: func(*tui.BoardRow) (string, error) {
 		rep, _ := load.get(false)
 		path := filepath.Join(os.TempDir(), "tim-domain-"+rep.Domain+".html")
@@ -219,15 +233,26 @@ func mailWord(l level.Level) string {
 	return "-"
 }
 
-// domainLamps: сайт, сертификат, регистрация и почта домена - по лампе на каждое.
-func domainLamps(domain string, quiet bool) []string {
+// siteRow: проверки карточки в том виде, в каком их ведет обход. Почту он смотрит у всего домена, а карточка -
+// у самого имени: у поддомена это разные ответы, поэтому его почта остается непроверенной.
+func siteRow(host string, site, cert, reg health.Check, m *inspect.Mail) health.Row {
+	mail := health.Check{Name: "почта", Level: level.Skip, Text: "-"}
+	if host == inspect.Registrable(host) {
+		mail = health.MailOf(host, m)
+	}
+	return health.Row{Name: host, Checks: []health.Check{site, cert, mail, reg}}
+}
+
+// domainLamps: сайт, сертификат, регистрация и почта домена - по лампе на каждое, и они же строкой обхода.
+func domainLamps(domain string, quiet bool) ([]string, health.Row) {
 	site := health.Site("https://" + domain)
 	cert := health.Cert(domain)
 	lamps := []string{level.Lamp(site.Level, "сайт "+site.Text), level.Lamp(cert.Level, "сертификат "+cert.Text)}
 	if cert.Level >= level.Warn {
 		lamps[1] += ui.Dim("  причина - вкладка Сертификат")
 	}
-	if reg, err := registration(domain, quiet); err == nil && !reg.Expires.IsZero() {
+	reg, err := registration(domain, quiet)
+	if err == nil && !reg.Expires.IsZero() {
 		c := health.Deadline("домен", reg.Expires, health.DomainWarnDays, health.DomainBadDays)
 		lamp := level.Lamp(c.Level, "домен "+c.Text) + ui.Dim("  "+reg.Registrar)
 		if c.Level >= level.Warn {
@@ -249,7 +274,7 @@ func domainLamps(domain string, quiet bool) []string {
 	default:
 		lamps = append(lamps, level.Lamp(level.Bad, "почта: "+strings.Join(reasons, ", "))+ui.Dim("  письма могут уходить в спам, что сделать - вкладка Почта"))
 	}
-	return lamps
+	return lamps, siteRow(domain, site, cert, health.RegOf(reg, err), m)
 }
 
 // domainView: отчёт с указателями по адресам для строк имён.

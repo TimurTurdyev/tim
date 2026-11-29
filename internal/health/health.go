@@ -19,6 +19,8 @@ type Check struct {
 	Text   string
 	Detail string
 	Fix    string `json:",omitempty"`
+	// At: когда ответ получен, если он старше всей записи - остался от прошлой проверки.
+	At time.Time `json:",omitzero"`
 }
 
 // Finding: проверка как находка отчёта; её форма в JSON и в кэше остаётся своей.
