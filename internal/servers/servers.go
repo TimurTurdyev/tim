@@ -132,7 +132,7 @@ func Targets(env *app.Env, args []string) []Server {
 	}
 	if len(args) == 0 {
 		for _, a := range sshx.Aliases() {
-			if !gitHost(a) {
+			if !GitHost(a) {
 				add(a)
 			}
 		}
@@ -170,7 +170,7 @@ func byHost(env *app.Env, aliases []string) []Server {
 // preferRoot: если в ~/.ssh/config есть алиас root на тот же хост, сервер зовётся им - под root отчёт
 // полный, без "не проверено".
 func preferRoot(out []Server, aliases []string, resolved []sshx.Target) {
-	others := slices.DeleteFunc(sshx.Aliases(), func(a string) bool { return slices.Contains(aliases, a) || gitHost(a) })
+	others := slices.DeleteFunc(sshx.Aliases(), func(a string) bool { return slices.Contains(aliases, a) || GitHost(a) })
 	extra := par.Map(others, serversLimit, sshx.Resolve)
 	for i := range out {
 		cur := resolved[slices.Index(aliases, out[i].Alias)]
@@ -186,7 +186,8 @@ func preferRoot(out []Server, aliases []string, resolved []sshx.Target) {
 	}
 }
 
-func gitHost(alias string) bool {
+// GitHost: алиас для git, а не сервер, на который заходят.
+func GitHost(alias string) bool {
 	return alias == "github.com" || strings.HasPrefix(alias, "git.")
 }
 

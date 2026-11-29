@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
@@ -80,7 +82,7 @@ func TestHomeSearchKeepsChoice(t *testing.T) {
 	h.Update(data, nil)
 	h.searching = true
 	h.search()
-	h.found.Down()
+	h.searchKey(tea.KeyPressMsg{Code: tea.KeyDown}, nil)
 	h.Update(data, nil)
 	if e := h.hitAt(h.found.Cursor); e == nil || e.Title != "serve stop demo" {
 		t.Errorf("после обновления выбрано %+v", e)

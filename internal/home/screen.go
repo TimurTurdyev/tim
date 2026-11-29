@@ -2,25 +2,21 @@ package home
 
 import (
 	"cmp"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/bypass"
 	"github.com/TimurTurdyev/tim/internal/disk"
-	"github.com/TimurTurdyev/tim/internal/diskuse"
-	"github.com/TimurTurdyev/tim/internal/fuzzy"
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/machine"
 	"github.com/TimurTurdyev/tim/internal/motd"
-	"github.com/TimurTurdyev/tim/internal/paths"
 	"github.com/TimurTurdyev/tim/internal/servers"
 	"github.com/TimurTurdyev/tim/internal/sites"
 	"github.com/TimurTurdyev/tim/internal/srvinfo"
-	"github.com/TimurTurdyev/tim/internal/sshx"
 	"github.com/TimurTurdyev/tim/internal/tui"
 	"github.com/TimurTurdyev/tim/internal/ui"
 	"github.com/TimurTurdyev/tim/internal/visits"
@@ -28,9 +24,6 @@ import (
 
 // recentRows: сколько недавнего держать в списке; сколько показать, решает экран по своей высоте.
 const recentRows = 15
-
-// layoutKeys: буквы разделов в русской раскладке.
-var layoutKeys = map[string]string{"в": "d", "ь": "m", "т": "n", "ы": "s", "ц": "w", "г": "u"}
 
 // exitCmds: команды, которым нужен терминал целиком - выполняются после закрытия экрана.
 var exitCmds = map[string]bool{"ssh": true, "tunnel": true, "direct": true, "watch": true, "hook": true,
@@ -40,7 +33,7 @@ var exitCmds = map[string]bool{"ssh": true, "tunnel": true, "direct": true, "wat
 var changingWords = map[string]bool{"kill": true, "rm": true, "stop": true, "fix": true, "add": true,
 	"--clean": true, "clean": true, "-y": true, "--yes": true, "up": true, "down": true, "on": true, "off": true,
 	"install": true, "uninstall": true, "new": true, "resolver": true, "all": true, "system": true, "expose": true,
-	"--ban": true, "--accept": true}
+	"--ban": true, "--accept": true, "--kill": true}
 
 // changingCmds: команды, которые меняют систему с любым первым словом, кроме перечисленных только читающих.
 var changingCmds = map[string][]string{"direct": {"", "list", "check", "watch"}, "link": nil, "unlink": nil,
@@ -48,8 +41,19 @@ var changingCmds = map[string][]string{"direct": {"", "list", "check", "watch"},
 
 func (h *Home) screen() tui.Screen {
 	index := sync.OnceValue(h.newIndex)
+	var projects atomic.Pointer[[]project]
 	return tui.NewHome(tui.HomeOpts{Load: h.load, Machine: h.machine, Reread: h.reread,
-		Search: func(q string) []tui.Hit { return h.search(index(), q) }})
+		Prepare: func() {
+			list := findProjects(h.env.Cfg.Dev)
+			projects.Store(&list)
+		},
+		Search: func(q string) []tui.Hit {
+			var list []project
+			if p := projects.Load(); p != nil {
+				list = *p
+			}
+			return h.search(index(), list, q)
+		}})
 }
 
 // runLine: набранная в ":" команда. Экраны открываются экранами, остальное - результатом или после выхода.
@@ -214,12 +218,8 @@ func (h *Home) recent() []tui.Hit {
 	}
 	var items []item
 	for line, e := range visits.Commands() {
-		hit := tui.Hit{Title: line, Hint: age(e.Last), Open: func() tui.Action { return h.runLine(line) }}
-		// Меняющая команда не выполняется с одного enter: она встаёт в ":" для правки.
-		if changing(line) {
-			hit.Edit = true
-			hit.Open = func() tui.Action { return tui.Action{Command: line} }
-		}
+		hit := h.commandHit(line, false)
+		hit.Hint = age(e.Last)
 		items = append(items, item{hit, e.Last})
 	}
 	slices.SortStableFunc(items, func(a, b item) int {
@@ -231,6 +231,15 @@ func (h *Home) recent() []tui.Hit {
 		out = append(out, it.hit)
 	}
 	return out
+}
+
+// commandHit: команда находкой. Меняющая и пример с выдуманными значениями не выполняются с одного enter:
+// они встают в ":" для правки.
+func (h *Home) commandHit(line string, sample bool) tui.Hit {
+	if changing(line) || sample {
+		return tui.Hit{Title: line, Edit: changing(line), Enter: "править в :", Open: func() tui.Action { return tui.Action{Command: line} }}
+	}
+	return tui.Hit{Title: line, Enter: "выполнить", Open: func() tui.Action { return h.runLine(line) }}
 }
 
 // age: давность одной единицей и без "назад" - "5 ч", "2 дн", "только что".
@@ -260,141 +269,6 @@ func changing(line string) bool {
 		}
 	}
 	return false
-}
-
-// searchIndex: то, по чему ищет главный экран; собирается раз на экран, а не на каждую букву.
-type searchIndex struct {
-	cmds     []tui.CommandEntry
-	cmdNames []string
-	lines    []string // команда, её описание и слова
-	aliases  []string
-	domains  []string
-	sections []tui.Section
-	secLines []string     // название раздела и подсказка
-	disk     diskuse.Tree // последний замер Диска из кэша: папки находятся без нового замера
-}
-
-func (h *Home) newIndex() *searchIndex {
-	ix := &searchIndex{cmds: h.commands(""), aliases: sshx.Aliases(), domains: h.env.Cfg.SiteList()}
-	for _, c := range ix.cmds {
-		ix.cmdNames = append(ix.cmdNames, c.Line)
-		ix.lines = append(ix.lines, searchLine(c.Line, c.Desc))
-	}
-	ix.sections = h.sections()
-	for _, s := range ix.sections {
-		ix.secLines = append(ix.secLines, s.Title+" "+s.Hint)
-	}
-	ix.disk, _ = diskuse.Cached()
-	return ix
-}
-
-// hitGroup: находки одного вида; группа с более точным совпадением идёт выше. Очки fuzzy между
-// группами не сравнить: у команд ищется по строке с описанием.
-type hitGroup struct {
-	hits  []tui.Hit
-	exact int // 3 - имя целиком, 2 - с начала, 1 - подстрокой, 0 - по буквам
-}
-
-func (g *hitGroup) add(hit tui.Hit, q string) {
-	g.hits = append(g.hits, hit)
-	g.exact = max(g.exact, exactness(q, hit.Title))
-}
-
-// sectionKey: запрос из одной буквы как клавиша раздела, с русской раскладкой.
-func sectionKey(q string) string {
-	q = strings.ToLower(strings.TrimSpace(q))
-	if k, ok := layoutKeys[q]; ok {
-		return k
-	}
-	return q
-}
-
-func exactness(q, title string) int {
-	q, title = strings.ToLower(strings.TrimSpace(q)), strings.ToLower(title)
-	switch {
-	case title == q:
-		return 3
-	case strings.HasPrefix(title, q):
-		return 2
-	case strings.Contains(title, q):
-		return 1
-	}
-	return 0
-}
-
-// search: команды, серверы, домены, разделы и папки Диска по запросу; внутри группы - самые похожие первыми.
-func (h *Home) search(ix *searchIndex, q string) []tui.Hit {
-	groups := make([]hitGroup, 5)
-	for _, i := range rankCommands(q, ix.cmdNames, ix.lines, 4) {
-		c := ix.cmds[i]
-		hit := tui.Hit{Kind: "команды", Title: c.Line, Hint: c.Desc, Open: func() tui.Action { return h.runLine(c.Line) }}
-		if c.Template {
-			// Пример с выдуманными значениями: enter подставляет его в ":" для правки.
-			hit.Note = ui.Dim("пример")
-			hit.Open = func() tui.Action { return tui.Action{Command: c.Line} }
-		}
-		groups[0].add(hit, q)
-	}
-	for _, m := range fuzzy.FilterTop(q, ix.aliases, 3) {
-		a := ix.aliases[m.Index]
-		groups[1].add(tui.Hit{Kind: "серверы", Title: a, Hint: "ssh мимо VPN", Open: func() tui.Action {
-			return tui.Action{Exit: func() { h.after([]string{"ssh", a}) }}
-		}}, q)
-	}
-	for _, m := range fuzzy.FilterTop(q, ix.domains, 3) {
-		d := ix.domains[m.Index]
-		groups[2].add(tui.Hit{Kind: "сайты", Title: d, Hint: "домен: имена, адреса, сертификат, почта", Open: func() tui.Action {
-			return h.runLine("domain " + d)
-		}}, q)
-	}
-	secHit := func(sec tui.Section) tui.Hit {
-		return tui.Hit{Kind: "разделы", Title: sec.Title, Hint: sec.Hint, Note: ui.Dim(sec.Key), Open: sec.Open}
-	}
-	byKey := ""
-	for _, sec := range ix.sections {
-		if sectionKey(q) == sec.Key {
-			byKey = sec.Key
-			groups[3].hits = append(groups[3].hits, secHit(sec))
-			groups[3].exact = 4 // буква раздела: раздел первым, enter его открывает
-		}
-	}
-	for _, m := range fuzzy.FilterTop(q, ix.secLines, 3) {
-		if sec := ix.sections[m.Index]; sec.Key != byKey {
-			groups[3].add(secHit(sec), q)
-		}
-	}
-	groups[4].hits = h.diskHits(ix, q)
-	slices.SortStableFunc(groups, func(a, b hitGroup) int { return cmp.Compare(b.exact, a.exact) })
-	var out []tui.Hit
-	for _, g := range groups {
-		out = append(out, g.hits...)
-	}
-	return out
-}
-
-// diskHits: крупные папки из последнего замера Диска, чьё имя совпало с запросом от трёх букв, - enter
-// открывает Диск с этим поиском, где их отмечают и убирают.
-func (h *Home) diskHits(ix *searchIndex, q string) []tui.Hit {
-	if len([]rune(strings.TrimSpace(q))) < 3 || ix.disk == nil {
-		return nil
-	}
-	home := paths.Home()
-	var hits []tui.Hit
-	for _, s := range diskuse.Search(ix.disk, home, q, 3) {
-		name := filepath.Base(s.Path)
-		if m, ok := diskuse.ModelName(s.Path); ok {
-			name = m
-		}
-		hits = append(hits, tui.Hit{Kind: "диск", Title: name, Note: ui.Dim(ui.Bytes(s.Size)), Hint: paths.Show(filepath.Dir(s.Path)),
-			Open: func() tui.Action {
-				scr, err := disk.FindScreen(h.env, nil, false, q)
-				if err != nil {
-					return tui.Action{}
-				}
-				return tui.Action{Push: scr}
-			}})
-	}
-	return hits
 }
 
 // external: своя команда tim-<имя> - ей нужен терминал, внутри экрана её вывод некуда показать.

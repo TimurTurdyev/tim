@@ -68,7 +68,7 @@ func (b *board) head(width int) []string {
 	return out
 }
 
-// card: карточка выбранной строки; действия над строкой - её капы.
+// card: карточка выбранной строки; действия над строкой - ее капы.
 func (b *board) card(row *BoardRow) *Card {
 	if row == nil {
 		return nil

@@ -25,6 +25,8 @@ type Hit struct {
 	Title string
 	Hint  string // серым справа
 	Note  string // цветное справа, например лампа и порт
+	Key   string // чем отличается от тезки
+	Enter string // что сделает enter
 	Edit  bool   // меняющая команда: enter подставит её в ":" для правки
 	Open  func() Action
 }
@@ -99,6 +101,8 @@ type HomeOpts struct {
 	// Reread: то же с прежним состоянием машины, если сохраненные проверки изменились.
 	Reread func() (HomeMachine, bool)
 	Search func(q string) []Hit
+	// Prepare: собрать то, что для поиска читается с диска; зовется в фоне, когда его открыли.
+	Prepare func()
 }
 
 type home struct {
@@ -116,6 +120,8 @@ type home struct {
 	list      List
 	input     textinput.Model
 	searching bool
+	moved     bool // находку выбирали стрелками
+	preparing bool // часть находок еще собирается
 	hits      []Hit
 	found     List
 	blink     bool
@@ -133,6 +139,7 @@ type (
 	homeDataMsg    HomeData
 	homeMachineMsg HomeMachine
 	homeRereadMsg  HomeMachine
+	homeReadyMsg   struct{}
 )
 
 // NewHome создаёт главный экран.
@@ -140,7 +147,7 @@ func NewHome(opts HomeOpts) Screen {
 	in := textinput.New()
 	in.Prompt = symPointer + " "
 	// Пробел первым: курсор стоит на нём, а не закрывает первую букву подсказки.
-	in.Placeholder = " команда, сервер, домен, раздел"
+	in.Placeholder = " команда, проект, сервер, домен"
 	in.SetWidth(56)
 	st := in.Styles()
 	st.Focused.Prompt = stylePrompt
@@ -223,7 +230,11 @@ func (h *home) Typing() bool     { return h.searching }
 func (h *home) Keys() []Key {
 	switch {
 	case h.searching:
-		return []Key{{"enter", "открыть"}, {"tab", "дополнить"}, {"esc", "закрыть"}}
+		keys := []Key{{"tab", "дополнить"}, {"esc", "закрыть"}}
+		if hit := h.hitAt(h.found.Cursor); hit != nil && hit.Enter != "" {
+			return append([]Key{{"enter", hit.Enter}}, keys...)
+		}
+		return keys
 	case h.inside:
 		var keys []Key
 		if r := h.row(); r != nil && len(r.Kids) > 0 {
@@ -333,6 +344,12 @@ func (h *home) Update(msg tea.Msg, app *App) tea.Cmd {
 			return h.Returned()
 		}
 		return nil
+	case homeReadyMsg:
+		h.preparing = false
+		if h.searching {
+			h.searchAgain()
+		}
+		return nil
 	case homeRereadMsg:
 		if h.loading {
 			h.again = true
@@ -361,7 +378,7 @@ func (h *home) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
 	case "/":
 		h.searching = true
 		h.search()
-		return h.input.Focus()
+		return tea.Batch(h.input.Focus(), h.prepare())
 	case "right", "l":
 		h.inside = h.inside || h.selectable()
 		return nil

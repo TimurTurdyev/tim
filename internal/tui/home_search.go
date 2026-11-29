@@ -15,12 +15,14 @@ func (h *home) searchKey(msg tea.KeyPressMsg, app *App) tea.Cmd {
 	switch k := msg.String(); k {
 	case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown":
 		h.found.Key(k, 10)
+		h.moved = true
 		return nil
 	case "tab":
 		if hit != nil {
 			h.input.SetValue(hit.Title)
 			h.input.CursorEnd()
-			h.search()
+			h.moved = true
+			h.searchAgain()
 		}
 		return nil
 	case "enter":
@@ -34,9 +36,23 @@ func (h *home) searchKey(msg tea.KeyPressMsg, app *App) tea.Cmd {
 	before := h.input.Value()
 	h.input, cmd = h.input.Update(msg)
 	if h.input.Value() != before {
+		h.moved = false
 		h.search()
 	}
 	return cmd
+}
+
+// prepare: проекты перечитываются при каждом открытии поиска, пока их ищут - остальное уже находится.
+func (h *home) prepare() tea.Cmd {
+	h.moved = false
+	if h.opts.Prepare == nil || h.preparing {
+		return nil
+	}
+	h.preparing = true
+	return func() tea.Msg {
+		h.opts.Prepare()
+		return homeReadyMsg{}
+	}
 }
 
 // search: находки по набранному; пустой запрос - недавние команды.
@@ -57,15 +73,15 @@ func (h *home) search() {
 	h.found.Skip(1)
 }
 
-// searchAgain: те же находки по свежим данным, выделение остается на прежней.
+// searchAgain: те же находки по свежим данным. Выбранная руками остается выбранной, иначе - первая.
 func (h *home) searchAgain() {
 	was := h.hitAt(h.found.Cursor)
 	h.search()
-	if was == nil {
+	if was == nil || !h.moved {
 		return
 	}
 	for i := range h.found.Rows {
-		if e := h.hitAt(i); e != nil && e.Kind == was.Kind && e.Title == was.Title {
+		if e := h.hitAt(i); e != nil && e.Kind == was.Kind && e.Title == was.Title && e.Key == was.Key {
 			h.found.Cursor = i
 			return
 		}
@@ -93,6 +109,8 @@ func (h *home) searchView(width, height int) []string {
 	switch {
 	case len(h.hits) == 0 && q == "":
 		return []string{"   " + styleDim.Render("набери, что ищешь; здесь же появятся недавние команды")}
+	case len(h.hits) == 0 && h.preparing:
+		return []string{"   " + styleDim.Render("ищу в папках с кодом...")}
 	case len(h.hits) == 0:
 		return []string{"   " + styleDim.Render("ничего похожего на \""+q+"\"")}
 	}
@@ -100,7 +118,7 @@ func (h *home) searchView(width, height int) []string {
 	for _, e := range h.hits {
 		titleW = max(titleW, ui.Width(e.Title)+2)
 	}
-	titleW = min(titleW, 34)
+	titleW = min(titleW, max(34, width/2))
 	var out []string
 	start, end := h.found.window(max(3, height-1))
 	if n := hitsIn(h.found.Rows[:start]); n > 0 {
@@ -123,7 +141,7 @@ func (h *home) searchView(width, height int) []string {
 			hint = "правка в : " + symSep + " " + hint
 		}
 		rest := width - 3 - titleW - ui.Width(e.Note)
-		out = append(out, SelRow(sel, width, ui.Fit(name, titleW)+ui.Fit(styleDim.Render(hint), max(8, rest-1))+e.Note))
+		out = append(out, SelRow(sel, width, ui.Fit(name, titleW-1)+" "+ui.Fit(styleDim.Render(hint), max(8, rest-2))+" "+e.Note))
 	}
 	if n := hitsIn(h.found.Rows[end:]); n > 0 {
 		out = append(out, styleDim.Render("   "+symDown+" еще "+itoa(n)+" ниже"))
