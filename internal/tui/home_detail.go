@@ -276,18 +276,15 @@ func (r HomeRow) factLines(w, room int) []string {
 }
 
 // factText: сведения в w колонок, в конце - чего не узнали: "ответ 200, нет данных: почта". Тесно -
-// неизвестное числом. Не влезшие сведения не считаются: это не беды.
-func (r HomeRow) factText(w int) string {
+// неизвестное числом. words идут первыми. Не влезшие сведения не считаются: это не беды.
+func (r HomeRow) factText(w int, words ...string) string {
 	clip := func(s string) string {
 		if ui.Width(s) > w && len(r.Details) > 0 {
 			return "" // после бед обрывок сведений не нужен
 		}
 		return ui.Clip(s, w)
 	}
-	var words []string
-	if len(r.Details) == 0 {
-		words = slices.Clone(r.Parts)
-	}
+	words = slices.Clone(words)
 	var missing []string
 	for _, f := range r.Facts {
 		switch {
@@ -388,7 +385,7 @@ func noteLines(note string, width, n int) []string {
 // описаний идут имена проверок: что сломано, важнее подробностей.
 func (r HomeRow) brief(w int) string {
 	if len(r.Details) == 0 && len(r.Facts) > 0 {
-		return r.factText(w)
+		return r.factText(w, r.Parts...)
 	}
 	n := fitCount(r.Parts, w, 0)
 	var bad []string
