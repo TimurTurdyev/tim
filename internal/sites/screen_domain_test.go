@@ -3,7 +3,9 @@ package sites
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/TimurTurdyev/tim/internal/baseline"
 	"github.com/TimurTurdyev/tim/internal/domaudit"
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/level"
@@ -31,5 +33,27 @@ func TestNamesSummary(t *testing.T) {
 		if !strings.Contains(c.got, c.want) || strings.Contains(c.got, c.none) {
 			t.Errorf("%q: нужно %q и без %q", c.got, c.want, c.none)
 		}
+	}
+}
+
+// Новое имя с ошибкой остается срочным и отмечается своим; новое без ошибки - замечание.
+func TestNamesNewAndBroken(t *testing.T) {
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	see := func(names ...string) {
+		var items []baseline.Item
+		for _, n := range names {
+			items = append(items, baseline.Item{Key: n})
+		}
+		baseline.Observe(outsideObject("example.com"), baseline.Snapshot{kindHost: items}, time.Now())
+	}
+	see("example.com")
+	see("example.com", "api.example.com", "dev.example.com")
+	d := namesData(&domaudit.Report{Domain: "example.com", Hosts: []domaudit.Host{{Name: "example.com", IPs: []string{"192.0.2.1"}, Status: 200},
+		{Name: "api.example.com", IPs: []string{"192.0.2.1"}, Status: 503}, {Name: "dev.example.com", IPs: []string{"192.0.2.1"}, Status: 200}}}, nil)
+	if head := ui.StripANSI(d.Head[0]); !strings.Contains(head, "1 ошибка") || !strings.Contains(head, "1 замечание") {
+		t.Errorf("итог: %q", head)
+	}
+	if r := d.Rows[0]; !strings.HasPrefix(r.Group, urgent) || r.ID != newID+kindHost+" api.example.com" {
+		t.Errorf("первая строка %q в группе %q", r.ID, r.Group)
 	}
 }

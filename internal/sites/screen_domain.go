@@ -213,7 +213,7 @@ func (v domainView) row(h domaudit.Host) tui.BoardRow {
 		row.Pane = append(row.Pane, ui.Warn("CNAME на "+h.CNAME+", а такого имени нет: запись устарела"),
 			ui.Dim("\u2192 удалить CNAME "+h.Name+" в DNS - висячую запись могут захватить"))
 	case h.Internal:
-		row.Pane = append(row.Pane, ui.Warn("имя ведёт на внутренний адрес: снаружи за ним никого, зато видно устройство сети"),
+		row.Pane = append(row.Pane, ui.Warn("имя ведет на внутренний адрес: снаружи за ним никого, зато видно устройство сети"),
 			ui.Dim("\u2192 убрать "+h.Name+" из общего DNS и держать во внутреннем"))
 	case h.Silent():
 		row.Pane = append(row.Pane, ui.Warn("имя есть в DNS или логах сертификатов, а сайта нет: запись устарела?"),

@@ -22,6 +22,7 @@ const checkID = "check "
 // Группы, которые считает итог.
 const (
 	urgent  = "СРОЧНО"
+	news    = "НОВОЕ СНАРУЖИ"
 	later   = "МОЖНО ПОЗЖЕ"
 	unknown = "НЕ ПРОВЕРЕНО"
 )
@@ -71,7 +72,7 @@ func knownNames(domain string, s health.Saved) tui.BoardData {
 }
 
 func namesData(rep *domaudit.Report, checks []health.Check) tui.BoardData {
-	d := tui.BoardData{Status: ui.Count(len(rep.Hosts), "имя", "имени", "имён") + " \u00b7 " + ui.Count(len(rep.Addrs), "адрес", "адреса", "адресов"),
+	d := tui.BoardData{Status: ui.Count(len(rep.Hosts), "имя", "имени", "имен") + " \u00b7 " + ui.Count(len(rep.Addrs), "адрес", "адреса", "адресов"),
 		Tab: "Имена " + strconv.Itoa(len(rep.Hosts)), Wide: true, Columns: nameColumns}
 	v := newDomainView(rep)
 	fresh, _ := outsideNew(rep.Domain)
@@ -79,10 +80,13 @@ func namesData(rep *domaudit.Report, checks []health.Check) tui.BoardData {
 	for _, h := range sortHosts(rep) {
 		row, g := v.row(h), hostGroup(rep, h)
 		if it, ok := fresh[h.Name]; ok {
-			g = "НОВОЕ СНАРУЖИ"
+			// Ошибка важнее новизны: такое имя остается срочным, но отмечается своим так же.
+			if g != urgent {
+				g = news
+			}
 			row.ID = newID + kindHost + " " + h.Name
 			row.Pane = append([]string{ui.Warn("новое имя: " + appearedText(it) + ", знает " + h.Source),
-				ui.Dim("\u2192 не твоё - найти, кто завёл запись в DNS; своё - space")}, row.Pane...)
+				ui.Dim("\u2192 не твое - найти, кто завел запись в DNS; свое - space")}, row.Pane...)
 		}
 		row.Group = g
 		groups[g] = append(groups[g], row)
@@ -90,7 +94,7 @@ func namesData(rep *domaudit.Report, checks []health.Check) tui.BoardData {
 	for _, g := range []struct {
 		name string
 		lvl  level.Level
-	}{{urgent, level.Bad}, {"НОВОЕ СНАРУЖИ", -1}, {later, level.Warn}, {unknown, level.Skip}, {"САМ ДОМЕН", -1},
+	}{{urgent, level.Bad}, {news, -1}, {later, level.Warn}, {unknown, level.Skip}, {"САМ ДОМЕН", -1},
 		{"ИМЕНА", -1}, {"В ПОРЯДКЕ", level.OK}} {
 		d.Rows = append(append(d.Rows, checkGroup(g.name, checks, g.lvl)...), groups[g.name]...)
 	}
@@ -123,7 +127,7 @@ func countGroups(d tui.BoardData) tui.BoardData {
 	return d
 }
 
-// namesHead: сколько строк в срочном, важном и непроверенном, и проверки сайта коротко.
+// namesHead: сколько строк в срочном, важном и непроверенном, и проверки сайта коротко. Новое имя - замечание.
 func namesHead(d tui.BoardData, checks []health.Check, at time.Time) []string {
 	n := map[string]int{}
 	for _, r := range d.Rows {
@@ -137,7 +141,7 @@ func namesHead(d tui.BoardData, checks []health.Check, at time.Time) []string {
 		}
 		short = append(short, level.Lamp(c.Level, c.Name+" "+text))
 	}
-	return []string{level.Summary(n[urgent], n[later], n[unknown]) + ui.Dim(" \u00b7 проверено "+ui.Ago(at)), strings.Join(short, "   ")}
+	return []string{level.Summary(n[urgent], n[news]+n[later], n[unknown]) + ui.Dim(" \u00b7 проверено "+ui.Ago(at)), strings.Join(short, "   ")}
 }
 
 func checkGroup(name string, checks []health.Check, l level.Level) (rows []tui.BoardRow) {
