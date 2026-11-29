@@ -48,7 +48,7 @@ type HomeRow struct {
 	Details []HomeDetail
 	Own     int       // сколько первых Details относятся к самой строке, остальные - другие беды объекта
 	At      time.Time // когда проверяли
-	Note    string    // пояснение, если бед нет
+	Note    string    // пояснение, если бед нет; с бедами - объект, если Name его не называет
 	Enter   string    // подпись enter внизу
 	Goes    string    // куда ведет enter - в подробностях
 	Kids    []HomeRow
@@ -254,7 +254,7 @@ func (h *home) refill() {
 	}
 	if s := h.section(); s != nil {
 		add([]HomeRow{{Key: "open", Name: "Открыть раздел целиком", Note: s.Title + ": " + s.Hint, Enter: "раздел",
-			Goes: "открыть раздел на весь экран", Open: s.Open}})
+			Goes: "открыть раздел целиком", Open: s.Open}})
 		add(s.Rows)
 	}
 	page := h.mach.Pages[h.sec]

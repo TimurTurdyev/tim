@@ -342,7 +342,7 @@ func (h *home) rowView(i, w, nameW int) string {
 	body := mark + " "
 	body += ui.Pad(paint.Render(midClip(r.Name, nameW-2-2*btoi(r.kid))), nameW-2*btoi(r.kid))
 	rest := w - 3 - ui.Width(body)
-	text := styleDim.Render(r.brief(rest, 0))
+	text := styleDim.Render(r.brief(rest))
 	if r.Value != "" {
 		text = ui.TrimLine(r.Value, rest)
 	}

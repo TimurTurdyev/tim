@@ -11,39 +11,88 @@ import (
 
 // Подробности выбранной строки главного: справа от списка или под ним.
 
-// noteView: подробность строки под списком; не влезшие беды считаются.
+// noteNames: сколько имен группы пробовать под списком, больше в две-три строки не влезает.
+const noteNames = 24
+
+// noteView: подробность строки под списком; не влезшие беды и объекты считаются.
 func (h *home) noteView(width, n int) []string {
 	r := h.row()
 	if !h.inside || r == nil {
 		return noteLines(h.freshness(), width, n)
 	}
-	name := midClip(r.Name, width/2)
-	note := r.Note
+	name := r.Name
+	if len(r.Details) > 0 && r.Note != "" {
+		name = r.Note // строка названа бедой, а подробность - про сам объект
+	}
+	name = midClip(name, width/2)
 	switch {
 	case len(r.Kids) > 0:
-		names := make([]string, len(r.Kids))
-		for i, k := range r.Kids {
-			names[i] = k.Name
+		var names []string
+		for _, k := range r.Kids[:min(noteNames, len(r.Kids))] {
+			names = append(names, midClip(k.Name, width/2))
 		}
-		note = name + ": " + fitParts(names, n*(width-8)-ui.Width(name)-2)
+		more := len(r.Kids) - len(names)
+		return wrapFit(width, n, func(w int) string {
+			w -= ui.Width(name) + 2
+			return name + ": " + joinParts(names, max(1, fitCount(names, w, more)), w, more)
+		})
 	case len(r.Details) > 0:
 		age := ageOf(r.At)
-		texts := make([]string, len(r.Details))
-		for i, d := range r.Details {
-			texts[i] = d.words()
-		}
-		avail := n*(width-8) - ui.Width(name+age) - 5
-		note = name + ": " + fitParts(texts, avail)
-		if own := strings.Join(texts[:r.Own], ", "); ui.Width(own) > avail {
-			note = name + ": " + r.brief(avail, len(texts)-r.Own)
-		}
 		if age != "" {
-			note += " " + symSep + " " + age
+			age = " " + symSep + " " + age
 		}
+		return wrapFit(width, n, func(w int) string {
+			return name + ": " + briefDetails(r.Details, r.Own, w-ui.Width(name+age)-2) + age
+		})
 	case r.Value != "":
-		note = name + ": " + ui.StripANSI(r.Value)
+		return noteLines(name+": "+ui.StripANSI(r.Value), width, n)
 	}
-	return noteLines(note, width, n)
+	return noteLines(r.Note, width, n)
+}
+
+// wrapFit: текст не выше n строк. text собирает его под заданное число колонок, поэтому счет остального
+// в нем остается, даже если перенос съел место.
+func wrapFit(width, n int, text func(w int) string) []string {
+	const hang = 3
+	for w := n * width; ; w -= 4 {
+		out := ui.WrapHanging(strings.Repeat(" ", hang)+text(w), width, hang)
+		if len(out) <= n || w <= width/2 {
+			return out[:min(n, len(out))]
+		}
+	}
+}
+
+// briefDetails: беды объекта в w колонок: целиком, не влезли - коротко, а если под "и еще N" ушла бы
+// ошибка - именами проверок. Первой идет беда самой строки, за ней ошибки.
+func briefDetails(list []HomeDetail, own, w int) string {
+	list = slices.Clone(list)
+	slices.SortStableFunc(list[min(1, own):], func(a, b HomeDetail) int { return int(b.Level) - int(a.Level) })
+	full, short := make([]string, len(list)), make([]string, len(list))
+	for i, d := range list {
+		full[i], short[i] = d.words(), d.Short
+	}
+	if fitCount(full, w, 0) == len(full) {
+		return strings.Join(full, ", ")
+	}
+	n := max(1, fitCount(short, w, 0))
+	if !hasBad(list[n:]) {
+		return joinParts(short, n, w, 0)
+	}
+	var names []string
+	rest := 0
+	for i, d := range list {
+		switch {
+		case i > 0 && d.Level != level.Bad:
+			rest++
+		case !slices.Contains(names, d.Name):
+			names = append(names, d.Name)
+		}
+	}
+	return joinParts(names, max(1, fitCount(names, w, rest)), w, rest)
+}
+
+func hasBad(list []HomeDetail) bool {
+	return slices.ContainsFunc(list, func(d HomeDetail) bool { return d.Level == level.Bad })
 }
 
 func ageOf(t time.Time) string {
@@ -86,6 +135,13 @@ func (h *home) detailView(w, room int) []string {
 		sub = r.Parts
 	}
 	sub = slices.DeleteFunc(slices.Clone(sub), func(s string) bool { return s == "" })
+	if tight && len(sub) > 0 {
+		// Адрес уже в строке списка, здесь важнее давность.
+		sub[0], _, _ = strings.Cut(sub[0], " ")
+		if len(r.Kids) > 0 {
+			sub = r.Parts
+		}
+	}
 	if len(sub) > 0 {
 		out = append(out, dimLines(strings.Join(sub, " "+symSep+" "), w, 0)...)
 	}
@@ -95,16 +151,19 @@ func (h *home) detailView(w, room int) []string {
 	}
 	tail := append([]string{""}, dimLines("enter - "+goes, w, 8)...)
 	if tight {
+		if ui.Width("enter - "+goes) > w {
+			goes = strings.TrimPrefix(goes, "открыть и ")
+		}
 		tail = []string{styleDim.Render(ui.Clip("enter - "+goes, w))}
-		return append(append(out, h.detailBody(r, w, max(1, room-len(out)-1))...), tail...)
+		return append(append(out, h.detailBody(r, w, max(1, room-len(out)-1), true)...), tail...)
 	}
-	if body := h.detailBody(r, w, room-len(out)-len(tail)-1); len(body) > 0 {
+	if body := h.detailBody(r, w, room-len(out)-len(tail)-1, false); len(body) > 0 {
 		out = append(append(out, ""), body...)
 	}
 	return append(out, tail...)
 }
 
-func (h *home) detailBody(r *homeLine, w, room int) []string {
+func (h *home) detailBody(r *homeLine, w, room int, tight bool) []string {
 	switch {
 	case len(r.Kids) > 0 && h.expanded[r.Key]:
 		return nil // список уже раскрыт рядом
@@ -136,7 +195,7 @@ func (h *home) detailBody(r *homeLine, w, room int) []string {
 			mark = styleBad.Render(symCross)
 		}
 		var lines []string
-		if i == r.Own {
+		if i == r.Own && !tight {
 			lines = append(lines, "", styleHead.Render("ЕЩЕ ЗДЕСЬ"))
 		}
 		lines = append(lines, ui.WrapHanging(mark+" "+styleText.Render(full(d)), w, 2)...)
@@ -162,7 +221,11 @@ func (h *home) detailBody(r *homeLine, w, room int) []string {
 		}
 	}
 	if n := len(r.Details) - shown; n > 0 {
-		out = append(out, styleDim.Render("и еще "+ui.Count(n, "замечание", "замечания", "замечаний")))
+		more := "и еще " + ui.Count(n, "замечание", "замечания", "замечаний")
+		if hasBad(r.Details[shown:]) {
+			more = "и еще " + itoa(n) + ", есть ошибки"
+		}
+		out = append(out, styleDim.Render(more))
 	}
 	return out
 }
@@ -212,28 +275,17 @@ func dimLines(s string, w, hang int) []string {
 	return lines
 }
 
-// noteLines: подробность не выше n строк; длинная режется посередине, давность в хвосте остается.
+// noteLines: готовый текст не выше n строк; длинный режется в конце.
 func noteLines(note string, width, n int) []string {
-	const hang = 3
-	pad := strings.Repeat(" ", hang)
-	head, tail := note, ""
-	if i := strings.LastIndex(note, " "+symSep+" "); i >= 0 {
-		head, tail = note[:i], note[i:]
-	}
-	for w := min(ui.Width(head), n*width); ; w -= 4 {
-		out := ui.WrapHanging(pad+ui.Clip(head, w)+tail, width, hang)
-		if len(out) <= n || w <= 8 {
-			return out[:min(n, len(out))]
-		}
-	}
+	return wrapFit(width, n, func(w int) string { return ui.Clip(note, w) })
 }
 
-// brief: беды строки в w колонок и еще more сверх них. Если под "и еще N" ушла бы ошибка, вместо
+// brief: беды строки в w колонок. Если под "и еще N" ушла бы ошибка, вместо
 // описаний идут имена проверок: что сломано, важнее подробностей.
-func (r HomeRow) brief(w, more int) string {
-	n := fitCount(r.Parts, w, more)
+func (r HomeRow) brief(w int) string {
+	n := fitCount(r.Parts, w, 0)
 	var bad []string
-	rest := more
+	rest := 0
 	for _, d := range r.Details[:r.Own] {
 		switch {
 		case d.Level != level.Bad || d.Name == "":
@@ -245,7 +297,7 @@ func (r HomeRow) brief(w, more int) string {
 	if len(bad) > max(1, n) {
 		return joinParts(bad, max(1, fitCount(bad, w, rest)), w, rest)
 	}
-	return joinParts(r.Parts, max(1, n), w, more)
+	return joinParts(r.Parts, max(1, n), w, 0)
 }
 
 // fitParts: сколько бед влезло, про остальные - "и еще N".
@@ -281,7 +333,7 @@ func joinParts(parts []string, n, w, more int) string {
 		return ""
 	}
 	tail := andMore(len(parts) - n + more)
-	return ui.Clip(strings.Join(parts[:n], ", "), max(1, w-ui.Width(tail))) + tail
+	return midClip(strings.Join(parts[:n], ", "), max(1, w-ui.Width(tail))) + tail
 }
 
 // midClip: длинный адрес теряет середину - начало и зона отличают его от соседних; слова режутся с конца.

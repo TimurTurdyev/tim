@@ -3,7 +3,9 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
@@ -92,5 +94,28 @@ func TestNoteLinesKeepsAge(t *testing.T) {
 		if !strings.Contains(strings.Join(strings.Fields(got), " "), want) {
 			t.Errorf("нет %q в %q", want, got)
 		}
+	}
+}
+
+// Счет и ошибки объекта не теряются, даже когда места на две строки, а имена длинные.
+func TestNoteKeepsCountAndErrors(t *testing.T) {
+	h := NewHome(HomeOpts{}).(*home)
+	h.inside = true
+	var kids []HomeRow
+	for i := range 20 {
+		kids = append(kids, HomeRow{Key: itoa(i), Name: strings.Repeat("a", 70) + itoa(i) + ".example.com"})
+	}
+	mail := HomeDetail{Level: level.Warn, Name: "почта", Short: "почта: неполно", Text: strings.Repeat("нет записи DMARC ", 9)}
+	cert := HomeDetail{Level: level.Bad, Name: "сертификат", Short: "сертификат: истек", Text: strings.Repeat("срок вышел ", 20)}
+	page := func(rows ...HomeRow) string {
+		h.Update(homeMachineMsg{Pages: map[string][]HomeRow{"": rows}}, nil)
+		return strings.Join(h.noteView(79, 2), " ")
+	}
+	if got := page(HomeRow{Key: "g", Name: "замечания к почте", Kids: kids}); !strings.Contains(got, "и еще 1") {
+		t.Errorf("счет остальных пропал: %q", got)
+	}
+	got := page(HomeRow{Key: "m", Name: "замечания к почте", Note: kids[0].Name, Details: []HomeDetail{mail, cert}, Own: 1, At: time.Now()})
+	if !strings.Contains(got, "сертификат") || !strings.Contains(got, "проверено") {
+		t.Errorf("ошибка или давность пропала: %q", got)
 	}
 }

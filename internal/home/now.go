@@ -151,11 +151,11 @@ func (h *Home) machineTroubles(m health.Machine) []trouble {
 		}
 		dest, key, open := h.trouble(w, m.MemHolder)
 		f := w.Finding()
-		out = append(out, trouble{section: key, enter: strings.ToLower(dest), goes: "открыть: " + dest, now: w.Kind != health.Guard, open: open,
+		out = append(out, trouble{section: key, enter: strings.ToLower(dest), goes: goesTo(dest), now: w.Kind != health.Guard, open: open,
 			Issue: health.Issue{Object: name, Check: health.Check{Level: f.Level, Text: text, Detail: strings.TrimPrefix(w.Full(), name+": ")}}})
 	}
 	if n := len(machine.Forgotten(machine.PortsFull(h.env.Cfg), machine.ForgottenAfter)); n > 0 {
-		out = append(out, trouble{section: secMachine, enter: "запущенные", goes: "открыть: Машина \u203a Запущенные",
+		out = append(out, trouble{section: secMachine, enter: "запущенные", goes: goesTo("Запущенные"),
 			open:  func() tui.Action { return tui.Action{Push: machine.RunningScreen(h.env)} },
 			Issue: health.Issue{Object: "забытые процессы", Check: health.Check{Level: level.Warn, Text: strconv.Itoa(n) + " на портах"}}})
 	}
@@ -171,7 +171,15 @@ func (h *Home) machineRow(l motd.Line) (string, tui.HomeRow) {
 		key = secNet
 	}
 	dest, open := h.lineDest(l.Dest)
-	return key, tui.HomeRow{Key: "line " + l.Label, Name: l.Label, Value: l.Value, Enter: "открыть", Goes: "открыть: " + dest, Open: open}
+	return key, tui.HomeRow{Key: "line " + l.Label, Name: l.Label, Value: l.Value, Enter: "открыть", Goes: goesTo(dest), Open: open}
+}
+
+// goesTo: переход коротко, чтобы влез и в узкую панель.
+func goesTo(dest string) string {
+	if i := strings.LastIndex(dest, "\u203a "); i >= 0 {
+		dest = dest[i+len("\u203a "):]
+	}
+	return "открыть: " + strings.TrimSuffix(dest, " по памяти")
 }
 
 // nowPage: срочное поштучно, у многих сразу - строкой с раскрытием; остальное по причинам.
@@ -274,6 +282,7 @@ func groupRow(g []trouble, all map[string][]trouble, prefix string) tui.HomeRow 
 	if len(kids) == 1 {
 		row := kids[0]
 		row.Key, row.Name, row.Kind, row.Parts = key, t.cause(), row.Kind+" "+t.Object, names
+		row.Note = t.Object
 		return row
 	}
 	count := ui.Count(len(names), "сервер", "сервера", "серверов")
