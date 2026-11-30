@@ -21,6 +21,9 @@ func TestNamesSummary(t *testing.T) {
 		d := namesData(&domaudit.Report{Domain: "example.com", Hosts: hosts}, []health.Check{{Name: "сайт", Level: site, Text: "x"}})
 		return ui.StripANSI(d.Head[0])
 	}
+	broken := namesData(&domaudit.Report{Domain: "example.com", Errors: []string{"crt.sh: timeout"}}, []health.Check{{Name: "сайт", Level: level.OK, Text: "200"}})
+	both := namesData(&domaudit.Report{Domain: "example.com", Hosts: []domaudit.Host{{Name: "example.com", IPs: []string{"192.0.2.1"}, Status: 503, CertError: "истек"}}},
+		[]health.Check{{Name: "сайт", Level: level.OK, Text: "200"}, {Name: "сертификат", Level: level.Bad, Text: "истек"}})
 	for _, c := range []struct {
 		got        string
 		want, none string
@@ -29,6 +32,10 @@ func TestNamesSummary(t *testing.T) {
 		{head(level.OK, apex, domaudit.Host{Name: "api.example.com", Status: 503}), "1 ошибка", "замечаний нет"},
 		{head(level.Bad, domaudit.Host{Name: "example.com"}), "1 ошибка", "замечан"},
 		{head(level.OK, apex, domaudit.Host{Name: "old.example.com"}, domaudit.Host{Name: "dev.example.com", Unchecked: true}), "не проверено 1", "ошибк"},
+		{head(level.OK, domaudit.Host{Name: "example.com", IPs: []string{"192.0.2.1"}, Status: 503}), "1 ошибка", "замечаний нет"},
+		{head(level.Bad, domaudit.Host{Name: "example.com", IPs: []string{"192.0.2.1"}, Status: 503}), "1 ошибка", "2"},
+		{ui.StripANSI(both.Head[0]), "2 ошибки", "замечани"},
+		{ui.StripANSI(broken.Head[0]), "не проверено 1", "ошибк"},
 	} {
 		if !strings.Contains(c.got, c.want) || strings.Contains(c.got, c.none) {
 			t.Errorf("%q: нужно %q и без %q", c.got, c.want, c.none)

@@ -195,7 +195,7 @@ func (v domainView) row(h domaudit.Host) tui.BoardRow {
 		ip = h.IPs[0]
 	}
 	lvl, word, note := hostState(h)
-	if hostGroup(v.rep, h) == later {
+	if hostGroup(h) == later {
 		lvl = level.Warn // значок сходится с группой и итогом
 	}
 	if note == "" {

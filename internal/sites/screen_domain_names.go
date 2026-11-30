@@ -27,6 +27,9 @@ const (
 	unknown = "НЕ ПРОВЕРЕНО"
 )
 
+// namesCheck: сбор имен прошел не весь - строка среди непроверенного.
+const namesCheck = "сбор имен"
+
 const (
 	nameCol   = 28
 	answerCol = 14
@@ -78,7 +81,10 @@ func namesData(rep *domaudit.Report, checks []health.Check) tui.BoardData {
 	fresh, _ := outsideNew(rep.Domain)
 	groups := map[string][]tui.BoardRow{}
 	for _, h := range sortHosts(rep) {
-		row, g := v.row(h), hostGroup(rep, h)
+		row, g := v.row(h), hostGroup(h)
+		if h.Name == rep.Domain {
+			g = apexGroup(h, checks)
+		}
 		if it, ok := fresh[h.Name]; ok {
 			// Ошибка важнее новизны: такое имя остается срочным, но отмечается своим так же.
 			if g != urgent {
@@ -91,15 +97,22 @@ func namesData(rep *domaudit.Report, checks []health.Check) tui.BoardData {
 		row.Group = g
 		groups[g] = append(groups[g], row)
 	}
+	rows := checks
+	if len(rep.Errors) > 0 {
+		rows = append(slices.Clone(checks), health.Check{Name: namesCheck, Level: level.Skip, Text: "не все", Detail: strings.Join(rep.Errors, "; ")})
+	}
 	for _, g := range []struct {
 		name string
 		lvl  level.Level
 	}{{urgent, level.Bad}, {news, -1}, {later, level.Warn}, {unknown, level.Skip}, {"САМ ДОМЕН", -1},
 		{"ИМЕНА", -1}, {"В ПОРЯДКЕ", level.OK}} {
-		d.Rows = append(append(d.Rows, checkGroup(g.name, checks, g.lvl)...), groups[g.name]...)
+		d.Rows = append(append(d.Rows, checkGroup(g.name, rows, g.lvl)...), groups[g.name]...)
 	}
 	d.Head = namesHead(d, checks, time.Now())
-	if len(rep.Hosts) == 0 {
+	switch {
+	case len(rep.Hosts) == 0 && len(rep.Errors) > 0:
+		d.Head = append(d.Head, ui.Warn("имена не собраны: источники не ответили"))
+	case len(rep.Hosts) == 0:
 		d.Head = append(d.Head, ui.Warn("ни одно имя не резолвится: домена нет, он не делегирован или DNS недоступен"))
 	}
 	if len(rep.Related) > 0 {
@@ -107,9 +120,6 @@ func namesData(rep *domaudit.Report, checks []health.Check) tui.BoardData {
 	}
 	for _, n := range append(sourceLines(rep, false), rep.Notes...) {
 		d.Foot = append(d.Foot, ui.Dim(n))
-	}
-	for _, e := range rep.Errors {
-		d.Foot = append(d.Foot, ui.Warn("\u25b2 "+e))
 	}
 	return countGroups(d)
 }
@@ -179,20 +189,16 @@ func detailsOf(domain string, row *tui.BoardRow) []string {
 		return []string{"cert", domain}
 	case "почта":
 		return []string{"mail", domain}
-	case "домен":
+	case "домен", namesCheck:
 		return []string{"site", domain}
 	}
 	return []string{"site", plainID(row)}
 }
 
 // hostGroup: срочное - захват и ответ с ошибкой; молчащее и забытое имя подождет.
-func hostGroup(rep *domaudit.Report, h domaudit.Host) string {
+func hostGroup(h domaudit.Host) string {
 	switch {
-	case h.Takeover != nil:
-		return urgent
-	case h.Name == rep.Domain:
-		return "САМ ДОМЕН"
-	case h.Status >= 500:
+	case h.Takeover != nil, h.Status >= 500:
 		return urgent
 	case h.Silent() || h.Internal || h.Status >= 400 || h.CertError != "":
 		return later
@@ -200,6 +206,25 @@ func hostGroup(rep *domaudit.Report, h domaudit.Host) string {
 		return unknown
 	}
 	return "ИМЕНА"
+}
+
+// apexGroup: у самого домена есть свои проверки сайта и сертификата. О чем они уже сказали, второй раз не
+// считается: ответ сервера сверяется с проверкой сайта, ошибка сертификата - с проверкой сертификата.
+func apexGroup(h domaudit.Host, checks []health.Check) string {
+	at := map[string]level.Level{"сайт": level.Skip, "сертификат": level.Skip}
+	for _, c := range checks {
+		at[c.Name] = c.Level
+	}
+	site, cert := at["сайт"], at["сертификат"]
+	switch {
+	case h.Takeover != nil, h.Status >= 500 && site != level.Bad:
+		return urgent
+	case h.Internal, (h.Silent() || h.Status >= 400) && site < level.Warn, h.CertError != "" && cert < level.Warn:
+		return later
+	case h.Unchecked && site == level.Skip:
+		return unknown
+	}
+	return "САМ ДОМЕН"
 }
 
 // siteRow: проверки карточки в том виде, в каком их ведет обход. Почту он смотрит у всего домена, а карточка -
