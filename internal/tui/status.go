@@ -15,13 +15,18 @@ import (
 // и время; у работы - "<что делаю>" и идущие секунды. Та же строка
 // показывает фоновую работу, даже если экран, который её начал, уже закрыт.
 
-// moodAfter: сколько маскот помнит исход действия.
-const moodAfter = 30 * time.Second
+const (
+	moodAfter = 30 * time.Second // сколько маскот помнит исход действия
+	moodShown = 6 * time.Second  // сколько показывает его на главном, потом настроение машины
+)
 
-// outcome: исход последнего действия сессии - маскот полминуты рад или расстроен.
+// outcome: исход последнего действия сессии. Действие идет на своем экране, поэтому на главном исход ждет,
+// пока туда вернутся: seen - когда его там увидели и на каком кадре.
 var outcome struct {
-	ok bool
-	at time.Time
+	ok    bool
+	at    time.Time
+	seen  time.Time
+	frame int
 }
 
 // JobDone: фоновая работа закончилась. Приходит экрану, который её запустил, если он ещё открыт;
@@ -56,13 +61,26 @@ type job struct {
 
 // markOutcome запоминает исход действия для настроения маскота.
 func markOutcome(ok bool) {
-	outcome.ok, outcome.at = ok, time.Now()
+	outcome.ok, outcome.at, outcome.seen = ok, time.Now(), time.Time{}
+}
+
+// seeOutcome: главный на экране, исход с этого кадра считается увиденным.
+func seeOutcome(frame int) {
+	if outcome.seen.IsZero() && time.Since(outcome.at) < moodAfter {
+		outcome.seen, outcome.frame = time.Now(), frame
+	}
+}
+
+// outcomePerk: на увиденный исход уши дрогнут дважды.
+func outcomePerk(frame int) bool {
+	n := frame - outcome.frame
+	return !outcome.seen.IsZero() && (n == 0 || n == 2)
 }
 
 // sessionMood: настроение машины, а сразу после действия - его исход.
 func sessionMood(base brand.Mood) brand.Mood {
 	switch {
-	case time.Since(outcome.at) >= moodAfter:
+	case time.Since(outcome.at) >= moodAfter, !outcome.seen.IsZero() && time.Since(outcome.seen) >= moodShown:
 		return base
 	case outcome.ok:
 		return brand.Happy

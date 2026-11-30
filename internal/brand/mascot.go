@@ -15,6 +15,7 @@ const (
 	Worried
 
 	Blink Mood = 1 << 4
+	Perk  Mood = 1 << 5 // уши дрогнули: Слэш услышал
 )
 
 // Слэш: две косые черты вместо ушей, точка оставляет фон терминала.
@@ -96,6 +97,38 @@ var mascotPoses = [...]mascotPose{
 	},
 }
 
+// perkEars: верхние пиксели позы, пока уши подняты; голова и тело на месте.
+var perkEars = [len(mascotPoses)][]string{
+	Calm: {
+		".......MMMM.....MMMM........",
+		".......MMMM.....MMMM........",
+		".......MMMM.....MMMM........",
+		".......MMMM.....MMMM........",
+	},
+	Happy: {
+		".......MMMM.....MMMM........",
+		".......MMMM.....MMMM........",
+		".......MMMM.....MMMM........",
+	},
+	Worried: {
+		"...MMMM.............MMMM....",
+		".....MMMM.........MMMM......",
+		"......MMMM.......MMMM.......",
+		".......MMMM.....MMMM........",
+	},
+	Upset: {
+		"..MMMMMMMM..................",
+		".......MMMMMMMMMM...........",
+		"..MMMMMMM...MMMMMMMMM.......",
+	},
+	Asleep: {
+		"......MMM............MMMMMM.",
+		".....MMMM...............MM..",
+		"....MMMM..............MM....",
+		"...MMMMMM.....MMMM...MMMMMM.",
+	},
+}
+
 // Биты четвертинки от старшего к младшему: слева направо, сверху вниз.
 const quads = " \u2597\u2596\u2584\u259d\u2590\u259e\u259f\u2598\u259a\u258c\u2599\u2580\u259c\u259b\u2588"
 
@@ -115,7 +148,7 @@ func MascotCompact(l Look, d Depth) []string {
 	if d == Basic {
 		return nil
 	}
-	mood := l.Mood &^ Blink
+	mood := l.Mood &^ (Blink | Perk)
 	if mood < Calm || mood >= Mood(len(mascotPoses)) {
 		mood = Calm
 	}
@@ -126,6 +159,9 @@ func MascotCompact(l Look, d Depth) []string {
 		if mood == Worried {
 			pose.rows[7] = ".MMMMMMMMMMMMMMMMMMMMMMM...."
 		}
+	}
+	if l.Mood&Perk != 0 {
+		copy(pose.rows[:], perkEars[mood])
 	}
 	ink := pose.dark
 	if l.Light {

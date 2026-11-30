@@ -126,6 +126,7 @@ type home struct {
 	found     List
 	blink     bool
 	shutAt    int // кадр общего тикера, на котором глаза закроются
+	perkTill  int // до этого кадра уши подняты
 	inputRow  int
 }
 
@@ -199,8 +200,12 @@ func (h *home) Returned() tea.Cmd {
 // Animating: маскот моргает, пока главный открыт; секунды сбора идут, пока он не закончен.
 func (h *home) Animating() bool { return true }
 
+// hear: уши подняты полсекунды - Слэш заметил действие.
+func (h *home) hear() { h.perkTill = animFrame + 3 }
+
 // Tick: глаза закрыты один кадр, следующее моргание через 3-7 секунд.
 func (h *home) Tick(frame int) {
+	seeOutcome(frame)
 	h.blink = frame == h.shutAt
 	if frame > h.shutAt {
 		h.shutAt = frame + 12 + rand.IntN(16)
@@ -360,6 +365,7 @@ func (h *home) Update(msg tea.Msg, app *App) tea.Cmd {
 		return nil
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+r" {
+			h.hear()
 			return h.reload()
 		}
 		if h.searching {
@@ -377,6 +383,7 @@ func (h *home) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
 	switch k {
 	case "/":
 		h.searching = true
+		h.hear()
 		h.search()
 		return tea.Batch(h.input.Focus(), h.prepare())
 	case "right", "l":
@@ -438,10 +445,13 @@ func (h *home) moveSection(k string) bool {
 	return true
 }
 
-// look: настроение машины, поверх него - исход последнего действия сессии; моргание.
+// look: настроение машины, поверх него - исход последнего действия сессии; уши и моргание.
 func (h *home) look() brand.Look {
 	l := brand.Look{Mood: sessionMood(h.mach.Mood), Light: ui.Light()}
-	if h.blink {
+	switch {
+	case animFrame < h.perkTill || outcomePerk(animFrame):
+		l.Mood |= brand.Perk
+	case h.blink:
 		l.Mood |= brand.Blink
 	}
 	return l
