@@ -1,6 +1,9 @@
 package brand
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 const (
 	MascotCompactWidth  = 14
@@ -188,4 +191,22 @@ func MascotCompact(l Look, d Depth) []string {
 		lines[y] = line.String()
 	}
 	return lines
+}
+
+// MascotPath: та же поза контуром для SVG 28x20, пиксель 1x2.
+func MascotPath(m Mood) string {
+	if m < Calm || m >= Mood(len(mascotPoses)) {
+		m = Calm
+	}
+	var b strings.Builder
+	for y, row := range mascotPoses[m].rows {
+		for x := 0; x < len(row); x++ {
+			n := len(row[x:]) - len(strings.TrimLeft(row[x:], "M"))
+			if n > 0 {
+				fmt.Fprintf(&b, "M%d %dh%dv2h-%dz", x, y*2, n, n)
+				x += n
+			}
+		}
+	}
+	return b.String()
 }

@@ -42,6 +42,7 @@ type view struct {
 	SitesKnown   bool      `json:"sitesKnown"` // список из конфига прочитан
 	Machine      mac       `json:"machine"`
 	Troubles     []trouble `json:"troubles"`
+	Summary      summary   `json:"summary"`
 	Runs         []*run    `json:"runs"`
 	Disk         diskView  `json:"disk"`
 	Commands     []reader  `json:"commands"`
@@ -72,23 +73,25 @@ type desk struct {
 
 func now() int64 { return time.Now().UnixMilli() }
 
-// change правит данные под замком, просит страницы перечитать их и обновляет число у значка.
+// change правит данные под замком, просит страницы перечитать их и обновляет подпись у значка.
 func (a *desk) change(fn func(v *view)) {
 	a.mu.Lock()
 	fn(&a.view)
-	n, muted := a.judge()
+	muted := a.judge()
+	sum := a.view.Summary
 	a.mu.Unlock()
 	if muted != nil {
 		a.failed(cache.Store(mutedPath(), muted, 0o600))
 	}
 	a.win.ExecJS("window.tim?.pull()")
 	a.menu.ExecJS("window.tim?.pull()")
+	a.badge(sum)
+}
+
+func (a *desk) badge(s summary) {
 	if a.tray != nil {
-		label := ""
-		if n > 0 {
-			label = strconv.Itoa(n)
-		}
-		a.tray.SetLabel(label)
+		a.tray.SetLabel(s.label)
+		a.tray.SetTooltip("tim: " + s.Text)
 	}
 }
 

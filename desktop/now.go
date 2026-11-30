@@ -261,25 +261,20 @@ func (a *desk) mute(id string, on bool) {
 	})
 }
 
-// judge пересчитывает беды; зовется под замком. Возвращает число у значка и скрытое, если его пора записать.
-func (a *desk) judge() (int, map[string]string) {
+// judge пересчитывает беды и итог; зовется под замком. Возвращает скрытое, если его пора записать.
+func (a *desk) judge() map[string]string {
 	v := &a.view
 	v.Troubles = collectTroubles(v, a.muted)
 	for _, id := range healed(v, a.muted, v.Troubles) {
 		delete(a.muted, id)
 		a.mutedDirty = true
 	}
-	n := 0
-	for _, t := range v.Troubles {
-		if t.Group == troubleNow {
-			n++
-		}
-	}
+	v.Summary = summaryOf(v, time.Now())
 	if !a.mutedDirty {
-		return n, nil
+		return nil
 	}
 	a.mutedDirty = false
-	return n, maps.Clone(a.muted)
+	return maps.Clone(a.muted)
 }
 
 // follow подхватывает то, что проверили без окна: tim check по расписанию, tim server в терминале.

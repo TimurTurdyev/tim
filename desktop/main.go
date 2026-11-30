@@ -52,6 +52,7 @@ func main() {
 	}
 	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted()}
 	a.view.Mac, a.view.started, a.view.Commands = isMac, now(), readers
+	a.judge()
 
 	files, err := fs.Sub(pages, "ui")
 	if err != nil {
@@ -116,6 +117,7 @@ func (a *desk) windows() {
 	} else {
 		a.tray.SetIcon(appIcon)
 	}
+	a.badge(a.view.Summary)
 	a.tray.AttachWindow(a.menu).WindowOffset(5)
 	if err := a.app.GlobalShortcut.Register(hotkey, func() { a.show("find") }); err != nil {
 		log.Printf("общая клавиша %s: %v", hotkey, err)
