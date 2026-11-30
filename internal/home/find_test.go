@@ -35,6 +35,11 @@ func TestFindProjects(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	marker := filepath.Join(root, "empty", "go.mod")
+	_ = os.MkdirAll(filepath.Dir(marker), 0o755)
+	if err := os.Symlink(filepath.Join(base, "outside", "phantom", "go.mod"), marker); err != nil {
+		t.Fatal(err)
+	}
 	var got []string
 	for _, p := range findProjects(root) {
 		got = append(got, p.Name+" "+p.rel)
@@ -51,7 +56,7 @@ func TestSearch(t *testing.T) {
 	cmds := withRecent([]tui.CommandEntry{{Line: "ports"}, {Line: "serve stop demo"}}, []tui.CommandEntry{
 		{Line: "ports", Desc: "Кто слушает TCP-порты"}, {Line: "ports --old --kill", Desc: "забытое: закрыть"},
 		{Line: "pass --human", Desc: "Kobira-tesuno-mapive-42, читается вслух"}, {Line: "audit example.com", Desc: "проверка", Template: true}})
-	ix := &searchIndex{cmds: cmds, aliases: []string{"api", "github.com", "web3"}, domains: []string{"api.example.com", "docs.example.com"},
+	ix := &searchIndex{cmds: cmds, aliases: []string{"api", "api2", "github.com", "web3"}, domains: []string{"api.example.com", "docs.example.com"},
 		sections: []tui.Section{{Key: "s", Title: "Серверы", Hint: "состояние"}}, secLines: []string{"Серверы состояние"}}
 	for _, c := range cmds {
 		ix.cmdNames, ix.lines = append(ix.cmdNames, c.Line), append(ix.lines, searchLine(c.Line, c.Desc))
@@ -59,7 +64,7 @@ func TestSearch(t *testing.T) {
 	projects := []project{{"falcon", "/d/clients/falcon/app", "clients/falcon/app"}, {"falcon", "/d/projects/falcon/app", "projects/falcon/app"},
 		{"api", "/d/projects/api/app", "projects/api/app"}, {"Мой Фокс", "/d/fox", "clients/Мой Фокс"}}
 	for q, want := range map[string]string{
-		"api":              "серверы api|серверы ssh api|проекты api|сайты api.example.com",
+		"api":              "серверы api|серверы ssh api|проекты api|серверы api2|сайты api.example.com",
 		"falcon":           "проекты falcon|проекты falcon",
 		"projects falcon":  "проекты falcon",
 		"мой  фокс":        "проекты Мой Фокс",

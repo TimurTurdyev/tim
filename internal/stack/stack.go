@@ -14,7 +14,17 @@ var names = map[string]string{"laravel": "Laravel", "node": "Node.js", "php": "P
 func Name(dir string) string { return names[Of(dir)] }
 
 // Of: laravel, vitepress, go, python, php, node, make или other.
-func Of(dir string) string {
+func Of(dir string) string { return of(dir, exists) }
+
+// Own: то же, но файлы-ссылки не в счет - они могут вести наружу.
+func Own(dir string) string {
+	return of(dir, func(p string) bool {
+		st, err := os.Lstat(p)
+		return err == nil && st.Mode()&os.ModeSymlink == 0
+	})
+}
+
+func of(dir string, exists func(string) bool) string {
 	switch {
 	case exists(filepath.Join(dir, "artisan")):
 		return "laravel"

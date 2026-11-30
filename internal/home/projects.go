@@ -75,10 +75,10 @@ func skipDir(name string) bool {
 }
 
 func hasCode(dir string) bool {
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+	if st, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && st.Mode()&fs.ModeSymlink == 0 {
 		return true
 	}
-	return stack.Of(dir) != "other"
+	return stack.Own(dir) != "other"
 }
 
 func realDir(p string) bool {

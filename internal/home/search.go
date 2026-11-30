@@ -48,7 +48,7 @@ type searchIndex struct {
 }
 
 func (h *Home) newIndex() *searchIndex {
-	ix := &searchIndex{cmds: withRecent(h.recentEntries(), h.entries()), aliases: sshx.Aliases(), domains: h.env.Cfg.SiteList()}
+	ix := &searchIndex{cmds: withRecent(h.recentEntries(), h.entries()), aliases: sshx.Aliases(), domains: sites.Hosts(h.env.Cfg)}
 	for _, c := range ix.cmds {
 		ix.cmdNames = append(ix.cmdNames, c.Line)
 		ix.lines = append(ix.lines, searchLine(c.Line, c.Desc))
@@ -167,14 +167,31 @@ func (g *hitGroup) best() int {
 	return slices.Max(g.near)
 }
 
-// merge: группы от точных к далеким; при близких находках случайные не показываются.
+// merge: сначала точные находки всех групп, за ними остальные - группы от близких к далеким. При близких
+// находках случайные не показываются.
 func merge(groups []hitGroup) []tui.Hit {
-	slices.SortStableFunc(groups, func(a, b hitGroup) int { return cmp.Compare(b.best(), a.best()) })
-	var out []tui.Hit
-	for _, g := range groups {
+	exact, rest := make([]hitGroup, len(groups)), make([]hitGroup, len(groups))
+	for n, g := range groups {
 		for i, hit := range g.hits {
-			if g.near[i] != far || groups[0].best() == far {
-				out = append(out, hit)
+			if g.near[i] >= whole {
+				exact[n].add(g.near[i], hit)
+			} else {
+				rest[n].add(g.near[i], hit)
+			}
+		}
+	}
+	near := far
+	for _, g := range groups {
+		near = max(near, g.best())
+	}
+	var out []tui.Hit
+	for _, part := range [][]hitGroup{exact, rest} {
+		slices.SortStableFunc(part, func(a, b hitGroup) int { return cmp.Compare(b.best(), a.best()) })
+		for _, g := range part {
+			for i, hit := range g.hits {
+				if g.near[i] != far || near == far {
+					out = append(out, hit)
+				}
 			}
 		}
 	}
