@@ -20,6 +20,7 @@ func Known(cfg *config.Config) health.Known {
 	}
 	for _, host := range slices.Sorted(slices.Values(hosts)) {
 		s, ok := saved[host]
+		s.Row = s.Shown()
 		if !ok || s.Get("сайт").Level == level.Skip {
 			k.Objects = append(k.Objects, health.Object{Name: host})
 			continue

@@ -60,7 +60,7 @@ func (l *domainLoad) names() func(fresh bool) tui.BoardData {
 
 // knownNames: пока имена собираются - прежние проверки. Почта в них - всего домена, у поддомена она своя.
 func knownNames(domain string, s health.Saved) tui.BoardData {
-	checks := s.Checks
+	checks := s.Shown().Checks
 	if domain != inspect.Registrable(domain) {
 		checks = slices.DeleteFunc(slices.Clone(checks), func(c health.Check) bool { return c.Name == "почта" })
 	}

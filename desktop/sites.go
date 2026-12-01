@@ -22,6 +22,7 @@ const (
 // site: строка списка сайтов и ее карточка.
 type site struct {
 	Name   string  `json:"name"`
+	Mail   string  `json:"mail"` // домен, чью почту показывает проверка
 	Group  int     `json:"group"`
 	Busy   bool    `json:"busy"`
 	At     int64   `json:"at"` // когда проверен, 0 - никогда
@@ -34,12 +35,31 @@ type check struct {
 	Text  string       `json:"text"`
 	Why   string       `json:"why,omitempty"`
 	Fix   string       `json:"fix,omitempty"`
+	At    int64        `json:"at,omitempty"` // когда получен ответ, если не вместе с остальными
+	Retry *retry       `json:"retry,omitempty"`
 }
 
+// retry: ответ прежний, на новый вопрос ответили не на все.
+type retry struct {
+	At     int64  `json:"at"`
+	Unread string `json:"unread"`
+}
+
+// siteOf: пустое at - сам сайт еще не проверяли, известно только то, что есть в r.
 func siteOf(r health.Row, at time.Time) site {
-	s := site{Name: r.Name, At: at.UnixMilli(), Group: siteOK}
+	s := site{Name: r.Name, Mail: sites.MailDomain(r.Name), Group: siteUnknown}
+	if !at.IsZero() {
+		s.At, s.Group = at.UnixMilli(), siteOK
+	}
 	for _, c := range r.Checks {
-		s.Checks = append(s.Checks, check{c.Name, c.Level, c.Text, strings.TrimPrefix(c.Detail, c.Name+": "), c.Fix})
+		one := check{Name: c.Name, Level: c.Level, Text: c.Text, Why: strings.TrimPrefix(c.Detail, c.Name+": "), Fix: c.Fix}
+		if !c.At.IsZero() {
+			one.At = c.At.UnixMilli()
+		}
+		if c.Retry != nil {
+			one.Retry = &retry{c.Retry.At.UnixMilli(), c.Retry.Unread}
+		}
+		s.Checks = append(s.Checks, one)
 	}
 	switch r.Level() {
 	case report.Bad:
@@ -52,6 +72,8 @@ func siteOf(r health.Row, at time.Time) site {
 
 // listSites: сайты из конфига с последней проверкой, в сеть не ходит. Конфиг читается заново: сайт могли добавить.
 func (a *desk) listSites() []string {
+	a.sitesMu.Lock()
+	defer a.sitesMu.Unlock()
 	cfg, err := config.Load()
 	if err != nil {
 		cfg = a.env.Cfg
@@ -59,11 +81,9 @@ func (a *desk) listSites() []string {
 	hosts := sites.Hosts(cfg)
 	list := make([]site, 0, len(hosts))
 	for _, h := range hosts {
-		if r, at, ok := sites.Last(h); ok {
-			list = append(list, siteOf(r, at))
-			continue
-		}
-		list = append(list, site{Name: h, Group: siteUnknown})
+		r, at, _ := sites.Last(h)
+		r.Name = h
+		list = append(list, siteOf(r, at))
 	}
 	slices.SortFunc(list, func(x, y site) int { return strings.Compare(x.Name, y.Name) })
 	news := sites.DomainAttention(cfg)
@@ -102,10 +122,29 @@ func (a *desk) loadSites(only string) {
 		})
 	})
 	sites.Each(hosts, func(r health.Row) {
+		a.sitesMu.Lock()
+		defer a.sitesMu.Unlock()
+		at := time.Now()
+		if kept, was, ok := sites.Last(r.Name); ok {
+			r, at = kept, was
+		}
 		a.change(func(v *view) {
 			if i := slices.IndexFunc(v.Sites, func(s site) bool { return s.Name == r.Name }); i >= 0 {
-				v.Sites[i] = siteOf(r, time.Now())
+				v.Sites[i] = siteOf(r, at)
 			}
 		})
 	})
+}
+
+// keepMail: разбор почты обновляет сайты этого домена, остальные их проверки остаются с прежним временем.
+func (a *desk) keepMail(answers []sites.MailAnswer) {
+	if len(answers) == 0 {
+		return
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		cfg = a.env.Cfg
+	}
+	sites.KeepMail(sites.Hosts(cfg), answers)
+	a.listSites()
 }

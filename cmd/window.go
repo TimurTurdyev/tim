@@ -8,6 +8,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/runner"
+	"github.com/TimurTurdyev/tim/internal/sites"
 	"github.com/TimurTurdyev/tim/internal/tui"
 	"github.com/TimurTurdyev/tim/internal/ui"
 	"github.com/TimurTurdyev/tim/internal/view"
@@ -19,6 +20,8 @@ type Result struct {
 	Report json.RawMessage `json:"report,omitempty"`
 	Text   string          `json:"text,omitempty"`
 	Error  string          `json:"error,omitempty"`
+	// Mail: итоги почты для карточек сайтов, отчет для этого не разбирают.
+	Mail []sites.MailAnswer `json:"mail,omitempty"`
 }
 
 // ExecuteFor выполняет команду tim без терминала и вопросов и пишет Result в out.
@@ -38,7 +41,7 @@ func ExecuteFor(args []string, out io.Writer) error {
 		if encErr != nil {
 			return encErr
 		}
-		res.Report = raw
+		res.Report, res.Mail = raw, sites.MailAnswers(rep)
 	}
 	switch _, verdict := errors.AsType[ui.Verdict](err); {
 	case err == nil:

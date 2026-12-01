@@ -11,6 +11,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/dnsq"
+	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/netinfo"
@@ -18,6 +19,8 @@ import (
 	"github.com/TimurTurdyev/tim/internal/view"
 	"github.com/TimurTurdyev/tim/report"
 )
+
+var unreadMX = []inspect.Finding{{Level: level.Skip, Text: "не прочитан: DNS не ответил"}}
 
 // printMail: MX, SPF, DKIM, DMARC домена, что с ними не так и какие записи добавить.
 func printMail(arg string, selectors []string, asJSON bool) error {
@@ -38,7 +41,9 @@ func printMail(arg string, selectors []string, asJSON bool) error {
 				return ui.Errorf("%s: такого имени в DNS нет - проверь, нет ли опечатки", domain)
 			}
 		}
-		if err := view.Show(mailGuide(domain), false); err != nil {
+		r := mailGuide(domain)
+		r.Data = mailAnswer(domain, m)
+		if err := view.Show(r, false); err != nil {
 			return err
 		}
 		return ui.Verdictf("почты нет")
@@ -57,6 +62,16 @@ func printMail(arg string, selectors []string, asJSON bool) error {
 	return nil
 }
 
+// mailRow: строка общей таблицы почты; check уходит только окну.
+type mailRow struct {
+	Domain  string       `json:"domain"`
+	Level   report.Level `json:"level"`
+	Missing []string     `json:"missing,omitempty"`
+	check   health.Check
+}
+
+type mailRows []mailRow
+
 // mailReport: записи почты, что с ними не так и что добавить в DNS; второе значение - сколько ошибок.
 func mailReport(domain string, m *inspect.Mail, lists report.Finding) (report.Report, int) {
 	var records report.Facts
@@ -67,6 +82,8 @@ func mailReport(domain string, m *inspect.Mail, lists report.Finding) (report.Re
 	switch {
 	case m.NullMX:
 		found = append(found, report.Finding{Area: "MX", Level: level.OK, Text: "null MX: домен явно объявил, что почту не принимает"})
+	case m.NoAnswer:
+		found = append(found, mailFindings("MX", unreadMX)...)
 	case len(m.MX) == 0:
 		found = append(found, report.Finding{Area: "MX", Level: level.Bad, Text: "MX нет: почта на домен не приходит"})
 	}
@@ -88,7 +105,7 @@ func mailReport(domain string, m *inspect.Mail, lists report.Finding) (report.Re
 			Text: "на _dmarc." + domain + " лежат другие TXT: " + strings.Join(cut(m.DMARCOther, 2), ", "),
 			Why:  "DMARC среди них нет, их положили не туда"})
 	}
-	r := report.Report{Title: domain, Verdict: mailVerdict(m)}
+	r := report.Report{Title: domain, Verdict: mailVerdict(m), Data: mailAnswer(domain, m)}
 	if len(records) > 0 {
 		r.Blocks = append(r.Blocks, records)
 	}
@@ -118,6 +135,9 @@ func mailVerdict(m *inspect.Mail) report.Verdict {
 }
 
 func dkimBlocks(m *inspect.Mail) (report.Facts, report.Findings) {
+	if slices.Contains(m.Unread, "DKIM") {
+		return nil, report.Findings{{Area: "DKIM", Level: level.Info, Text: "не найден, но DNS ответил не про все селекторы"}}
+	}
 	if len(m.DKIM) == 0 {
 		return nil, report.Findings{{Area: "DKIM", Level: level.Warn, Text: "по частым селекторам не найден; свой: --selector <имя>"}}
 	}
@@ -166,16 +186,11 @@ func printMailSummary(cfg *config.Config) error {
 	}
 	sort.Strings(domains)
 	rows := MailVerdicts(domains)
-	type mailRow struct {
-		Domain  string       `json:"domain"`
-		Level   report.Level `json:"level"`
-		Missing []string     `json:"missing,omitempty"`
-	}
-	data := make([]mailRow, 0, len(rows))
+	data := make(mailRows, 0, len(rows))
 	t := report.Table{Columns: []report.Column{{Title: "ДОМЕН", Style: report.Key}, {Title: "ИТОГ"}}}
 	bad := 0
 	for _, r := range rows {
-		data = append(data, mailRow{r.Domain, r.Level, r.Missing})
+		data = append(data, mailRow{r.Domain, r.Level, r.Missing, r.check})
 		missing := strings.Join(r.Missing, ", ")
 		verdict := report.Mark{Text: "проблемы: " + missing, Level: report.Bad}
 		switch r.Level {

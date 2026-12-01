@@ -41,12 +41,15 @@ func summaryOf(v *view, at time.Time) summary {
 		}
 	}
 	oldest := at.UnixMilli()
-	var sites, servers int
+	var sites, servers, mail int
 	for _, s := range v.Sites {
 		if s.At == 0 {
 			sites++
 		} else {
 			oldest = min(oldest, s.At)
+			if slices.ContainsFunc(s.Checks, func(c check) bool { return c.Name == "почта" && c.Level == report.Skip }) {
+				mail++
+			}
 		}
 	}
 	for _, s := range v.Servers {
@@ -66,6 +69,7 @@ func summaryOf(v *view, at time.Time) summary {
 		}
 	}
 	add("не проверено %d", sites+servers)
+	add("почта не проверена %d", mail)
 	if v.PortsError != "" {
 		note = append(note, "порты не прочитаны")
 	}

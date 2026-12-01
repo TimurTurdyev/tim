@@ -112,6 +112,11 @@ func checkRows(hosts, aliases []string) []health.Row {
 	rows = append(rows, par.Map(aliases, 6, ServerRow)...)
 	health.Sort(rows)
 	health.SaveRows(rows)
+	for _, r := range rows {
+		for i := range r.Checks { // время ответов нужно только кэшу
+			r.Checks[i].At = time.Time{}
+		}
+	}
 	return rows
 }
 

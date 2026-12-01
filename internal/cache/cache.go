@@ -55,7 +55,12 @@ func Load[T any](path string) (Entry[T], bool) {
 
 // Store пишет запись целиком или никак. mode 0644 - если файл читают и root, и пользователь.
 func Store[T any](path string, v T, mode os.FileMode) error {
-	data, err := json.Marshal(Entry[T]{Fetched: time.Now(), Value: v})
+	return StoreAt(path, v, mode, time.Now())
+}
+
+// StoreAt: то же, но ответ получен в at.
+func StoreAt[T any](path string, v T, mode os.FileMode, at time.Time) error {
+	data, err := json.Marshal(Entry[T]{Fetched: at, Value: v})
 	if err != nil {
 		return err
 	}

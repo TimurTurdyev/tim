@@ -149,6 +149,9 @@ func (a *desk) runLine(line string, sure bool) {
 		return
 	}
 	res, err := execute(ctx, args, how == runAsk)
+	if err == nil && res.Error == "" {
+		a.keepMail(res.Mail)
+	}
 	a.change(func(*view) {
 		r.Busy, r.Error, r.stop = false, res.Error, nil
 		switch {
@@ -162,10 +165,18 @@ func (a *desk) runLine(line string, sure bool) {
 	})
 }
 
+// ready: готовый ответ вместо команды, только в проверочной сборке.
+var ready func(args []string) (cmd.Result, bool)
+
 // execute: читающую команду выполняет сама программа окна отдельным процессом, меняющую - установленный tim:
 // службы запоминают путь к программе, и путь окна им не годится.
 func execute(ctx context.Context, args []string, changes bool) (cmd.Result, error) {
 	var res cmd.Result
+	if ready != nil {
+		if res, ok := ready(args); ok {
+			return res, nil
+		}
+	}
 	if changes {
 		tim, err := exec.LookPath("tim")
 		if err != nil {

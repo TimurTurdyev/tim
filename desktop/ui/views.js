@@ -136,23 +136,28 @@ export function troubleCard(v, t) {
 export const siteRow = (s, on) => `<div class="row site ${on ? "on" : ""} ${s.group === 3 ? "down" : ""} ${s.busy ? "busy" : ""}" data-row="${esc(s.name)}"><i class="dot ${siteLamps[s.group]}"></i><span class="cut" title="${esc(s.name)}">${
   esc(s.name)}</span>${siteCols.map((name) => {
   const c = s.checks?.find((x) => x.name === name);
-  return `<span class="cut ${c?.level === "bad" || c?.level === "warn" ? c.level : "dim"}">${esc(!c || c.level === "skip" ? "-" : c.text)}</span>`;
+  return `<span class="cut ${c?.level === "bad" || c?.level === "warn" ? c.level : "dim"}" ${c?.retry ? 'title="Прежний ответ, новый неполный"' : ""}>${esc(!c || c.level === "skip" ? "-" : c.text + (c.retry ? "?" : ""))}</span>`;
 }).join("")}</div>`;
 
 /** Главная кнопка - по самой тяжелой причине. @param {Site} s */
 export function siteCard(s, hide = "") {
   const list = worst(s.checks?.filter((c) => c.level === "bad" || c.level === "warn")), why = list[0]?.name ?? "";
   /** @type {Record<string, [string, string]>} */
-  const runs = { сертификат: ["Разобрать сертификат", `cert ${s.name}`], почта: ["Разобрать почту", `mail ${s.name}`], домен: ["Разобрать домен", `domain ${s.name} --fast`] };
+  const runs = { сертификат: ["Разобрать сертификат", `cert ${s.name}`], почта: [s.mail === s.name ? "Разобрать почту" : `Разобрать почту ${s.mail}`, `mail ${s.mail}`], домен: ["Разобрать домен", `domain ${s.name} --fast`] };
   const main = runs[why], audit = `audit ${s.name}`;
+  // Проверка, на которую не ответили: без нее нельзя сказать, что все хорошо. Срок домена многие зоны не отдают вовсе.
+  const missed = (s.checks ?? []).filter((c) => c.level === "skip" && c.name !== "домен").map((c) => c.name);
+  const calm = missed.length ? `<div class="dim">Замечаний нет, но не проверено: ${esc(missed.join(", "))}</div>` : clean;
+  const apart = (s.checks ?? []).filter((c) => c.at && c.level !== "skip").map((c) => `<div class="seen dim">${esc(c.name)}: проверено ${ago(c.at ?? 0)}</div>`).join("") +
+    (s.checks ?? []).filter((c) => c.retry).map((c) => `<div class="seen warn">${esc(c.name)}: ${ago(c.retry?.at ?? 0)} DNS ответил не на все, не прочитано: ${esc(c.retry?.unread)}</div>`).join("");
   /** @param {string} cls */
   const check = (cls) => s.busy ? `<button class="${cls}" disabled>${icon("refresh")}Проверяю...</button>` : button("Проверить сейчас", "refresh", "sites", [s.name], cls);
   return card({ title: s.name, sub: s.at ? "сайт" : "сайт, еще не проверяли",
-    cause: (list.length ? causes(list.map((c) => ({ level: c.level, area: c.name, text: c.text, why: c.why, fix: c.fix }))) : s.at ? clean : unknown) + seen(s.at),
+    cause: (list.length ? causes(list.map((c) => ({ level: c.level, area: c.name, text: c.text, why: c.why, fix: c.fix }))) : s.at ? calm : unknown) + seen(s.at) + apart,
     main: main ? runButton(...main, "main") : check("main"),
     more: [main ? check("") : "", ...Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => runButton(...r)), runButton("Аудит снаружи", audit),
       ...fixes(list, [...Object.values(runs).map((r) => r[1]), `domain ${s.name}`, audit]), button("Открыть в браузере", "open", "site", [s.name]), hide],
-    tail: s.at ? facts((s.checks ?? []).filter((c) => c.level !== "skip").map((c) => [c.name, c.text, c.level === "ok" ? "" : c.level])) : "" });
+    tail: s.checks?.length ? facts((s.checks ?? []).filter((c) => c.level !== "skip").map((c) => [c.name, c.text + (c.retry ? " (прежний ответ)" : ""), c.level === "ok" ? "" : c.level])) : "" });
 }
 
 /** @param {Port} p @param {boolean} on */

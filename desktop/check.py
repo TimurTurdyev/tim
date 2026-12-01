@@ -304,6 +304,89 @@ def run_section(home):
     states(home)
 
 
+def mail_section(home):
+    """Явный разбор почты доходит до карточки, "Сейчас" и счетчиков. Ответ команды подставной, запись проверок настоящая."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    def answer(level, text, minutes, unread="", domain="mail.invalid", error=""):
+        check = {"Name": "почта", "Level": level, "Text": text, "Detail": "почта: нет DMARC" if level == "bad" else "", "At": (now - datetime.timedelta(minutes=minutes)).isoformat()}
+        body = {"error": error} if error else {"report": {"title": domain, "blocks": [{"note": "подставной"}]}, "mail": [{"domain": domain, "check": check | ({"Unread": unread} if unread else {})}]}
+        (home / "answers" / f"mail {domain}.json").write_text(json.dumps(body))
+
+    def run(domain="mail.invalid"):
+        was = view(f"v.runs.find(r => r.line === 'mail {domain}')?.at ?? 0")
+        js(f"fetch('/api/do?' + new URLSearchParams([['what', 'run'], ['arg', 'mail {domain}']]), {{method: 'POST'}}) && 1")
+        wait(f"(r => !!r && !r.busy && (r.at > {was} || !!r.error))(v.runs.find(r => r.line === 'mail {domain}'))", 10, view)
+
+    (home / "answers").mkdir()
+    saved_site(home, "mail.invalid", "bad")
+    saved_site(home, "www.mail.invalid", "bad")
+    (home / ".config/tim/config.toml").write_text('sites = ["mail.invalid", "fine.invalid", "www.mail.invalid", "new.invalid"]\n')
+    mail = "(n => v.sites.find(s => s.name === n)?.checks?.find(c => c.name === 'почта'))"
+    trouble = "v.troubles.find(t => t.id === 'site:mail.invalid')"
+
+    answer("skip", "-", 3, unread="DMARC")
+    run()
+    ok("неполный ответ не стер беду и назван", view(f"{mail}('mail.invalid').level === 'bad' && {trouble}.text.includes('прежний ответ')"), str(view(f"[{mail}('mail.invalid'), {trouble}]")))
+    js("window.tim.go('now', 'site:mail.invalid')")
+    ok("карточка показывает, что не прочитано, и записи не советует", wait("text('aside').includes('не прочитано: DMARC') && !text('aside').includes('добавить')"), js("text('aside')"))
+
+    answer("ok", "ок", 2, domain="www.mail.invalid")
+    run("www.mail.invalid")
+    ok("разбор поддомена не меняет почту домена", view(f"{mail}('mail.invalid').level === 'bad' && {mail}('www.mail.invalid').level === 'bad'"))
+    js("window.tim.go('sites', 'www.mail.invalid')")
+    ok("у поддомена кнопка называет домен почты", wait("text('aside [data-run=\"mail mail.invalid\"]').includes('почту mail.invalid')"), js("text('aside')"))
+
+    urgent = view("v.troubles.filter(t => t.group === 0).length")
+    js("window.tim.go('now', 'site:mail.invalid')")
+    answer("ok", "ок", 1)
+    click("aside [data-run='mail mail.invalid']")
+    ok("разбор открыт", wait("text('h1') === 'mail mail.invalid' && text('.mod').includes('подставной')"), js("text('.mod')"))
+    key("Escape")
+    ok("после возврата беды нет", wait("text('h1') !== 'mail mail.invalid' && !$('[data-row=\"site:mail.invalid\"]')"), js("text('.scroll')"))
+    ok("счетчики сошлись", view(f"v.troubles.filter(t => t.group === 0).length === {urgent - 2} && v.summary.text.split(' ').includes('{urgent - 2}')"), str(view("v.summary")) + str(urgent))
+    ok("остальные проверки прежней давности", view("v.sites.find(s => s.name === 'mail.invalid').at < Date.now() - 3 * 3600e3 + 60e3") is True)
+    js("window.tim.go('sites', 'mail.invalid')")
+    ok("в карточке своя давность почты", wait("text('aside').includes('почта: проверено 1 мин назад') && text('aside').includes('3 ч назад')"), js("text('aside')"))
+
+    answer("bad", "плохо", 30)
+    run()
+    ok("запоздалый ответ не стер свежий", view(f"{mail}('mail.invalid').level") == "ok")
+    answer("bad", "плохо", 0, error="Остановлено")
+    run()
+    ok("ошибка разбора ничего не меняет", view(f"{mail}('mail.invalid').level") == "ok")
+    answer("bad", "плохо", 0)
+    run()
+    ok("и обратно: новая беда видна сразу", view(f"{mail}('mail.invalid').level === 'bad' && !!{trouble}") is True)
+    answer("ok", "ок", 0, domain="new.invalid")
+    run("new.invalid")
+    ok("сайт без проверки не стал исправным", view(f"{mail}('new.invalid').level === 'ok' && v.sites.find(s => s.name === 'new.invalid').group === 3") is True)
+    saved_site(home, "fine.invalid", "ok")
+
+
+def header_section():
+    """Обе строки итога целиком на любой ширине, и до порога, и после."""
+    fake = """(window.fetch = async (u, o) => { const r = await realFetch(u, o); if (String(u) !== '/api/view') return r; const v = await r.json();
+      v.summary.text = '13 требуют внимания'; v.summary.note = 'не проверено 4, самая давняя 51 дн назад'; return new Response(JSON.stringify(v)); }, window.tim.pull(), 1)"""
+    js("window.realFetch = window.fetch")
+    js(fake)
+    js("window.tim.go('now')")
+    cut = []
+    for back, width in [(b, w) for b in (False, True) for w in (980, 1040, 1041, 1076, 1080, 1140, 1200, 1201, 1260, 1320, 1321, 1440)]:
+        if back and js("!$('[data-back]')"):
+            ask("")
+            click("[data-hit^='now ']")
+            wait("!!$('[data-back]') && !$('.box')")
+        tool("window_control", action="set_size", width=width, height=680)
+        time.sleep(.3)
+        if abs(js("innerWidth") - width) > 2 or js("[...document.querySelectorAll('.sum > *')].some(e => e.scrollWidth > e.clientWidth)") is not False:
+            cut.append((back, width, js("innerWidth"), js("[...document.querySelectorAll('.sum > *')].map(e => [e.scrollWidth, e.clientWidth])")))
+    ok("шапка не режет итог", wait("text('.sum h1').startsWith('13 ')") and not cut, str(cut))
+    ok("проверено и с кнопкой возврата", js("!!$('[data-back]')") is True)
+    ok("охват кнопки назван и без подписи", js("$('header [data-act=outside]').title") == "Проверить сайты и серверы")
+    js("(window.fetch = realFetch, window.tim.pull(), 1)")
+
+
 def disk_section(home):
     """Замер с подставным du: настоящий диск не читается."""
     key("Digit5", meta=True)
@@ -391,6 +474,8 @@ def scenario(home, probe, twin, mark):
     shot("servers")
 
     run_section(home)
+    mail_section(home)
+    header_section()
     disk_section(home)
     ok("моды в меню", wait("document.querySelectorAll('[data-go^=mod]').length === 3"))
     click("[data-go='mod:good']")

@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/TimurTurdyev/tim/internal/dnsq"
 	"github.com/TimurTurdyev/tim/internal/level"
@@ -27,6 +29,9 @@ var DKIMSelectors = []string{
 	"k1", "k2", "k3", "s1", "s2", "s1024", "sendgrid", "mandrill", "mailjet",
 	"pm", "postmark", "hs1", "hs2", "cm", "everlytickey1", "titan",
 }
+
+// unreadFinding стоит на месте вывода о записи, которую не удалось прочитать.
+var unreadFinding = []Finding{{Level: level.Skip, Text: "не прочитан: DNS не ответил"}}
 
 // Finding: вывод проверки.
 type Finding struct {
@@ -126,36 +131,51 @@ func AnalyzeDMARC(txt []string) (string, []Finding) {
 type Mail struct {
 	// NoAnswer: DNS не ответил вовремя - про почту ничего не известно, это не "нет MX".
 	NoAnswer bool
-	NullMX   bool
-	MX       []string
-	SPF      string
-	DMARC    string
-	DKIM     map[string]string
-	SPFF     []Finding
-	DMRF     []Finding
+	// Unread: записи, на вопрос о которых ответа не было, - MX, SPF, DKIM, DMARC. Есть они или нет, неизвестно.
+	Unread []string  `json:",omitempty"`
+	At     time.Time `json:"-"` // когда начали спрашивать
+	NullMX bool
+	MX     []string
+	SPF    string
+	DMARC  string
+	DKIM   map[string]string
+	SPFF   []Finding
+	DMRF   []Finding
 	// DMARCOther: другие TXT на _dmarc - их кладут туда по ошибке, и DMARC среди них не видно.
 	DMARCOther []string
 }
 
-func lookupTXT(ctx context.Context, name string) []string {
-	txt, _ := dnsq.Resolver().LookupTXT(ctx, name)
+// rooted: с точкой на конце резолвер не пробует домены поиска, и их "нет такого имени" не заслоняет сбой.
+func rooted(name string) string { return strings.TrimSuffix(name, ".") + "." }
+
+// silent: ответа не было. "Такой записи нет" - это ответ.
+func silent(err error) bool {
+	dnsErr, ok := errors.AsType[*net.DNSError](err)
+	return err != nil && (!ok || !dnsErr.IsNotFound)
+}
+
+func lookupTXT(ctx context.Context, r *net.Resolver, name string) (txt []string, unread bool) {
+	txt, err := r.LookupTXT(ctx, rooted(name))
 	for i := range txt {
 		txt[i] = ui.Plain(txt[i])
 	}
-	return txt
+	return txt, silent(err)
 }
 
 func MailCheck(domain string, selectors []string) *Mail {
+	return mailCheck(dnsq.Resolver(), domain, selectors)
+}
+
+func mailCheck(r *net.Resolver, domain string, selectors []string) *Mail {
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	m := &Mail{DKIM: map[string]string{}}
+	m := &Mail{DKIM: map[string]string{}, At: time.Now()}
+	var noSPF, noDMARC, noDKIM bool
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	wg.Go(func() {
-		mx, err := dnsq.Resolver().LookupMX(ctx, domain)
-		if dnsErr, ok := errors.AsType[*net.DNSError](err); err != nil && (!ok || !dnsErr.IsNotFound) {
-			m.NoAnswer = true
-		}
+		mx, err := r.LookupMX(ctx, rooted(domain))
+		m.NoAnswer = silent(err)
 		for _, r := range mx {
 			h := strings.TrimSuffix(r.Host, ".")
 			if h == "" {
@@ -165,9 +185,20 @@ func MailCheck(domain string, selectors []string) *Mail {
 			m.MX = append(m.MX, h+" "+strconv.Itoa(int(r.Pref)))
 		}
 	})
-	wg.Go(func() { m.SPF, m.SPFF = AnalyzeSPF(lookupTXT(ctx, domain)) })
 	wg.Go(func() {
-		txt := lookupTXT(ctx, "_dmarc."+domain)
+		var txt []string
+		if txt, noSPF = lookupTXT(ctx, r, domain); noSPF {
+			m.SPFF = unreadFinding
+			return
+		}
+		m.SPF, m.SPFF = AnalyzeSPF(txt)
+	})
+	wg.Go(func() {
+		var txt []string
+		if txt, noDMARC = lookupTXT(ctx, r, "_dmarc."+domain); noDMARC {
+			m.DMRF = unreadFinding
+			return
+		}
 		m.DMARC, m.DMRF = AnalyzeDMARC(txt)
 		for _, t := range txt {
 			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(t)), "v=dmarc1") {
@@ -177,22 +208,33 @@ func MailCheck(domain string, selectors []string) *Mail {
 	})
 	for _, sel := range selectors {
 		wg.Go(func() {
-			for _, t := range lookupTXT(ctx, sel+"._domainkey."+domain) {
+			txt, unread := lookupTXT(ctx, r, sel+"._domainkey."+domain)
+			mu.Lock()
+			defer mu.Unlock()
+			noDKIM = noDKIM || unread
+			for _, t := range txt {
 				if strings.Contains(t, "p=") {
-					mu.Lock()
 					m.DKIM[sel] = t
-					mu.Unlock()
 					return
 				}
 			}
 		})
 	}
 	wg.Wait()
+	for _, part := range []struct {
+		name   string
+		unread bool
+	}{{"MX", m.NoAnswer}, {"SPF", noSPF}, {"DKIM", noDKIM && len(m.DKIM) == 0}, {"DMARC", noDMARC}} {
+		if part.unread {
+			m.Unread = append(m.Unread, part.name)
+		}
+	}
 	return m
 }
 
 // Verdict: общая оценка почты домена и короткие причины. ok - принимает и защищена от подделок;
-// warn - работает, но есть чего не хватает; bad - есть серьёзная дыра или почты нет; skip - DNS не ответил.
+// warn - работает, но есть чего не хватает; bad - есть серьезная дыра или почты нет; skip - DNS не ответил, или
+// ответил не на все, а в прочитанном бед нет.
 func (m *Mail) Verdict() (verdict level.Level, reasons []string) {
 	if m.NoAnswer {
 		return level.Skip, []string{"DNS не ответил"}
@@ -212,7 +254,7 @@ func (m *Mail) Verdict() (verdict level.Level, reasons []string) {
 			add(f.Why)
 		}
 	}
-	if len(m.DKIM) == 0 {
+	if len(m.DKIM) == 0 && !slices.Contains(m.Unread, "DKIM") {
 		// Селектор DKIM может быть любым: отсутствие на частых не доказывает, что подписи нет.
 		add("DKIM на частых селекторах не найден")
 		drop(level.Warn)
@@ -227,6 +269,12 @@ func (m *Mail) Verdict() (verdict level.Level, reasons []string) {
 	case len(m.MX) == 0:
 		add("нет MX")
 		drop(level.Bad)
+	}
+	for _, name := range m.Unread {
+		add(name + " не прочитан")
+	}
+	if len(m.Unread) > 0 && verdict < level.Warn {
+		verdict = level.Skip
 	}
 	return verdict, reasons
 }

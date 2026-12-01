@@ -12,8 +12,8 @@ export interface Server {
   disk: number; memory: number; load: number; loads: number[]; memUsed: number; memTotal: number;
   disks: { mount: string; used: number; size: number }[] | null; findings: Finding[] | null; news: string[] | null;
 }
-export interface Check { name: string; level: Level; text: string; why?: string; fix?: string }
-export interface Site { name: string; group: number; busy: boolean; at: number; checks: Check[] | null }
+export interface Check { name: string; level: Level; text: string; why?: string; fix?: string; at?: number; retry?: { at: number; unread: string } }
+export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null }
 export interface Trouble {
   id: string; group: number; level: Level; from: "mac" | "ports" | "sites" | "domain" | "servers" | "mod"; ref?: string;
   title: string; text: string; why?: string; fix?: string; command?: string;

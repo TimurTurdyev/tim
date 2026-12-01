@@ -23,9 +23,12 @@ type DomainChecks struct {
 	mail, reg par.Memo[string, health.Check]
 }
 
+// MailDomain: чью почту показывает проверка сайта - домена, а не самого имени.
+func MailDomain(host string) string { return inspect.Registrable(host) }
+
 // SiteRow: проверки сайта - ответ, сертификат, почта и срок регистрации его домена; параллельно.
 func SiteRow(host string, shared *DomainChecks) health.Row {
-	base := inspect.Registrable(host)
+	base := MailDomain(host)
 	checks := []func() health.Check{
 		func() health.Check { return health.Site("https://" + host) },
 		func() health.Check { return health.Cert(host) },
@@ -132,6 +135,7 @@ type MailVerdict struct {
 	Domain  string
 	Level   level.Level
 	Missing []string
+	check   health.Check
 }
 
 // Finding: итог почты домена как находка отчёта.
@@ -142,8 +146,9 @@ func (v MailVerdict) Finding() report.Finding {
 // MailVerdicts: почта по доменам, параллельно, в том же порядке.
 func MailVerdicts(domains []string) []MailVerdict {
 	return par.Map(domains, par.Limit, func(d string) MailVerdict {
-		verdict, missing := inspect.MailCheck(d, inspect.DKIMSelectors).Verdict()
-		return MailVerdict{d, verdict, missing}
+		m := inspect.MailCheck(d, inspect.DKIMSelectors)
+		verdict, missing := m.Verdict()
+		return MailVerdict{d, verdict, missing, health.MailOf(d, m)}
 	})
 }
 

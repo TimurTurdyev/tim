@@ -53,7 +53,7 @@ func providerOf(mx []string) (mailProvider, bool) {
 
 // noMail: на домене нет ничего из почты - нужна инструкция целиком, а не четыре "нет".
 func noMail(m *inspect.Mail) bool {
-	return !m.NoAnswer && !m.NullMX && len(m.MX) == 0 && m.SPF == "" && m.DMARC == "" && len(m.DKIM) == 0
+	return len(m.Unread) == 0 && !m.NullMX && len(m.MX) == 0 && m.SPF == "" && m.DMARC == "" && len(m.DKIM) == 0
 }
 
 func mailFixes(domain string, m *inspect.Mail) []mailFix {
@@ -86,7 +86,7 @@ func mailFixes(domain string, m *inspect.Mail) []mailFix {
 			add("SPF", level.Warn, "убери лишние include или замени их адресами ip4: - больше 10 запросов DNS получатели не делают", "")
 		}
 	}
-	if len(m.DKIM) == 0 && !m.NullMX {
+	if len(m.DKIM) == 0 && !m.NullMX && !slices.Contains(m.Unread, "DKIM") {
 		do := "включи подпись у того, кто шлёт письма, он даст запись <селектор>._domainkey; свой селектор проверит tim mail " + domain + " --selector <имя>"
 		if known {
 			do = "включи DKIM: " + prov.dkimS

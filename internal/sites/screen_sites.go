@@ -84,7 +84,7 @@ func savedSites(cfg *config.Config) ([]health.Row, time.Time) {
 		if !slices.Contains(hosts, s.Name) || s.Get("сайт").Level == level.Skip {
 			continue
 		}
-		rows = append(rows, s.Row)
+		rows = append(rows, s.Shown())
 		if oldest.IsZero() || s.At.Before(oldest) {
 			oldest = s.At
 		}

@@ -61,6 +61,8 @@ type desk struct {
 	muted      map[string]string // скрытые беды: что именно было не так
 	mutedDirty bool
 
+	sitesMu sync.Mutex // сайты читаются из кэша и показываются по очереди: старое чтение не ляжет поверх нового
+
 	diskMu    sync.Mutex
 	diskSaved time.Time // когда записан показанный замер
 

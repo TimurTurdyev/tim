@@ -99,8 +99,12 @@ func Mail(domain string) Check {
 // MailOf: то же по уже полученным записям.
 func MailOf(domain string, m *inspect.Mail) Check {
 	c := MailCheck(m.Verdict())
+	c.At, c.Unread = m.At, strings.Join(m.Unread, ", ")
 	if c.Level >= level.Warn {
 		c.Fix = "что добавить в DNS - tim mail " + domain
+		if c.Unread != "" {
+			c.Fix = "DNS ответил не на все, повтори - tim mail " + domain
+		}
 	}
 	return c
 }

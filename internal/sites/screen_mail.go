@@ -58,6 +58,10 @@ func mailData(domain string) (tui.BoardData, map[string]string) {
 	d.Wide = true
 	fixes := mailFixes(domain, m)
 	add := func(name, value string, lvl level.Level, why string, extra ...string) {
+		if slices.Contains(m.Unread, name) {
+			d.Rows = append(d.Rows, tui.BoardRow{ID: name, Cells: ui.Pad(level.Lamp(level.Info, name), 10) + "не прочитан: DNS не ответил"})
+			return
+		}
 		if value == "" {
 			value = "нет"
 		}

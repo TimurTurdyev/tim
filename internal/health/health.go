@@ -19,8 +19,18 @@ type Check struct {
 	Text   string
 	Detail string
 	Fix    string `json:",omitempty"`
-	// At: когда ответ получен, если он старше всей записи - остался от прошлой проверки.
+	// At: когда ответ получен, если не вместе со всей записью: остался от прошлой проверки или проверен отдельно.
 	At time.Time `json:",omitzero"`
+	// Unread: на что не ответили, например "SPF, DMARC". Названное верно, но бед может быть больше.
+	Unread string `json:",omitempty"`
+	// Retry: после этого ответа спрашивали еще раз и получили не все: ответ прежний и мог устареть.
+	Retry *Retry `json:",omitempty"`
+}
+
+// Retry: неудачная попытка обновить ответ.
+type Retry struct {
+	At     time.Time
+	Unread string
 }
 
 // Finding: проверка как находка отчёта; её форма в JSON и в кэше остаётся своей.
