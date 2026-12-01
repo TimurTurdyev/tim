@@ -38,10 +38,12 @@ export interface Disk {
   groups: { title: string; total: number }[] | null; places: Place[] | null; notes: string[] | null; without: string[] | null;
   busy: boolean; started: number; step: { where: string; done: number; total: number }; error?: string;
 }
+/** Итог словами и контур Слэша: те же, что у значка. */
+export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "calm" | "happy"; text: string; note: string; slash: string }
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
   servers: Server[] | null; serversKnown: boolean; mods: Mod[] | null;
-  sites: Site[] | null; sitesKnown: boolean; troubles: Trouble[] | null;
+  sites: Site[] | null; sitesKnown: boolean; troubles: Trouble[] | null; summary: Summary;
   runs: Run[] | null; commands: Command[] | null;
   disk: Disk;
   machine: { at: number; disk: number; diskFree: number; memFree: number };

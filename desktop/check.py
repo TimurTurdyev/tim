@@ -118,8 +118,78 @@ def saved_site(home, name, mail):
     path.write_text(json.dumps({"fetched": at.isoformat(), "value": row}))
 
 
+def ask(query):
+    """Запрос в Cmd+K."""
+    js("window.tim.find()")
+    js(f"($('#query').value = {json.dumps(query)}, $('#query').dispatchEvent(new Event('input', {{bubbles: true}})))")
+
+
+def back_section():
+    """Возврат на то же место: строка, фильтр, прокрутка и поиск."""
+    js("window.tim.go('sites')")
+    js("($('#filter').value = 'mail', $('#filter').dispatchEvent(new Event('input', {bubbles: true})))")
+    click("[data-row='mail.invalid']")
+    ok("переход из меню возврата не оставляет", js("!$('[data-back]')") is True)
+    click("aside [data-run='cert mail.invalid']")
+    ok("из разбора видно, куда вернуться", wait("text('h1') === 'cert mail.invalid' && text('[data-back]') === 'Сайты'"), js("text('header')"))
+    key("Escape")
+    same = "text('h1') === 'Сайты' && $('#filter').value === 'mail' && $('.row.on').dataset.row === 'mail.invalid' && document.querySelectorAll('.row.site').length === 1"
+    ok("Esc вернул строку и фильтр", wait(same), js("text('header')"))
+    click("aside [data-run='cert mail.invalid']")
+    wait("text('h1') === 'cert mail.invalid'")
+    key("BracketLeft", meta=True)
+    ok("Cmd+[ вернул туда же", wait(same))
+    key("Escape")
+    ok("дальше возвращаться некуда", js(same) is True)
+
+    ask("DMARC")
+    ok("поиск по причине", wait("text('[data-hit=\"sites mail.invalid\"]') && text('.does').includes('открыть карточку')"), js("text('.hits')"))
+    ask("mail.invalid")
+    ok("объект впереди разборов", js("$('.hits .on').dataset.hit") == "sites mail.invalid" and js("document.querySelectorAll('[data-hit^=\"mail \"]').length") == 1, js("text('.hits')"))
+    runs = view("v.runs.length")
+    js("$('#query').dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowDown', bubbles: true}))")
+    second = js("$('.hits .on').dataset.hit")
+    js("window.tim.pull()")
+    time.sleep(.3)
+    ok("обновление не сдвинуло находку", js("$('.hits .on').dataset.hit") == second != "sites mail.invalid", second)
+    ask("mail.invalid")
+    key("Enter")
+    ok("Enter открыл карточку, сеть не тронута", wait("!$('.box') && text('aside h1') === 'mail.invalid'") and view("v.runs.length") == runs)
+    key("Escape")
+    ok("Esc вернул в поиск с запросом", wait("$('#query')?.value === 'mail.invalid'"))
+    key("Escape")
+    ok("еще Esc закрыл поиск", js("!$('.box') && $('#filter').value === 'mail'") is True)
+
+    key("Digit1", meta=True)
+    click("[data-row='site:mail.invalid']")
+    js("window.tim.find()")
+    hit = js("[...document.querySelectorAll('[data-hit]')].map(h => h.dataset.hit).find(h => h.startsWith('now ') && !h.includes('mail.invalid')) ?? ''")
+    click(f"[data-hit={json.dumps(hit)}]")
+    ok("находка без запроса открыта", wait(f"'now ' + $('.row.on')?.dataset.row === {json.dumps(hit)}"), hit)
+    key("Escape")
+    ok("Esc вернул в пустой поиск на ту же находку", wait(f"$('#query')?.value === '' && $('.hits .on').dataset.hit === {json.dumps(hit)}"), js("text('.hits')"))
+    key("Escape")
+    ok("и на прежнюю строку", js("!$('.box') && $('.row.on').dataset.row") == "site:mail.invalid")
+
+
+def states(home):
+    """Итог и причины карточек по подставленным ответам: настоящих таких состояний здесь не добиться."""
+    js("window.realFetch = window.fetch")
+    fake = """(window.fetch = async (u, o) => { const r = await realFetch(u, o); if (String(u) !== '/api/view') return r; const v = await r.json(); (%s)(v); return new Response(JSON.stringify(v)); }, window.tim.pull(), 1)"""
+    js("window.tim.go('now')")
+    js(fake % "v => { const old = Date.now() - 3 * 864e5; v.sites[0].at = old; v.troubles.unshift({id: 'port:x', group: 0, level: 'bad', from: 'mac', title: 'новая', text: 'хуже прежней'}); }")
+    was = js("$('.row.on').dataset.row")
+    ok("новая беда сверху не крадет выбор", wait("!!$('[data-row=\"port:x\"]')") and js("$('.row.on').dataset.row") == was, was)
+    name = view("v.sites[0].name")
+    js(f"window.tim.go('sites', {json.dumps(name)})")
+    ok("старые данные названы старыми", wait("text('aside .seen.warn').includes('3 дн назад')"), js("text('aside')"))
+    js("(window.fetch = realFetch, window.tim.pull(), 1)")
+
+
 def now_section(home):
-    ok("первым открыт раздел Сейчас", wait("text('h1') === 'Сейчас' && document.querySelectorAll('.tile').length === 4"))
+    ok("первая строка выбрана сама", wait("$('.row.trouble')?.classList.contains('on') && text('aside h1').length > 0"), js("text('aside')"))
+    ok("без выбора ничего не запущено", view("(v.runs ?? []).length + v.sites.filter(s => s.busy).length") == 0)
+    ok("первым открыт раздел Сейчас", wait("$('nav .on').dataset.go === 'now' && document.querySelectorAll('.tile').length === 4"))
     ok("беда сайта из прошлой проверки", wait("$('[data-row=\"site:mail.invalid\"] .dot')?.className === 'dot bad'"), js("text('.scroll')"))
     ok("исправный сайт не в списке", js("!$('[data-row=\"site:fine.invalid\"]')") is True)
     ok("находка мода в общем списке", wait("text('[data-row=\"mod:good:диск\"]').includes('кончается')"), js("text('.scroll')"))
@@ -136,6 +206,7 @@ def now_section(home):
     click("[data-act=unmute]")
     ok("скрытая возвращается", wait("v.troubles.find(t => t.id === 'site:mail.invalid').group === 0", 5, view))
 
+    ok("итог один в окне и в меню", wait("text('header h1').length > 0") and wait(f"$('.top h1')?.textContent === {json.dumps(js("text('header h1')"))}", 5, lambda x: js(x, "menu")), js("$('.top')?.textContent", "menu"))
     key("Digit3", meta=True)
     ok("сайты со временем проверки", wait("document.querySelectorAll('.row.site').length === 2 && text('footer').includes('3 ч назад')"), js("text('footer')"))
     click("[data-row='fine.invalid']")
@@ -157,6 +228,7 @@ def neighbour(home, twin):
     ok("сосед по порту назван", str(other.pid) in row[0][2], str(row))
     js(f"window.tim.go('ports', {json.dumps(row[0][0])})")
     click("[data-stop]")
+    ok("Enter в вопросе безопасен", js("document.activeElement?.hasAttribute('data-close')") is True)
     ok("вопрос говорит о соседе", wait(f"text('.ask').includes('останется') && text('.ask').includes('{mine.pid}')"), js("text('.ask')"))
     click("[data-yes]")
     ok("остановлен только выбранный", wait("text('#toast').startsWith('Остановлено')") and mine.poll() is not None and other.poll() is None, js("text('#toast')"))
@@ -167,7 +239,7 @@ def run_section(home):
     key("KeyK", meta=True)
     js("($('#query').value = 'server al', $('#query').dispatchEvent(new Event('input', {bubbles: true})))")
     js("($('#query').value = 'server alpha', $('#query').dispatchEvent(new Event('input', {bubbles: true})))")
-    ok("команда в поиске", wait("text('[data-hit]').startsWith('server alpha')"), js("text('.hits')"))
+    ok("команда в поиске", wait("text('.hits .on').startsWith('server alpha') && text('.does').includes('выполнить tim server alpha')"), js("text('.hits')"))
     key("Enter")
     ok("разбор открыт и пришел", wait("text('h1') === 'server alpha' && text('.mod').length > 200", 20), js("text('.mod')"))
     ok("разбор в меню слева", js("!!$('[data-go=\"run:server alpha\"]')") is True)
@@ -187,6 +259,8 @@ def run_section(home):
     ok("разборы в карточке сайта", js("[...document.querySelectorAll('aside [data-run]')].map(b => b.dataset.run).includes('mail mail.invalid')") is True)
     click("aside [data-run='cert mail.invalid']")
     ok("ошибка команды словами", wait("text('h1') === 'cert mail.invalid' && text('.fail').length > 20", 15), js("text('.mod')"))
+    back_section()
+    states(home)
 
 
 def disk_section(home):
@@ -291,7 +365,7 @@ def scenario(home, probe, twin, mark):
     ok("ошибка формата названа", wait("text('.fail').includes('неизвестный блок')"), js("text('.mod')"))
     ok("зависший мод не мешает и сам гаснет", wait("v.mods.find(m => m.name === 'hang').error?.includes('не ответил') ?? false", 30, view))
     (home / ".config/tim/commands/tim-bad").unlink()
-    ok("удаленный мод пропал", wait("document.querySelectorAll('[data-go^=mod]').length === 2 && text('h1') === 'Сейчас'"))
+    ok("удаленный мод пропал", wait("document.querySelectorAll('[data-go^=mod]').length === 2 && $('nav .on').dataset.go === 'now'"))
 
     tool("window_control", action="set_size", width=980, height=480)
     time.sleep(.3)

@@ -24,12 +24,15 @@ export const oldest = (list) => Math.min(...(list ?? []).filter((x) => x.at).map
 /** @param {Port} p */
 export const portText = (p) => `${p.project} ${p.kind} ${p.ports.join(" ")} ${p.agent ?? ""} ${p.command}`.toLowerCase();
 
+/** Слова о том, что не так: по ним находит поиск. @param {Site | Server} x */
+export const troublesOf = (x) => ("checks" in x ? x.checks ?? [] : "findings" in x ? x.findings ?? [] : []).filter((c) => c.level === "bad" || c.level === "warn").map((c) => `${c.text} ${c.why ?? ""}`).join(" ");
+
 /** @param {string} label @param {string} ic @param {string} what @param {(string | number)[]} args @param {string} cls */
 export const button = (label, ic, what, args = [], cls = "") =>
   `<button class="${cls}" data-act="${what}" data-args="${esc(JSON.stringify(args.map(String)))}">${ic && icon(ic)}${esc(label)}</button>`;
 
 /** Кнопка разбора: команда tim выполняется, отчет открывается в окне. @param {string} label @param {string} line */
-export const runButton = (label, line, ic = "report") => `<button data-run="${esc(line)}" title="tim ${esc(line)}">${icon(ic)}${esc(label)}</button>`;
+export const runButton = (label, line, ic = "report", cls = "") => `<button class="${cls}" data-run="${esc(line)}" title="tim ${esc(line)}">${icon(ic)}${esc(label)}</button>`;
 
 /** Команда tim из подсказки. С местом, которое надо заполнить самому (<алиас>), кнопкой не станет. @param {string | undefined} text */
 export function commandIn(text) {
@@ -73,25 +76,47 @@ export function tiles(v) {
   const fine = (list) => `${list.filter((x) => x.group === 2).length} из ${list.length}`;
   /** @param {{ group: number, at: number, busy: boolean }[]} list @param {string} none */
   const when = (list, none) => list.some((x) => x.busy) ? "проверяю..." : list.some((x) => x.at) ? `в порядке, ${span((Date.now() - oldest(list)) / 1000)}` : none;
-  return tile(v.mac ? "Mac" : "Компьютер", m.at ? `${bytes(m.diskFree)}` : "...", m.at ? "диск, свободно" : "", "disk") +
-    tile("Порты", v.portsAt ? String(v.ports?.length ?? 0) : "...", old ? `забытых ${old}` : "забытых нет", "ports") +
-    tile("Сайты", sites.length ? fine(sites) : "-", sites.length ? when(sites, "не проверены") : "нет в конфиге", "sites") +
-    tile("Серверы", servers.length ? fine(servers) : "-", servers.length ? when(servers, "не опрошены") : "нет в ssh config", "servers");
+  return tile(v.mac ? "Mac" : "Компьютер", m.diskFree ? bytes(m.diskFree) : m.at ? "-" : "...", m.diskFree ? "диск, свободно" : m.at ? "диск не прочитан" : "собираю", "disk") +
+    tile("Порты", v.portsAt ? String(v.ports?.length ?? 0) : "...", !v.portsAt ? "собираю" : old ? `забытых ${old}` : "забытых нет", "ports") +
+    tile("Сайты", sites.length ? fine(sites) : v.sitesKnown ? "-" : "...", sites.length ? when(sites, "не проверены") : v.sitesKnown ? "нет в конфиге" : "собираю", "sites") +
+    tile("Серверы", servers.length ? fine(servers) : v.serversKnown ? "-" : "...", servers.length ? when(servers, "не опрошены") : v.serversKnown ? "нет в ssh config" : "собираю", "servers");
 }
 
 /** @param {Trouble} t @param {boolean} on */
 export const troubleRow = (t, on) => `<div class="row trouble ${on ? "on" : ""} ${t.group === 2 ? "down" : ""}" data-row="${esc(t.id)}"><i class="dot ${
   t.level}"></i><span class="cut">${esc(t.title)}</span><span class="dim cut">${esc(t.text)}</span></div>`;
 
+/** Карточка: что случилось, одно главное действие, остальное тихо, факты последними.
+ * @param {{ title: string, sub: string, cause: string, main: string, more: string[], tail?: string }} c */
+const card = (c) => `<div><h1 class="sel wrap">${esc(c.title)}</h1><div class="dim small">${esc(c.sub)}</div></div>${c.cause}${c.main && `<div class="stack">${c.main}</div>`}${
+  c.more.some(Boolean) ? `<div class="more">${c.more.join("")}</div>` : ""}${c.tail ?? ""}`;
+
+/** @param {Finding[]} list */
+const causes = (list) => `<div class="causes sel">${list.map((f) => `<div class="finding"><i class="dot ${f.level ?? "info"}"></i><div><b>${esc(f.area ? `${f.area}: ${f.text}` : f.text)}</b>${
+  f.why && f.why !== f.text ? `<p>${esc(f.why)}</p>` : ""}${f.fix ? `<p class="info">${esc(f.fix)}</p>` : ""}</div></div>`).join("")}</div>`;
+
+/** Команды из подсказок, для которых в карточке еще нет кнопки. @param {{ fix?: string }[]} list @param {string[]} have */
+const fixes = (list, have) => [...new Set(list.map((f) => commandIn(f.fix)))].filter((c) => c && !have.includes(c)).map((c) => runButton(`tim ${c}`, c));
+
+const day = 864e5;
+/** Давность рядом с причиной; старше суток заметна. @param {number} at */
+const seen = (at) => !at ? "" : Date.now() - at > day ? `<div class="seen warn">Данные старые: проверено ${ago(at)}</div>` : `<div class="seen dim">Проверено ${ago(at)}</div>`;
+const unknown = '<div class="dim">Что с ним, пока неизвестно</div>', clean = '<div class="ok">Замечаний нет</div>';
+
+/** @template {{ level?: string }} T @param {T[] | null | undefined} list @returns {T[]} */
+const worst = (list) => [...list ?? []].sort((a, b) => severity.indexOf(a.level ?? "info") - severity.indexOf(b.level ?? "info"));
+
 /** Карточка беды - это карточка того, с кем она случилась. @param {View} v @param {Trouble} t */
 export function troubleCard(v, t) {
   const port = v.ports?.find((x) => x.id === t.ref), site = v.sites?.find((x) => x.name === t.ref), server = v.servers?.find((x) => x.name === t.ref);
-  const body = t.from === "ports" && port ? portCard(port) : t.from === "sites" && site ? siteCard(site) : t.from === "servers" && server ? serverCard(server)
-    : `<div><h1 class="sel">${esc(t.title)}</h1><div class="${t.level} sel">${esc(t.text)}</div></div>` + (t.why ? `<div class="sel wrap">${esc(t.why)}</div>` : "") +
-      (t.fix ? `<div class="info sel wrap">${esc(t.fix)}</div>` : "") + (t.command ? runButton("Разобрать", t.command.replace(/^tim /, "")) + `<div class="mono sel">${esc(t.command)}</div>` : "") +
-      (t.from === "mod" ? `<button data-go="mod:${esc(t.ref)}">${icon("mod")}Открыть отчет</button>` : "");
-  return body + (t.group === 2 ? button("Больше не скрывать", "", "unmute", [t.id]) + '<div class="dim small">Скрыто, пока не изменится</div>'
-    : button("Скрыть, пока не изменится", "hide", "mute", [t.id], "quiet"));
+  const hide = t.group === 2 ? '<div class="dim small">Скрыто, пока не изменится</div>' + button("Больше не скрывать", "eye", "unmute", [t.id]) : button("Скрыть, пока не изменится", "hide", "mute", [t.id]);
+  if (t.from === "ports" && port) return portCard(port, hide);
+  if (t.from === "sites" && site) return siteCard(site, hide);
+  if (t.from === "servers" && server) return serverCard(server, hide);
+  const line = t.command?.replace(/^tim /, "") ?? "";
+  const main = t.from === "mod" ? `<button class="main" data-go="mod:${esc(t.ref)}">${icon("mod")}Открыть отчет</button>` : line && runButton("Разобрать", line, "report", "main");
+  return card({ title: t.title, sub: t.from === "mac" ? "эта машина" : t.from === "mod" ? "мод" : t.from === "domain" ? "домен" : "", cause: causes([{ level: t.level, text: t.text, why: t.why, fix: t.fix }]) + (t.from === "mac" ? seen(v.machine.at) : ""),
+    main, more: [...fixes([t], [line]), hide], tail: t.command ? `<div class="mono sel">${esc(t.command)}</div>` : "" });
 }
 
 /** @param {Site} s @param {boolean} on */
@@ -101,14 +126,20 @@ export const siteRow = (s, on) => `<div class="row site ${on ? "on" : ""} ${s.gr
   return `<span class="cut ${c?.level === "bad" || c?.level === "warn" ? c.level : "dim"}">${esc(!c || c.level === "skip" ? "-" : c.text)}</span>`;
 }).join("")}</div>`;
 
-/** @param {Site} s */
-export function siteCard(s) {
-  const list = [...s.checks ?? []].filter((c) => c.level === "bad" || c.level === "warn").sort((a, b) => severity.indexOf(a.level) - severity.indexOf(b.level));
-  return `<h1 class="sel">${esc(s.name)}</h1>` + (s.at ? facts([...(s.checks ?? []).filter((c) => c.level !== "skip").map((c) => /** @type {[string, string, string]} */ ([c.name, c.text, c.level === "ok" ? "" : c.level])),
-    ["проверен", ago(s.at)]]) : '<div class="dim">Этот сайт еще не проверяли</div>') +
-    findings(list.map((c) => ({ area: c.name, level: c.level, text: c.why || c.text, fix: c.fix }))) +
-    `<div class="stack">${s.busy ? '<button disabled>Проверяю...</button>' : button("Проверить сейчас", "refresh", "sites", [s.name])}${button("Открыть в браузере", "globe", "site", [s.name])}${
-      runButton("Разобрать домен", `domain ${s.name} --fast`)}${runButton("Почта", `mail ${s.name}`)}${runButton("Аудит", `audit ${s.name}`)}${runButton("Сертификат", `cert ${s.name}`)}</div>`;
+/** Главная кнопка - по самой тяжелой причине. @param {Site} s */
+export function siteCard(s, hide = "") {
+  const list = worst(s.checks?.filter((c) => c.level === "bad" || c.level === "warn")), why = list[0]?.name ?? "";
+  /** @type {Record<string, [string, string]>} */
+  const runs = { сертификат: ["Разобрать сертификат", `cert ${s.name}`], почта: ["Разобрать почту", `mail ${s.name}`], домен: ["Разобрать домен", `domain ${s.name} --fast`] };
+  const main = runs[why], audit = `audit ${s.name}`;
+  /** @param {string} cls */
+  const check = (cls) => s.busy ? `<button class="${cls}" disabled>${icon("refresh")}Проверяю...</button>` : button("Проверить сейчас", "refresh", "sites", [s.name], cls);
+  return card({ title: s.name, sub: s.at ? "сайт" : "сайт, еще не проверяли",
+    cause: (list.length ? causes(list.map((c) => ({ level: c.level, area: c.name, text: c.text, why: c.why, fix: c.fix }))) : s.at ? clean : unknown) + seen(s.at),
+    main: main ? runButton(...main, "report", "main") : check("main"),
+    more: [main ? check("") : "", ...Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => runButton(...r)), runButton("Аудит снаружи", audit),
+      ...fixes(list, [...Object.values(runs).map((r) => r[1]), `domain ${s.name}`, audit]), button("Открыть в браузере", "globe", "site", [s.name]), hide],
+    tail: s.at ? facts((s.checks ?? []).filter((c) => c.level !== "skip").map((c) => [c.name, c.text, c.level === "ok" ? "" : c.level])) : "" });
 }
 
 /** @param {Port} p @param {boolean} on */
@@ -124,17 +155,23 @@ export const serverRow = (s, on) => `<div class="row server ${on ? "on" : ""} ${
   serverLamps[s.group]}"></i><span class="cut">${esc(s.name)}</span>${meter(s.disk, 80, 92)}${meter(s.memory, 85, 95)}${meter(s.load, 80, 150)}</div>`;
 
 /** @param {Port} p */
-export function portCard(p) {
+export function portCard(p, hide = "") {
   const what = p.container ? "контейнер" : p.engine ? "движок контейнеров" : p.agent ? p.agent : "не агент";
-  return `<div><h1 class="sel">${esc(p.project)}</h1>${p.why ? `<div class="warn">Похоже, забыт: ${esc(p.why)}</div>` : ""}</div>` +
-    facts([[p.ports.length > 1 ? "порты" : "порт", p.ports.join(", ")], ["что", p.image ?? p.kind], ["работает", span(p.uptime)],
-      ["память", bytes(p.memory)], ["процесс", p.pid || "чужой"], ["поднял", what], ...(p.network ? [/** @type {[string, string, string]} */ (["виден", "всем в этой сети", "warn"])] : [])]) +
-    (p.agentTitle ? `<div class="dim clamp">${esc(p.agentTitle)}</div>` : "") +
-    (p.neighbour ? `<div class="warn sel wrap">Этот же порт слушает ${esc(p.neighbour)}. Остановка его не тронет.</div>` : "") +
-    `<div class="stack">${button("Открыть в браузере", "globe", "browse", [p.ports[0] ?? 0])}${p.dir ? button("Показать папку", "folder", "folder", [p.id]) : ""}${
-      p.command ? button("Скопировать команду", "copy", "copy", [p.command]) : ""}${
-      p.engine ? '<div class="dim small">Это сам движок контейнеров: его остановка погасила бы все сразу.</div>'
-        : `<button class="danger" data-stop="${esc(p.id)}">${icon("stop")}Остановить...</button>`}</div><div class="mono sel">${esc(p.command)}</div>`;
+  /** @param {string} cls */
+  const open = (cls) => button("Открыть в браузере", "globe", "browse", [p.ports[0] ?? 0], cls);
+  /** @param {string} cls */
+  const folder = (cls) => p.dir ? button("Показать папку", "folder", "folder", [p.id], cls) : "";
+  // Забыт - догадка: сначала видно, чей он и откуда, остановка стоит отдельно и спрашивает.
+  const check = !!p.why && !!p.dir;
+  return card({ title: p.project, sub: `${p.ports.length > 1 ? "порты" : "порт"} ${p.ports.join(", ")}, работает ${span(p.uptime)}`,
+    cause: (p.why ? causes([{ level: "warn", text: "Похоже, забыт", why: p.why }]) : "") +
+      facts([["поднял", p.agentTitle ? `${what}: ${p.agentTitle}` : what], ["папка", p.dir || "неизвестна"]]) +
+      (p.neighbour ? `<div class="warn sel wrap">Этот же порт слушает ${esc(p.neighbour)}. Остановка его не тронет.</div>` : ""),
+    main: check ? folder("main") : open("main"),
+    more: [check ? open("") : folder(""), p.command ? button("Скопировать команду", "copy", "copy", [p.command]) : "",
+      p.engine ? "" : `<button class="danger" data-stop="${esc(p.id)}">${icon("stop")}Остановить...</button>`, hide],
+    tail: facts([["что", p.image ?? p.kind], ["память", bytes(p.memory)], ["процесс", p.pid || "чужой"], ...(p.network ? [/** @type {[string, string, string]} */ (["виден", "всем в этой сети", "warn"])] : [])]) +
+      (p.engine ? '<div class="dim small">Это сам движок контейнеров: его остановка погасила бы все сразу.</div>' : "") + `<div class="mono sel">${esc(p.command)}</div>` });
 }
 
 /** @param {Place} p @param {boolean} on @param {number} top самое большое место */
@@ -172,14 +209,15 @@ export function diskCard(d, mac) {
 }
 
 /** @param {Server} s */
-export function serverCard(s) {
-  const list = [...s.findings ?? []].sort((a, b) => severity.indexOf(a.level ?? "info") - severity.indexOf(b.level ?? "info"));
-  return `<h1 class="sel">${esc(s.name)}</h1>` + (s.error ? `<div class="warn sel">Не ответил: ${esc(s.error)}${s.at ? ". Ниже прошлые данные" : ""}</div>` : "") +
-    (s.news?.length ? `<div class="warn sel">Новое: ${esc(s.news.join(", "))}</div>` : "") +
-    (s.at ? facts([["система", s.os], ["работает", span(s.uptime)], ["память", `${bytes(s.memUsed)} из ${bytes(s.memTotal)}`],
-      ["нагрузка", s.loads.map((l) => l.toFixed(2)).join("  ")], ...(s.disks ?? []).map((d) => /** @type {[string, string]} */ ([d.mount, `${bytes(d.used)} из ${bytes(d.size)}`])),
-      ["снято", ago(s.at)]]) : s.error ? "" : '<div class="dim">Этот сервер еще не опрашивали</div>') +
-    `<div class="stack">${runButton("Кто ломится", `server ${s.name} --attacks`)}${button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`])}</div>` + findings(list);
+export function serverCard(s, hide = "") {
+  const list = worst(s.findings), line = `server ${s.name}`, attacks = `${line} --attacks`;
+  const cause = (s.error ? causes([{ level: "warn", text: "Не ответил", why: s.error + (s.at ? ". Ниже прошлые данные" : "") }]) : "") +
+    (s.news?.length ? `<div class="warn sel">Новое: ${esc(s.news.join(", "))}</div>` : "") + (list.length ? causes(list) : "");
+  return card({ title: s.name, sub: s.at || s.error ? "сервер" : "сервер, еще не опрашивали", cause: (cause || (s.at ? clean : unknown)) + seen(s.at),
+    main: s.busy ? `<button class="main" disabled>${icon("refresh")}Опрашиваю...</button>` : runButton(s.at && !s.error ? "Разобрать по ssh" : "Опросить по ssh", line, "report", "main"),
+    more: [runButton("Кто ломится", attacks), ...fixes(list, [line, attacks]), button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`]), hide],
+    tail: s.at ? facts([["система", s.os], ["работает", span(s.uptime)], ["память", `${bytes(s.memUsed)} из ${bytes(s.memTotal)}`], ["нагрузка", s.loads.map((l) => l.toFixed(2)).join("  ")],
+      ...(s.disks ?? []).map((d) => /** @type {[string, string]} */ ([d.mount, `${bytes(d.used)} из ${bytes(d.size)}`]))]) : "" });
 }
 
 /** @param {any} f */
@@ -239,14 +277,20 @@ export function modPage(m) {
     blocks || (m.error ? "" : m.report ? '<div class="dim">Отчет пустой</div>' : '<div class="dim">Собираю данные...</div>')}</div>`;
 }
 
+/** Итог со Слэшем: шапка "Сейчас" и меню у значка. @param {View} v */
+export function summary(v) {
+  const s = v.summary;
+  return `<svg class="slash ${s.mood}" viewBox="0 0 28 20" aria-hidden="true"><path d="${s.slash}"/></svg><div class="grow sum"><h1 class="cut">${esc(s.text)}</h1><div class="dim small cut" title="${esc(s.note)}">${esc(s.note || "остальное в порядке")}</div></div>`;
+}
+
 /** @param {View} v */
 export function trayMenu(v) {
-  const list = urgent(v), notes = (v.troubles ?? []).filter((t) => t.group === 1).length, shown = 9;
+  const list = urgent(v), rest = (v.troubles ?? []).filter((t) => t.group === 1), shown = 9;
   /** @param {string[]} args */
   const to = (...args) => `data-act="show" data-args="${esc(JSON.stringify(args))}"`;
-  return (list.length ? `<div class="head">${troubleGroups[0]}<i>${list.length}</i></div>` : '<div class="row"><i class="dot ok"></i><span>Все спокойно</span></div>') +
+  return `<div class="top" ${to("now")}>${summary(v)}</div>` +
     list.slice(0, shown).map((t) => `<div class="row" ${to("now", t.id)}><i class="dot ${t.level}"></i><span class="cut">${esc(t.title)}</span><span class="dim cut">${esc(t.text)}</span></div>`).join("") +
     (list.length > shown ? `<div class="row" ${to("now")}><i></i><span class="dim">и еще ${list.length - shown}</span></div>` : "") +
-    (notes ? `<div class="row" ${to("now")}><i></i><span class="dim">${count(notes, "замечание", "замечания", "замечаний")}</span></div>` : "") +
+    (rest[0] ? `<div class="row one" ${to("now", rest[0].id)}><i></i><span class="dim">${count(rest.length, "замечание", "замечания", "замечаний")}</span></div>` : "") +
     `<hr><div class="row" data-act="open" data-args="[]"><span>Открыть tim</span><i></i><span class="dim">${v.mac ? "\u2303\u2325T" : "Ctrl Alt T"}</span></div><div class="row" data-act="quit" data-args="[]"><span>Выйти</span></div>`;
 }

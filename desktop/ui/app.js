@@ -2,15 +2,17 @@
 import { age, ago, bytes, esc, icon, put, span } from "./html.js";
 import * as views from "./views.js";
 
-/** @import { Mod, Result, View } from "./types.js" */
-/** @typedef {{ icon: string, title: string, note: string, go: [string, string?], run?: string, type?: string }} Hit */
+/** @import { Level, Mod, Result, Trouble, View } from "./types.js" */
+/** Находка Cmd+K. does - что сделает Enter, text - слова, по которым ищется. @typedef {{ icon: string, title: string, note: string, kind: string, does: string, go: [string, string?], level?: Level, text?: string, near?: number, run?: string, type?: string }} Hit */
+/** shown - находки на экране, pick - какая из них выбрана: обновление списка ее не подменит. @typedef {{ query: string, pick: string, shown: Hit[] }} Search */
+/** Место, куда можно вернуться: раздел, строка, фильтр, прокрутка и поиск, если пришли из него. @typedef {{ at: string, id?: string, filter: string, scroll: number, search: Search | null }} Place */
 
-const maxHits = 9;
+const maxFound = 7;
 const inMenu = location.search === "?menu";
 
 /** @type {View} */
 let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, mods: null,
-  sites: null, sitesKnown: false, troubles: null, runs: null, commands: null,
+  sites: null, sitesKnown: false, troubles: null, summary: { mood: "asleep", text: "Собираю данные", note: "", slash: "" }, runs: null, commands: null,
   disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
   machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
@@ -19,11 +21,17 @@ let at = "now";
 let filter = "";
 /** @type {Record<string, string | undefined>} */
 const chosen = {};
-/** @type {{ query: string, pos: number } | null} */
+/** @type {Search | null} */
 let search = null;
 /** @type {(() => void) | null} */
 let confirmed = null;
 let menuHeight = 0;
+/** @type {Place[]} */
+const trail = [];
+/** Человек сам выбрал строку в "Сейчас": до этого выбрана верхняя. */
+let picked = false, settled = false;
+/** Откуда запущен разбор, который вот-вот откроется. @type {Place | null} */
+let from = null;
 /** Итоги разборов: большие, поэтому берутся отдельно и только для открытого. @type {Record<string, { at: number, result?: Result }>} */
 const results = {};
 
@@ -33,6 +41,7 @@ const $ = (q) => document.querySelector(q);
 const act = (what, ...args) => fetch(`/api/do?${new URLSearchParams([["what", what], ...args.map((a) => ["arg", a])])}`, { method: "POST" });
 const isList = () => sections.some((s) => s.id === at);
 const openMod = () => data.mods?.find((m) => `mod:${m.name}` === at);
+const covered = () => !!$("#over")?.childElementCount;
 
 /** Группы списка с учетом фильтра. @returns {{ title: string, ids: string[], rows: string[] }[]} */
 function groups() {
@@ -57,6 +66,7 @@ function draw() {
   if (inMenu) return drawMenu();
   const mod = openMod(), run = at.startsWith("run:");
   if (!mod && !run && !isList()) at = "now";
+  if (at === "now") pickTrouble();
   const root = $("#app"), kind = mod || run ? "mod" : "list";
   if (root && root.dataset.kind !== kind) {
     root.dataset.kind = kind;
@@ -68,6 +78,13 @@ function draw() {
   else drawList();
 }
 
+/** Верхняя беда выбрана сразу. Пока данные собираются, выбор идет за худшей, потом обновление его не трогает. */
+function pickTrouble() {
+  const list = data.troubles ?? [], gone = !list.some((t) => t.id === chosen.now);
+  if (gone || (!picked && !settled)) chosen.now = list[0]?.id;
+  settled ||= data.summary.mood !== "asleep";
+}
+
 /** @param {string} line */
 function drawRun(line) {
   const r = data.runs?.find((x) => x.line === line), have = results[line];
@@ -76,7 +93,7 @@ function drawRun(line) {
     fetch(`/api/run?${new URLSearchParams({ line })}`).then((x) => x.json()).then((result) => { results[line] = { at: r.at, result }; redraw(); });
   }
   const rep = have?.result?.report, v = rep?.verdict;
-  put($("header"), `<h1 class="cut">${esc(line.replace(" --fast", ""))}</h1><span class="grow cut ${v?.level ?? ""}">${esc(v?.text)}</span>${r?.busy ? views.button("Остановить", "stop", "halt", [line]) : views.runButton("Повторить", line, "refresh")}`);
+  put($("header"), `${backLink()}<h1 class="cut">${esc(line.replace(" --fast", ""))}</h1><span class="grow cut ${v?.level ?? ""}">${esc(v?.text)}</span>${r?.busy ? views.button("Остановить", "stop", "halt", [line]) : views.runButton("Повторить", line, "refresh")}`);
   put($(".cols"), "");
   put($(".scroll"), views.runPage(r, have?.result));
   put($("footer"), `<span>${r?.busy ? `выполняю, ${span((Date.now() - r.started) / 1000)}` : age(r?.at ?? 0)}</span>`);
@@ -85,7 +102,7 @@ function drawRun(line) {
 /** @param {Mod} m */
 function drawMod(m) {
   const v = m.report?.verdict;
-  put($("header"), `<h1>${esc(m.report?.title || m.title)}</h1><span class="grow ${v?.level ?? ""}">${esc(v?.text)}</span>${views.button("Файл мода", "code", "source", [m.name])}`);
+  put($("header"), `${backLink()}<h1>${esc(m.report?.title || m.title)}</h1><span class="grow ${v?.level ?? ""}">${esc(v?.text)}</span>${views.button("Файл мода", "code", "source", [m.name])}`);
   put($(".scroll"), views.modPage(m));
   put($("footer"), foot(age(m.at)));
 }
@@ -99,15 +116,15 @@ function section() {
     return waiting ? `проверяю, осталось ${waiting}` : list.some((x) => x.at) ? `данные ${ago(views.oldest(list))}` : none;
   };
   if (at === "now") {
-    const t = data.troubles?.find((x) => x.id === id), n = views.urgent(data).length, ready = data.machine.at && data.portsAt;
+    const t = data.troubles?.find((x) => x.id === id);
     const busy = [...servers, ...sites].some((x) => x.busy);
-    return { note: n ? "" : ready ? "все спокойно" : "", cols: views.tiles(data), empty: ready ? "Все спокойно" : "Смотрю, что происходит...", card: t ? views.troubleCard(data, t) : "", hint: data.troubles?.length ? "Выбери строку слева" : "",
-      foot: age(Math.min(data.machine.at, data.portsAt)), error: data.portsError,
-      tool: busy ? "<button disabled>Проверяю...</button>" : views.button("Сайты и серверы", "refresh", "outside") };
+    return { note: "", cols: views.tiles(data), empty: settled ? "Замечаний нет" : "Собираю данные...", card: t ? views.troubleCard(data, t) : "", hint: "",
+      foot: age(Math.min(data.machine.at, data.portsAt) || 0), error: data.portsError,
+      tool: busy ? "<button disabled>Проверяю...</button>" : `<button data-act="outside" data-args="[]" title="Проверить сайты и серверы">${icon("refresh")}<span class="lbl">Сайты и серверы</span></button>` };
   }
   if (at === "ports") {
     const p = data.ports?.find((x) => x.id === id), old = views.forgotten(data).length;
-    return { note: old ? `забытых ${old}` : "забытых нет", empty: data.portsAt ? "Порты никто не слушает" : "Собираю порты...", card: p ? views.portCard(p) : "", hint: "Выбери порт слева", foot: age(data.portsAt), error: data.portsError };
+    return { note: !data.portsAt ? "" : old ? `забытых ${old}` : "забытых нет", empty: data.portsAt ? "Порты никто не слушает" : "Собираю порты...", card: p ? views.portCard(p) : "", hint: "Выбери порт слева", foot: age(data.portsAt), error: data.portsError };
   }
   if (at === "sites") {
     const s = sites.find((x) => x.name === id);
@@ -127,11 +144,13 @@ function section() {
 
 function drawList() {
   const s = section(), cols = $(".cols"), title = sections.find((x) => x.id === at)?.title;
-  put($("header"), `<h1>${title}</h1><span class="grow dim cut">${s.note}</span><input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
+  put($("header"), `${backLink()}${at === "now" ? views.summary(data) : `<h1>${title}</h1><span class="grow dim cut">${s.note}</span>`}<input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
   if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : at === "disk" ? "measuring" : "server"}`;
   put(cols, s.cols ?? "");
   put($(".scroll"), groups().map((g) => `<div class="head">${g.title}<i>${g.ids.length}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
-  put($("aside"), s.card || `<div class="empty">${s.hint}</div>`);
+  const aside = $("aside"), card = `${at} ${chosen[at]}`;
+  put(aside, s.card || `<div class="empty">${s.hint}</div>`);
+  if (aside && aside.dataset.card !== card) { aside.dataset.card = card; aside.scrollTop = 0; }
   put($("footer"), foot(s.foot, s.error));
 }
 
@@ -150,42 +169,63 @@ function drawMenu() {
 /** Разборы по запросу: набранная команда, подходящие по имени или все для домена. @returns {Hit[]} */
 function commandHits() {
   const query = (search?.query ?? "").trim().replace(/^tim\s+/, ""), [name = "", ...rest] = query.split(/\s+/), list = data.commands ?? [];
+  const base = { icon: "report", kind: "Разобрать", go: /** @type {[string]} */ ([""]) };
   /** @param {string} line @param {string} note @returns {Hit} */
-  const run = (line, note) => ({ icon: "report", title: line, note, go: [""], run: line });
+  const run = (line, note) => ({ ...base, title: line, note, does: `выполнить tim ${line}`, run: line });
+  /** @param {{ name: string, arg?: string, hint: string }} c @returns {Hit} */
+  const type = (c) => ({ ...base, title: `${c.name} ${c.arg}`, note: c.hint, does: "вписать команду", type: `${c.name} ` });
   if (/^[^\s/]+\.[a-z\u0430-\u044f]{2,}$/i.test(query)) return ["domain", "mail", "audit", "cert"].map((c) => run(c === "domain" ? `${c} ${query} --fast` : `${c} ${query}`, "разбор"));
   const exact = list.find((c) => c.name === name);
-  if (exact) return rest.length || !exact.arg ? [run([name, ...rest].join(" "), exact.hint)] : [{ icon: "report", title: `${name} ${exact.arg}`, note: exact.hint, go: [""], type: `${name} ` }];
+  if (exact) return [rest.length || !exact.arg ? run([name, ...rest].join(" "), exact.hint) : type(exact)];
   if (rest.length || name.length < 2) return [];
-  return list.filter((c) => c.name.startsWith(name) || c.hint.toLowerCase().includes(name.toLowerCase())).slice(0, 4)
-    .map((c) => c.arg ? { icon: "report", title: `${c.name} ${c.arg}`, note: c.hint, go: [""], type: `${c.name} ` } : run(c.name, c.hint));
+  return list.filter((c) => c.name.startsWith(name) || c.hint.toLowerCase().includes(name.toLowerCase())).slice(0, 4).map((c) => c.arg ? type(c) : run(c.name, c.hint));
 }
 
-/** Без запроса сверху то, что требует внимания. @returns {Hit[]} */
-function hits() {
-  const words = (search?.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-  /** @param {string} t */
-  const fits = (t) => words.every((w) => t.toLowerCase().includes(w));
-  /** @type {Hit[]} */
-  const urgent = words.length ? [] : views.urgent(data).slice(0, 5).map((t) => ({ icon: "pulse", title: t.title, note: t.text, go: ["now", t.id] }));
-  /** @type {Hit[]} */
-  const sites = (words.length ? data.sites ?? [] : []).filter((s) => fits(s.name)).map((s) => ({ icon: "globe", title: s.name, note: (views.siteGroups[s.group] ?? "").toLowerCase(), go: ["sites", s.name] }));
-  /** @type {Hit[]} */
-  const servers = (words.length ? data.servers ?? [] : []).filter((s) => fits(s.name))
-    .map((s) => ({ icon: "server", title: s.name, note: (views.serverGroups[s.group] ?? "").toLowerCase(), go: ["servers", s.name] }));
-  /** @type {Hit[]} */
-  const ports = (words.length ? data.ports ?? [] : []).filter((p) => fits(views.portText(p))).sort((a, b) => Number(!a.why) - Number(!b.why))
-    .map((p) => ({ icon: "plug", title: `${p.ports[0]}  ${p.project}`, note: p.why ? "забыт" : p.kind, go: ["ports", p.id] }));
-  /** @type {Hit[]} */
-  const places = [...sections.map((s) => /** @type {Hit} */ ({ icon: s.icon, title: s.title, note: "раздел", go: [s.id] })),
-    ...(data.mods ?? []).map((m) => /** @type {Hit} */ ({ icon: m.icon, title: m.title, note: "мод", go: [`mod:${m.name}`] }))];
-  const pages = places.filter((h) => fits(`${h.title} ${h.go[0]}`));
-  return (words.length ? [...commandHits(), ...pages, ...sites, ...servers, ...ports] : [...urgent, ...pages]).slice(0, maxHits);
+/** Насколько похоже имя: целиком, с начала, внутри; 0 - слова нашлись только в описании. @param {string} title @param {string} q */
+function near(title, q) {
+  const t = title.toLowerCase();
+  return t === q ? 3 : t.startsWith(q) ? 2 : t.includes(q) ? 1 : 0;
 }
+
+/** Сначала то, что лежит под рукой, разборы последними: они ходят в сеть и сами не запускаются. @returns {Hit[]} */
+function hits() {
+  const q = (search?.query ?? "").trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), list = data.troubles ?? [];
+  /** @type {Hit[]} */
+  const places = [...sections.map((s) => /** @type {Hit} */ ({ icon: s.icon, title: s.title, note: "раздел", kind: "Разделы", does: "открыть раздел", go: [s.id] })),
+    ...(data.mods ?? []).map((m) => /** @type {Hit} */ ({ icon: m.icon, title: m.title, note: "мод", kind: "Разделы", does: "открыть отчет", go: [`mod:${m.name}`] }))];
+  /** @param {Trouble} t @param {string} kind @returns {Hit} */
+  const trouble = (t, kind) => ({ icon: "pulse", level: t.level, title: t.title, note: t.text, kind, does: "показать причину", text: `${t.title} ${t.text} ${t.why ?? ""}`, go: ["now", t.id] });
+  if (!words.length) return [...views.urgent(data).slice(0, 5).map((t) => trouble(t, views.troubleGroups[0] ?? "")), ...places].slice(0, 10);
+
+  /** @param {string} from @param {string} ref @param {string} ic @param {string} what @param {string} title @param {string} state @param {string} more @returns {Hit} */
+  const thing = (from, ref, ic, what, title, state, more = "") => {
+    const t = list.find((x) => x.from === from && x.ref === ref);
+    return { icon: ic, level: t?.level, title, note: t && from === "sites" ? t.text : `${what}, ${t?.text ?? state}`, kind: "Найдено", does: `открыть карточку: ${what}`, text: `${title} ${t?.text ?? ""} ${more}`, go: [from, ref] };
+  };
+  const own = ["sites", "servers", "ports"];
+  const found = [
+    ...(data.sites ?? []).map((s) => thing("sites", s.name, "globe", "сайт", s.name, (views.siteGroups[s.group] ?? "").toLowerCase(), views.troublesOf(s))),
+    ...(data.servers ?? []).map((s) => thing("servers", s.name, "server", "сервер", s.name, (views.serverGroups[s.group] ?? "").toLowerCase(), views.troublesOf(s))),
+    ...(data.ports ?? []).map((p) => thing("ports", p.id, "plug", `порт ${p.ports[0]}`, p.project, p.kind, views.portText(p))).map((h, i) => ({ ...h, near: data.ports?.[i]?.ports.includes(Number(q)) ? 3 : 0 })),
+    ...list.filter((t) => !own.includes(t.from)).map((t) => trouble(t, "Найдено")),
+    ...places.map((p) => ({ ...p, kind: "Найдено", text: `${p.title} ${p.go[0]}` })),
+  ].filter((h) => words.every((w) => h.text?.toLowerCase().includes(w))).map((h) => ({ ...h, near: Math.max(h.near ?? 0, near(h.title, q)) })).sort((a, b) => b.near - a.near).slice(0, maxFound);
+  const runs = commandHits(), command = q.replace(/^tim\s+/, "").split(/\s+/)[0];
+  // Набранное имя команды - явный выбор, оно выше похожих находок.
+  const named = (data.commands ?? []).some((c) => c.name === command) && found[0]?.near !== 3;
+  return named ? [...runs, ...found] : [...found, ...runs];
+}
+
+/** @param {Hit} h */
+const keyOf = (h) => h.run ?? h.type ?? h.go.join(" ");
 
 function drawHits() {
   if (!search) return;
-  const list = hits(), pos = search.pos = Math.max(0, Math.min(search.pos, list.length - 1));
-  put($(".hits"), list.map((h, i) => `<div class="row ${i === pos ? "on" : ""}" data-hit="${i}">${icon(h.icon)}<span class="cut">${esc(h.title)}</span><span class="dim">${esc(h.note)}</span></div>`).join("") || '<div class="empty">Ничего не нашлось</div>');
+  const was = search.shown.findIndex((h) => keyOf(h) === search?.pick), list = search.shown = hits(), now = list.findIndex((h) => keyOf(h) === search?.pick);
+  const pos = now >= 0 ? now : Math.max(0, Math.min(was, list.length - 1)), on = list[pos];
+  search.pick = on ? keyOf(on) : "";
+  put($(".hits"), list.map((h, i) => `${h.kind !== list[i - 1]?.kind ? `<div class="head">${h.kind}</div>` : ""}<div class="row ${i === pos ? "on" : ""}" data-hit="${esc(keyOf(h))}"><span class="ic ${h.level ?? "dim"}">${icon(h.icon)}</span><span class="cut">${esc(h.title)}</span><span class="dim cut">${esc(h.note)}</span></div>`).join("") || '<div class="empty">Ничего не нашлось</div>');
+  put($(".does"), `<span class="cut">${on ? `<b>Enter</b> ${esc(on.does)}` : ""}</span><span><b>Esc</b> закрыть</span>`);
 }
 
 /** @param {string} html */
@@ -196,17 +236,21 @@ function popup(html) {
 }
 const close = () => popup("");
 
-function find() {
-  popup('<div class="box"><input id="query" placeholder="Порт, сайт, сервер, мод или команда: mail example.com" spellcheck="false" autocomplete="off"><div class="hits"></div></div>');
-  search = { query: "", pos: 0 };
+function find(query = "", pick = "") {
+  popup('<div class="box"><input id="query" placeholder="Порт, сайт, сервер, мод или команда: mail example.com" spellcheck="false" autocomplete="off"><div class="hits"></div><div class="does"></div></div>');
+  search = { query, pick, shown: [] };
+  const input = /** @type {HTMLInputElement | null} */ ($("#query"));
+  if (input) input.value = query;
   drawHits();
-  $("#query")?.focus();
+  input?.focus();
 }
 
 /** @param {string} title @param {string} text @param {string} yes @param {string} cls @param {() => void} run */
 function ask(title, text, yes, cls, run) {
   popup(`<div class="box ask"><h1>${esc(title)}</h1><div class="text">${esc(text)}</div><div class="end"><button data-close>Отмена</button><button class="${cls}" data-yes>${esc(yes)}</button></div></div>`);
   confirmed = run;
+  // Каждый вопрос что-то запускает или останавливает, поэтому случайный Enter отменяет.
+  $("#over [data-close]")?.focus();
 }
 
 /** @param {string} title @param {string} text */
@@ -225,12 +269,60 @@ function toast(text) {
   fade = setTimeout(() => el.classList.remove("on"), 5000);
 }
 
+/** @returns {Place} */
+const here = () => ({ at, id: chosen[at], filter, scroll: $(".scroll")?.scrollTop ?? 0, search });
+
+/** @param {Place} p */
+const alive = (p) => sections.some((s) => s.id === p.at) || !!data.mods?.some((m) => `mod:${m.name}` === p.at) || !!data.runs?.some((r) => `run:${r.line}` === p.at);
+
+function backLink() {
+  while (trail.length && !alive(/** @type {Place} */ (trail.at(-1)))) trail.pop();
+  const p = trail.at(-1);
+  if (!p) return "";
+  const title = p.search ? p.search.query.trim() ? `Поиск: ${p.search.query.trim()}` : "Поиск" : sections.find((s) => s.id === p.at)?.title ?? data.mods?.find((m) => `mod:${m.name}` === p.at)?.title ?? p.at.slice(4).replace(" --fast", "");
+  return `<button class="back" data-back title="Назад (Esc)">${icon("back")}<span class="cut">${esc(title)}</span></button>`;
+}
+
+/** На то же место; из находки поиска - в поиск с тем же запросом. */
+function back() {
+  const p = trail.pop();
+  if (!p) return;
+  close();
+  ({ at, filter } = p);
+  chosen[at] = p.id;
+  picked = true;
+  draw();
+  const input = /** @type {HTMLInputElement | null} */ ($("#filter")), scroll = $(".scroll");
+  if (input) input.value = filter;
+  if (scroll) scroll.scrollTop = p.scroll;
+  blur();
+  if (p.search) find(p.search.query, p.search.pick);
+}
+
+/** Переход из содержимого: Esc вернет сюда. @param {string} section @param {string} [id] @param {Place} [origin] */
+function follow(section, id, origin = here()) {
+  if (section !== origin.at || origin.search) trail.push(origin);
+  go(section, id);
+}
+
+/** Переход из меню слева, по цифре или от значка: возвращаться некуда. @param {string} section @param {string} [id] */
+function jump(section, id) {
+  trail.length = 0;
+  go(section, id);
+}
+
+/** @param {string} line */
+function run(line) {
+  from = here();
+  act("run", line);
+}
+
 /** @param {string} section @param {string} [id] */
 function go(section, id) {
   close();
   const moved = section !== at;
   at = section;
-  if (id) chosen[at] = id;
+  if (id) { chosen[at] = id; picked = true; }
   if (moved || id) filter = "";
   draw();
   const input = /** @type {HTMLInputElement | null} */ ($("#filter")), scroll = $(".scroll");
@@ -244,9 +336,15 @@ const blur = () => { if (document.activeElement instanceof HTMLElement) document
 
 /** @param {number} by */
 function step(by) {
-  if (search) { search.pos += by; return drawHits(); }
+  if (search) {
+    const list = search.shown, i = list.findIndex((h) => keyOf(h) === search?.pick), h = list[Math.max(0, Math.min(i + by, list.length - 1))];
+    search.pick = h ? keyOf(h) : "";
+    drawHits();
+    return $(".hits .on")?.scrollIntoView({ block: "nearest" });
+  }
   if (!isList() || confirmed) return;
   const ids = groups().flatMap((g) => g.ids), i = ids.indexOf(chosen[at] ?? "");
+  picked = true;
   chosen[at] = ids[i < 0 ? 0 : Math.max(0, Math.min(i + by, ids.length - 1))];
   draw();
   $(".scroll .row.on")?.scrollIntoView({ block: "nearest" });
@@ -268,16 +366,22 @@ function askStep(where) {
 }
 
 const accept = () => { const run = confirmed; close(); run?.(); };
-const openHit = (n = search?.pos ?? 0) => { const h = hits()[n]; if (!h) return;
+/** @param {string} [key] */
+const openHit = (key = search?.pick) => { const h = search?.shown.find((x) => keyOf(x) === key); if (!h) return;
   const input = /** @type {HTMLInputElement | null} */ ($("#query"));
-  if (h.type && input) { input.value = h.type; search = { query: h.type, pos: 0 }; input.focus(); return drawHits(); }
-  if (h.run) { close(); return act("run", h.run); }
-  go(...h.go);
+  if (h.type && input) { input.value = h.type; search = { query: h.type, pick: "", shown: [] }; input.focus(); return drawHits(); }
+  if (h.run) { run(h.run); return close(); }
+  follow(...h.go);
 };
 /** @param {string} line */
 const askRun = (line) => ask("Выполнить команду?", `tim ${line}\nОна может что-то изменить на этой машине или на сервере.`, "Выполнить", "danger", () => act("run", line, "sure"));
 /** Раздел, о котором Go только что сообщил: сначала данные, потом переход. @param {string} section */
-const open = async (section) => { await pull(); go(section); };
+const open = async (section) => {
+  const origin = from ?? here();
+  from = null;
+  await pull();
+  follow(section, undefined, origin);
+};
 
 // Перерисовка под нажатой кнопкой мыши подменила бы строку, и клик ушел бы не туда.
 let held = false, late = false;
@@ -297,16 +401,17 @@ async function pull() {
 document.addEventListener("click", (e) => {
   if (!(e.target instanceof Element)) return;
   if (e.target.id === "over") return close();
-  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close]");
+  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back]");
   if (!(t instanceof HTMLElement)) return;
   const d = t.dataset;
-  if (d.run) act("run", d.run);
+  if (d.run) run(d.run);
   else if (d.act) act(d.act, ...JSON.parse(d.args ?? "[]"));
-  else if (d.row) { chosen[at] = d.row; blur(); draw(); }
-  else if (d.go) go(d.go);
+  else if (d.row) { picked = true; chosen[at] = d.row; blur(); draw(); }
+  else if (d.go) (t.closest("nav") ? jump : follow)(d.go);
+  else if ("back" in d) back();
   else if (d.stop) askStop(d.stop);
   else if (d.step) askStep(d.step);
-  else if (d.hit) openHit(Number(d.hit));
+  else if (d.hit) openHit(d.hit);
   else if ("find" in d) find();
   else if ("refresh" in d) refresh();
   else if ("yes" in d) accept();
@@ -314,7 +419,7 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("input", (e) => {
   if (!(e.target instanceof HTMLInputElement)) return;
-  if (e.target.id === "query") { search = { query: e.target.value, pos: 0 }; drawHits(); }
+  if (e.target.id === "query") { search = { query: e.target.value, pick: "", shown: [] }; drawHits(); }
   if (e.target.id === "filter") { filter = e.target.value; draw(); }
 });
 document.addEventListener("keydown", (e) => {
@@ -322,8 +427,8 @@ document.addEventListener("keydown", (e) => {
   const command = data.mac ? e.metaKey : e.ctrlKey;
   /** @type {Record<string, (() => unknown) | undefined>} */
   const keys = command
-    ? { KeyK: () => search ? close() : find(), KeyF: () => $("#filter")?.focus(), KeyR: refresh, ...Object.fromEntries(sections.map((s, i) => [`Digit${i + 1}`, () => go(s.id)])) }
-    : { ArrowUp: () => step(-1), ArrowDown: () => step(1), Escape: () => { close(); blur(); }, Enter: document.activeElement instanceof HTMLButtonElement ? undefined : confirmed ? accept : search ? () => openHit() : undefined };
+    ? { KeyK: () => search ? close() : find(), KeyF: () => $("#filter")?.focus(), KeyR: refresh, BracketLeft: () => covered() ? close() : back(), ...Object.fromEntries(sections.map((s, i) => [`Digit${i + 1}`, () => jump(s.id)])) }
+    : { ArrowUp: () => step(-1), ArrowDown: () => step(1), Escape: () => covered() ? close() : document.activeElement instanceof HTMLInputElement ? blur() : back(), Enter: search && !e.repeat ? () => openHit() : undefined };
   const run = keys[e.code];
   if (run) { e.preventDefault(); run(); }
 });
@@ -333,5 +438,5 @@ $("#bar")?.addEventListener("dblclick", () => act("zoom"));
 setInterval(redraw, 5000);
 setInterval(() => { if (at === "disk" && data.disk.busy || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
 
-window.tim = { pull, open, askRun, find, go, toast, result };
+window.tim = { pull, open, askRun, find: () => find(), go: jump, toast, result };
 pull();
