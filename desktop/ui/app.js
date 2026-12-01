@@ -3,8 +3,8 @@ import { age, ago, bytes, esc, icon, put, span } from "./html.js";
 import * as views from "./views.js";
 
 /** @import { Level, Mod, Result, Trouble, View } from "./types.js" */
-/** Находка Cmd+K. does - что сделает Enter, text - слова, по которым ищется. @typedef {{ icon: string, title: string, note: string, kind: string, does: string, go: [string, string?], level?: Level, text?: string, near?: number, run?: string, type?: string }} Hit */
-/** shown - находки на экране, pick - какая из них выбрана: обновление списка ее не подменит. @typedef {{ query: string, pick: string, shown: Hit[] }} Search */
+/** Находка Cmd+K. does - что сделает Enter, text - слова, по которым ищется. @typedef {{ icon: string, title: string, note: string, kind: string, does: string, go: [string, string?], level?: Level, text?: string, near?: number, run?: string, typed?: boolean, type?: string }} Hit */
+/** shown - находки на экране, pick - какая из них выбрана: обновление списка ее не подменит. lost - выбранная исчезла, сама новая не выберется. @typedef {{ query: string, pick: string, shown: Hit[], lost?: boolean }} Search */
 /** Место, куда можно вернуться: раздел, строка, фильтр, прокрутка и поиск, если пришли из него. @typedef {{ at: string, id?: string, filter: string, scroll: number, search: Search | null }} Place */
 
 const maxFound = 7;
@@ -128,7 +128,7 @@ function section() {
   }
   if (at === "ports") {
     const p = data.ports?.find((x) => x.id === id), old = views.forgotten(data).length;
-    return { note: !data.portsAt ? "" : old ? `забытых ${old}` : "забытых нет", empty: data.portsAt ? "Порты никто не слушает" : "Собираю порты...", card: p ? views.portCard(p) : "", hint: "Выбери порт слева", foot: age(data.portsAt), error: data.portsError };
+    return { note: !data.portsAt || data.portsError ? "" : old ? `забытых ${old}` : "забытых нет", empty: data.portsError ? "Порты не прочитаны" : data.portsAt ? "Порты никто не слушает" : "Собираю порты...", card: p ? views.portCard(p) : "", hint: "Выбери порт слева", foot: age(data.portsAt), error: data.portsError };
   }
   if (at === "sites") {
     const s = sites.find((x) => x.name === id);
@@ -197,7 +197,7 @@ function commandHits() {
   const type = (c) => ({ ...base, title: `${c.name} ${c.arg}`, icon: views.lineIcon(c.name), note: c.hint, does: "вписать команду", type: `${c.name} ` });
   if (/^[^\s/]+\.[a-z\u0430-\u044f]{2,}$/i.test(query)) return ["domain", "mail", "audit", "cert"].map((c) => run(c === "domain" ? `${c} ${query} --fast` : `${c} ${query}`, "разбор"));
   const exact = list.find((c) => c.name === name);
-  if (exact) return [rest.length || !exact.arg ? run([name, ...rest].join(" "), exact.hint) : type(exact)];
+  if (exact) return [rest.length || !exact.arg ? { ...run([name, ...rest].join(" "), exact.hint), typed: true } : type(exact)];
   if (rest.length || name.length < 2) return [];
   return list.filter((c) => c.name.startsWith(name) || c.hint.toLowerCase().includes(name.toLowerCase())).slice(0, 4).map((c) => c.arg ? type(c) : run(c.name, c.hint));
 }
@@ -242,11 +242,15 @@ const keyOf = (h) => h.run ?? h.type ?? h.go.join(" ");
 
 function drawHits() {
   if (!search) return;
-  const was = search.shown.findIndex((h) => keyOf(h) === search?.pick), list = search.shown = hits(), now = list.findIndex((h) => keyOf(h) === search?.pick);
-  const pos = now >= 0 ? now : Math.max(0, Math.min(was, list.length - 1)), on = list[pos];
+  const list = search.shown = hits(), first = list[0];
+  let pos = list.findIndex((h) => keyOf(h) === search?.pick);
+  if (pos < 0 && search.pick) search.lost = true;
+  // Разбор ходит в сеть, поэтому сам выбирается, только когда набрано имя команды.
+  if (pos < 0 && !search.lost && first && (!first.run || first.typed)) pos = 0;
+  const on = list[pos];
   search.pick = on ? keyOf(on) : "";
   put($(".hits"), list.map((h, i) => `${h.kind !== list[i - 1]?.kind ? `<div class="head">${h.kind}</div>` : ""}<div class="row ${i === pos ? "on" : ""}" data-hit="${esc(keyOf(h))}"><span class="ic ${h.level ?? "dim"}">${icon(h.icon)}</span><span class="cut">${esc(h.title)}</span><span class="dim cut">${esc(h.note)}</span></div>`).join("") || '<div class="empty">Ничего не нашлось</div>');
-  put($(".does"), `<span class="cut">${on ? `<b>Enter</b> ${esc(on.does)}` : ""}</span><span><b>Esc</b> закрыть</span>`);
+  put($(".does"), `<span class="cut">${on ? `<b>Enter</b> ${esc(on.does)}` : list.length ? "Выбери стрелками, что открыть" : ""}</span><span><b>Esc</b> закрыть</span>`);
 }
 
 /** Где стояли, когда открылось окошко. @type {Element | null} */
@@ -378,6 +382,7 @@ function step(by) {
   if (search) {
     const list = search.shown, i = list.findIndex((h) => keyOf(h) === search?.pick), h = list[Math.max(0, Math.min(i + by, list.length - 1))];
     search.pick = h ? keyOf(h) : "";
+    search.lost = false;
     drawHits();
     return $(".hits .on")?.scrollIntoView({ block: "nearest" });
   }

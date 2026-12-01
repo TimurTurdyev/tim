@@ -84,7 +84,7 @@ export function tiles(v) {
   /** @param {{ at: number }[]} list */
   const old = (list) => list.some((x) => x.at) ? span((Date.now() - oldest(list)) / 1000) : "";
   return tile(v.mac ? "Mac" : "Компьютер", m.diskFree ? bytes(m.diskFree) : m.at ? "-" : "...", m.diskFree ? "свободно" : m.at ? "не прочитан" : "собираю", "disk") +
-    tile("Порты", v.portsAt ? String(v.ports?.length ?? 0) : "...", !v.portsAt ? "собираю" : lost ? `забытых ${lost}` : "забытых нет", "ports") +
+    tile("Порты", v.portsAt && (!v.portsError || v.ports?.length) ? String(v.ports?.length ?? 0) : v.portsError ? "-" : "...", v.portsError ? "не прочитаны" : !v.portsAt ? "собираю" : lost ? `забытых ${lost}` : "забытых нет", "ports") +
     tile("Сайты", sites.length ? fine(sites) : v.sitesKnown ? "-" : "...", sites.length ? when(sites, "не проверены") : v.sitesKnown ? "не заданы" : "собираю", "sites", old(sites)) +
     tile("Серверы", servers.length ? fine(servers) : v.serversKnown ? "-" : "...", servers.length ? when(servers, "не опрошены") : v.serversKnown ? "не заданы" : "собираю", "servers", old(servers));
 }
@@ -128,7 +128,7 @@ export function troubleCard(v, t) {
   if (t.from === "servers" && server) return serverCard(server, hide);
   const line = t.command?.replace(/^tim /, "") ?? "";
   const main = t.from === "mod" ? `<button class="main" data-go="mod:${esc(t.ref)}">${icon("mod")}Открыть отчет</button>` : line && runButton("Разобрать", line, "main");
-  return card({ title: t.title, sub: t.from === "mac" ? "эта машина" : t.from === "mod" ? "мод" : t.from === "domain" ? "домен" : "", cause: causes([{ level: t.level, text: t.text, why: t.why, fix: t.fix }]) + (t.from === "mac" ? seen(v.machine.at) : ""),
+  return card({ title: t.title, sub: t.from === "mac" ? "эта машина" : t.from === "mod" ? "мод" : t.from === "domain" ? "домен" : "", cause: causes([{ level: t.level, text: t.text, why: t.why, fix: t.fix }]) + seen(t.from === "mac" ? v.machine.at : t.from === "mod" ? v.mods?.find((m) => m.name === t.ref)?.at ?? 0 : 0),
     main, more: [...fixes([t], [line]), hide], tail: t.command ? `<div class="mono sel">${esc(t.command)}</div>` : "" });
 }
 

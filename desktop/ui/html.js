@@ -74,8 +74,17 @@ export function put(el, html) {
   if (!el) return;
   const next = document.createElement("template");
   next.innerHTML = html;
+  const focused = document.activeElement, was = el.contains(focused) ? mark(focused) : "";
   morph(el, next.content);
+  // Узлы обновляются по порядку: если под фокусом оказалась другая строка или кнопка, Enter ушел бы не туда.
+  if (!was || (focused?.isConnected && mark(focused) === was)) return;
+  const same = [...el.querySelectorAll("button, a, .row, .tile")].find((x) => mark(x) === was);
+  if (same instanceof HTMLElement) same.focus({ preventScroll: true });
+  else if (focused instanceof HTMLElement) focused.blur();
 }
+
+/** Чем элемент управления отличается от соседей. @param {Element | null} x */
+const mark = (x) => x instanceof HTMLElement ? Object.entries(x.dataset).join(";") : "";
 
 /** @param {Node} from @param {Node} to */
 function morph(from, to) {
