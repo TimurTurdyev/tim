@@ -86,6 +86,10 @@ dl { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; f
 .pulse { animation: pulse 1s ease-in-out infinite alternate; }
 @keyframes pulse { to { opacity: .25; } } @keyframes appear { from { opacity: 0; } } @keyframes rise { from { opacity: 0; transform: translateY(-6px) scale(.985); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+/* Итог со Слэшем шире названия раздела: место ему уступает подпись кнопки. */
+@media (max-width: 1200px) { header:has(.sum) .lbl { display: none; } header:has(.sum) button:has(.lbl) { padding: 0 8px; flex: none; } }
+@media (max-width: 1320px) { header:has(.sum):has(.back) .lbl { display: none; } header:has(.sum):has(.back) button:has(.lbl) { padding: 0 8px; flex: none; } }
+@media (max-width: 1200px) { header:has(.sum):has(.back) .slash { display: none; } header:has(.sum):has(.back) #filter { width: 80px; } }
 @media (max-width: 1040px) { .site { gap: 8px; grid-template-columns: 8px minmax(0, 1fr) 62px 66px 54px 48px; } #filter { width: 112px; } header .lbl { display: none; } header button:has(.lbl) { padding: 0 8px; } header:has(.back) .slash { display: none; } }
 
 /* На Mac шапка окна прозрачная: его кнопки лежат поверх меню слева, а двигают окно полоса над меню и шапка раздела. */

@@ -124,7 +124,7 @@ function section() {
     const busy = [...servers, ...sites].some((x) => x.busy);
     return { note: "", cols: views.tiles(data), empty: data.summary.mood === "asleep" ? "Собираю данные..." : data.summary.mood === "blank" ? "Срочного нет" : "Замечаний нет", card: t ? views.troubleCard(data, t) : views.nothing(data.summary, busy), hint: "",
       foot: data.machine.at && data.portsAt ? `эта машина и порты: ${ago(Math.min(data.machine.at, data.portsAt))}` : "смотрю эту машину и порты", error: data.portsError,
-      tool: busy ? "<button disabled>Проверяю...</button>" : `<button data-act="outside" data-args="[]" title="Проверить сайты и серверы">${icon("refresh")}<span class="lbl">Сайты и серверы</span></button>` };
+      tool: busy ? "<button disabled>Проверяю...</button>" : `<button data-act="outside" data-args="[]" title="Проверить сайты и серверы" aria-label="Проверить сайты и серверы">${icon("refresh")}<span class="lbl">Сайты и серверы</span></button>` };
   }
   if (at === "ports") {
     const p = data.ports?.find((x) => x.id === id), old = views.forgotten(data).length;
