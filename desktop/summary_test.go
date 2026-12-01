@@ -24,16 +24,16 @@ func TestSummaryOf(t *testing.T) {
 		"ничего не собрано":   {&view{}, "asleep", "...", "что не так, пока неизвестно"},
 		"беда до конца сбора": {&view{Troubles: trouble1(troubleNow, report.Bad)}, "asleep", "1", "остальное еще собираю"},
 		"мод еще не ответил":  {ready(func(v *view) { v.Mods = []*mod{{}} }), "asleep", "...", "что не так, пока неизвестно"},
-		"беда":                {ready(func(v *view) { v.Troubles = trouble1(troubleNow, report.Bad) }), "upset", "1", ""},
-		"срочное без беды":    {ready(func(v *view) { v.Troubles = trouble1(troubleNow, report.Warn) }), "worried", "1", ""},
+		"беда":                {ready(func(v *view) { v.Troubles = trouble1(troubleNow, report.Bad) }), "upset", "1", "остальное в порядке"},
+		"срочное без беды":    {ready(func(v *view) { v.Troubles = trouble1(troubleNow, report.Warn) }), "worried", "1", "остальное в порядке"},
 		"порты не пришли":     {ready(func(v *view) { v.PortsError = "x" }), "worried", "!", "порты не прочитаны"},
-		"сайт не проверяли":   {ready(func(v *view) { v.Sites[0].At = 0 }), "blank", "?", "не проверено сайтов 1"},
+		"сайт не проверяли":   {ready(func(v *view) { v.Sites[0].At = 0 }), "blank", "?", "не проверено 1"},
 		"сервер молчит": {ready(func(v *view) {
 			v.Servers[0] = server{Group: serverSilent}
 			v.Troubles = trouble1(troubleNote, report.Warn)
-		}), "calm", "", "замечаний 1"},
+		}), "calm", "", "есть замечания"},
 		"скрытая беда":         {ready(func(v *view) { v.Troubles = trouble1(troubleMuted, report.Bad) }), "calm", "", "скрыто 1"},
-		"проверка давно":       {ready(func(v *view) { v.Sites[0].At = at.Add(-50 * time.Hour).UnixMilli() }), "calm", "", "проверка 2 дн назад"},
+		"проверка давно":       {ready(func(v *view) { v.Sites[0].At = at.Add(-50 * time.Hour).UnixMilli() }), "calm", "", "самая давняя проверка 2 дн назад"},
 		"все проверено и тихо": {ready(func(*view) {}), "happy", "", "замечаний нет"},
 	} {
 		if s := summaryOf(c.view, at); s.Mood != c.mood || s.label != c.label || s.Note != c.note {

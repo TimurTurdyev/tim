@@ -12,7 +12,7 @@ const inMenu = location.search === "?menu";
 
 /** @type {View} */
 let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, mods: null,
-  sites: null, sitesKnown: false, troubles: null, summary: { mood: "asleep", text: "Собираю данные", note: "", slash: "" }, runs: null, commands: null,
+  sites: null, sitesKnown: false, troubles: null, summary: { mood: "asleep", text: "Собираю данные", note: "", slash: "", blink: "" }, runs: null, commands: null,
   disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
   machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
@@ -35,6 +35,7 @@ let from = null;
 /** Итоги разборов: большие, поэтому берутся отдельно и только для открытого. @type {Record<string, { at: number, result?: Result }>} */
 const results = {};
 
+const root = document.documentElement;
 /** @param {string} q @returns {HTMLElement | null} */
 const $ = (q) => document.querySelector(q);
 /** @param {string} what @param {...string} args */
@@ -47,10 +48,13 @@ const covered = () => !!$("#over")?.childElementCount;
 function groups() {
   const q = filter.toLowerCase(), on = chosen[at];
   /** @template {{ group: number }} T @param {string[]} titles @param {T[]} list @param {(x: T) => string} id @param {(x: T, on: boolean) => string} row */
-  const split = (titles, list, id, row) => titles.map((title, i) => {
+  const split = (titles, list, id, row) => {
+    // Tab заходит в список один раз: на выбранную строку, а без нее на первую.
+    const order = titles.flatMap((_, i) => list.filter((x) => x.group === i)).map(id), stop = order.includes(on ?? "") ? on : order[0];
+    return titles.map((title, i) => {
     const part = list.filter((x) => x.group === i);
-    return { title, ids: part.map(id), rows: part.map((x) => row(x, id(x) === on)) };
-  }).filter((g) => g.ids.length);
+    return { title, ids: part.map(id), rows: part.map((x) => row(x, id(x) === on).replace("data-row", `tabindex="${id(x) === stop ? 0 : -1}" data-row`)) };
+  }).filter((g) => g.ids.length); };
   if (at === "now") return split(views.troubleGroups, (data.troubles ?? []).filter((t) => `${t.title} ${t.text}`.toLowerCase().includes(q)), (t) => t.id, views.troubleRow);
   if (at === "sites") return split(views.siteGroups, (data.sites ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, views.siteRow);
   if (at === "disk") {
@@ -67,10 +71,10 @@ function draw() {
   const mod = openMod(), run = at.startsWith("run:");
   if (!mod && !run && !isList()) at = "now";
   if (at === "now") pickTrouble();
-  const root = $("#app"), kind = mod || run ? "mod" : "list";
-  if (root && root.dataset.kind !== kind) {
-    root.dataset.kind = kind;
-    root.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${kind === "mod" ? "" : "<aside></aside>"}</main>`;
+  const app = $("#app"), kind = mod || run ? "mod" : "list";
+  if (app && app.dataset.kind !== kind) {
+    app.dataset.kind = kind;
+    app.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${kind === "mod" ? "" : "<aside></aside>"}</main>`;
   }
   put($("nav"), views.nav(data, at, data.mac ? "\u2318K" : "Ctrl K"));
   if (mod) drawMod(mod);
@@ -93,7 +97,7 @@ function drawRun(line) {
     fetch(`/api/run?${new URLSearchParams({ line })}`).then((x) => x.json()).then((result) => { results[line] = { at: r.at, result }; redraw(); });
   }
   const rep = have?.result?.report, v = rep?.verdict;
-  put($("header"), `${backLink()}<h1 class="cut">${esc(line.replace(" --fast", ""))}</h1><span class="grow cut ${v?.level ?? ""}">${esc(v?.text)}</span>${r?.busy ? views.button("Остановить", "stop", "halt", [line]) : views.runButton("Повторить", line, "refresh")}`);
+  put($("header"), `${backLink()}<h1 class="cut">${esc(line.replace(" --fast", ""))}</h1><span class="grow cut ${v?.level ?? ""}">${esc(v?.text)}</span>${r?.busy ? views.button("Остановить", "stop", "halt", [line]) : views.runButton("Повторить", line, "", "refresh")}`);
   put($(".cols"), "");
   put($(".scroll"), views.runPage(r, have?.result));
   put($("footer"), `<span>${r?.busy ? `выполняю, ${span((Date.now() - r.started) / 1000)}` : age(r?.at ?? 0)}</span>`);
@@ -118,8 +122,8 @@ function section() {
   if (at === "now") {
     const t = data.troubles?.find((x) => x.id === id);
     const busy = [...servers, ...sites].some((x) => x.busy);
-    return { note: "", cols: views.tiles(data), empty: settled ? "Замечаний нет" : "Собираю данные...", card: t ? views.troubleCard(data, t) : "", hint: "",
-      foot: age(Math.min(data.machine.at, data.portsAt) || 0), error: data.portsError,
+    return { note: "", cols: views.tiles(data), empty: data.summary.mood === "asleep" ? "Собираю данные..." : data.summary.mood === "blank" ? "Срочного нет" : "Замечаний нет", card: t ? views.troubleCard(data, t) : views.nothing(data.summary, busy), hint: "",
+      foot: data.machine.at && data.portsAt ? `эта машина и порты: ${ago(Math.min(data.machine.at, data.portsAt))}` : "смотрю эту машину и порты", error: data.portsError,
       tool: busy ? "<button disabled>Проверяю...</button>" : `<button data-act="outside" data-args="[]" title="Проверить сайты и серверы">${icon("refresh")}<span class="lbl">Сайты и серверы</span></button>` };
   }
   if (at === "ports") {
@@ -133,7 +137,7 @@ function section() {
   }
   if (at === "disk") {
     const d = data.disk, p = d.places?.find((x) => x.id === id);
-    return { note: d.size ? `свободно ${bytes(d.free)} из ${bytes(d.size)}` : "", cols: views.measuring(d), empty: !d.known ? "Читаю прошлый замер..." : d.busy ? "Первый замер идет несколько минут" : "Диск еще не меряли",
+    return { note: d.size ? `свободно ${bytes(d.free)}` : "", cols: views.measuring(d), empty: !d.known ? "Читаю прошлый замер..." : d.busy ? "Первый замер идет несколько минут" : "Диск еще не меряли",
       card: p ? views.placeCard(p) : views.diskCard(d, data.mac), hint: "", foot: d.busy ? d.at ? `прошлый замер ${ago(d.at)}` : "замера еще нет" : d.at ? `замер ${ago(d.at)}` : "нажми, чтобы померить", error: d.error,
       tool: d.busy ? views.button("Остановить", "stop", "disk-stop") : views.button(d.at ? "Померить заново" : "Померить", "refresh", "disk") };
   }
@@ -152,28 +156,45 @@ function drawList() {
   put(aside, s.card || `<div class="empty">${s.hint}</div>`);
   if (aside && aside.dataset.card !== card) { aside.dataset.card = card; aside.scrollTop = 0; }
   put($("footer"), foot(s.foot, s.error));
+  stir();
+}
+
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+let mood = "";
+/** Слэш подпрыгивает, когда меняется настроение. */
+function stir() {
+  const now = data.summary.mood, was = mood;
+  mood = now;
+  if (was && was !== now && !still.matches) $(".slash")?.animate([{ translate: "0 0" }, { translate: "0 -4px" }, { translate: "0 0" }], { duration: 160, easing: "ease-out" });
+}
+/** И изредка моргает, если есть чем. */
+function blink() {
+  const el = still.matches || document.hidden ? null : $(".slash");
+  el?.classList.toggle("shut", !!data.summary.blink);
+  setTimeout(() => el?.classList.remove("shut"), 130);
 }
 
 /** @param {string} text @param {string} error */
-const foot = (text, error = "") => `<a data-refresh title="Обновить">${icon("refresh")}<span>${esc(text)}</span></a><span class="bad cut">${esc(error)}</span>`;
+const foot = (text, error = "") => `<a role="button" tabindex="0" data-refresh title="Обновить">${icon("refresh")}<span>${esc(text)}</span></a><span class="bad cut">${esc(error)}</span>`;
 
 function drawMenu() {
-  const root = $("#app");
-  if (!root) return;
-  root.className = "menu";
-  put(root, views.trayMenu(data));
-  const h = Math.ceil(root.lastElementChild?.getBoundingClientRect().bottom ?? 0) + 8;
+  const app = $("#app");
+  if (!app) return;
+  app.className = "menu";
+  put(app, views.trayMenu(data));
+  stir();
+  const h = Math.ceil(app.lastElementChild?.getBoundingClientRect().bottom ?? 0) + 8;
   if (h !== menuHeight) act("fit", String(menuHeight = h));
 }
 
 /** Разборы по запросу: набранная команда, подходящие по имени или все для домена. @returns {Hit[]} */
 function commandHits() {
   const query = (search?.query ?? "").trim().replace(/^tim\s+/, ""), [name = "", ...rest] = query.split(/\s+/), list = data.commands ?? [];
-  const base = { icon: "report", kind: "Разобрать", go: /** @type {[string]} */ ([""]) };
+  const base = { icon: views.lineIcon(query), kind: "Разобрать", go: /** @type {[string]} */ ([""]) };
   /** @param {string} line @param {string} note @returns {Hit} */
-  const run = (line, note) => ({ ...base, title: line, note, does: `выполнить tim ${line}`, run: line });
+  const run = (line, note) => ({ ...base, title: line, icon: views.lineIcon(line), note, does: `выполнить tim ${line}`, run: line });
   /** @param {{ name: string, arg?: string, hint: string }} c @returns {Hit} */
-  const type = (c) => ({ ...base, title: `${c.name} ${c.arg}`, note: c.hint, does: "вписать команду", type: `${c.name} ` });
+  const type = (c) => ({ ...base, title: `${c.name} ${c.arg}`, icon: views.lineIcon(c.name), note: c.hint, does: "вписать команду", type: `${c.name} ` });
   if (/^[^\s/]+\.[a-z\u0430-\u044f]{2,}$/i.test(query)) return ["domain", "mail", "audit", "cert"].map((c) => run(c === "domain" ? `${c} ${query} --fast` : `${c} ${query}`, "разбор"));
   const exact = list.find((c) => c.name === name);
   if (exact) return [rest.length || !exact.arg ? run([name, ...rest].join(" "), exact.hint) : type(exact)];
@@ -228,16 +249,21 @@ function drawHits() {
   put($(".does"), `<span class="cut">${on ? `<b>Enter</b> ${esc(on.does)}` : ""}</span><span><b>Esc</b> закрыть</span>`);
 }
 
+/** Где стояли, когда открылось окошко. @type {Element | null} */
+let stood = null;
 /** @param {string} html */
 function popup(html) {
+  const over = $("#over"), was = covered();
   search = confirmed = null;
-  put($("#over"), "");
-  put($("#over"), html);
+  if (html && !was) stood = document.activeElement;
+  put(over, "");
+  put(over, html);
+  if (!html && was && stood instanceof HTMLElement && stood.isConnected) stood.focus();
 }
 const close = () => popup("");
 
 function find(query = "", pick = "") {
-  popup('<div class="box"><input id="query" placeholder="Порт, сайт, сервер, мод или команда: mail example.com" spellcheck="false" autocomplete="off"><div class="hits"></div><div class="does"></div></div>');
+  popup('<div class="box" role="dialog" aria-modal="true"><input id="query" placeholder="Порт, сайт, сервер, мод или команда: mail example.com" spellcheck="false" autocomplete="off"><div class="hits"></div><div class="does"></div></div>');
   search = { query, pick, shown: [] };
   const input = /** @type {HTMLInputElement | null} */ ($("#query"));
   if (input) input.value = query;
@@ -247,7 +273,7 @@ function find(query = "", pick = "") {
 
 /** @param {string} title @param {string} text @param {string} yes @param {string} cls @param {() => void} run */
 function ask(title, text, yes, cls, run) {
-  popup(`<div class="box ask"><h1>${esc(title)}</h1><div class="text">${esc(text)}</div><div class="end"><button data-close>Отмена</button><button class="${cls}" data-yes>${esc(yes)}</button></div></div>`);
+  popup(`<div class="box ask" role="dialog" aria-modal="true"><h1>${esc(title)}</h1><div class="text">${esc(text)}</div><div class="end"><button data-close>Отмена</button><button class="${cls}" data-yes>${esc(yes)}</button></div></div>`);
   confirmed = run;
   // Каждый вопрос что-то запускает или останавливает, поэтому случайный Enter отменяет.
   $("#over [data-close]")?.focus();
@@ -255,7 +281,8 @@ function ask(title, text, yes, cls, run) {
 
 /** @param {string} title @param {string} text */
 function result(title, text) {
-  popup(`<div class="box ask"><h2 class="sel">${esc(title)}</h2><pre class="mono sel">${esc(text)}</pre><div class="end">${views.button("Скопировать", "", "copy", [text])}<button data-close>Закрыть</button></div></div>`);
+  popup(`<div class="box ask" role="dialog" aria-modal="true"><h2 class="sel">${esc(title)}</h2><pre class="mono sel">${esc(text)}</pre><div class="end">${views.button("Скопировать", "", "copy", [text])}<button data-close>Закрыть</button></div></div>`);
+  $("#over [data-close]")?.focus();
 }
 
 let fade = 0;
@@ -332,7 +359,19 @@ function go(section, id) {
   if (id) $(".scroll .row.on")?.scrollIntoView({ block: "center" });
 }
 
-const blur = () => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); };
+/** Кто ходит клавишами, тот остается, где был; поле ввода отпускается всегда. */
+function blur() {
+  const el = document.activeElement;
+  if (el instanceof HTMLElement && (el instanceof HTMLInputElement || !root.classList.contains("keys"))) el.blur();
+}
+
+/** WebKit по Tab обходит только поля ввода, поэтому обход свой; в окошке он не выходит наружу. @param {number} by */
+function tab(by) {
+  const list = [...document.querySelectorAll(`${covered() ? "#over" : "#app"} :is(button:not(:disabled), input, [tabindex="0"])`)].filter((x) => x.getClientRects().length);
+  const i = list.indexOf(/** @type {Element} */ (document.activeElement)), next = list[i < 0 ? (by > 0 ? 0 : list.length - 1) : (i + by + list.length) % list.length];
+  root.classList.add("keys");
+  if (next instanceof HTMLElement) next.focus();
+}
 
 /** @param {number} by */
 function step(by) {
@@ -347,7 +386,9 @@ function step(by) {
   picked = true;
   chosen[at] = ids[i < 0 ? 0 : Math.max(0, Math.min(i + by, ids.length - 1))];
   draw();
-  $(".scroll .row.on")?.scrollIntoView({ block: "nearest" });
+  const row = $(".scroll .row.on");
+  row?.scrollIntoView({ block: "nearest" });
+  if (document.activeElement?.matches(".scroll .row")) row?.focus();
 }
 
 const refresh = () => { const m = openMod(); return at.startsWith("run:") ? act("run", at.slice(4)) : m ? act("mod", m.name) : act(at); };
@@ -394,7 +435,7 @@ const release = () => setTimeout(() => { held = false; if (late) { late = false;
 
 async function pull() {
   data = await (await fetch("/api/view")).json();
-  document.documentElement.classList.toggle("mac", data.mac && !inMenu);
+  root.classList.toggle("mac", data.mac && !inMenu);
   redraw();
 }
 
@@ -424,18 +465,22 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (inMenu) return;
-  const command = data.mac ? e.metaKey : e.ctrlKey;
+  const command = data.mac ? e.metaKey : e.ctrlKey, el = document.activeElement;
+  const press = el instanceof HTMLElement && el.matches("a, .row, .tile") ? () => el.click() : undefined;
   /** @type {Record<string, (() => unknown) | undefined>} */
   const keys = command
     ? { KeyK: () => search ? close() : find(), KeyF: () => $("#filter")?.focus(), KeyR: refresh, BracketLeft: () => covered() ? close() : back(), ...Object.fromEntries(sections.map((s, i) => [`Digit${i + 1}`, () => jump(s.id)])) }
-    : { ArrowUp: () => step(-1), ArrowDown: () => step(1), Escape: () => covered() ? close() : document.activeElement instanceof HTMLInputElement ? blur() : back(), Enter: search && !e.repeat ? () => openHit() : undefined };
+    : { ArrowUp: () => step(-1), ArrowDown: () => step(1), Escape: () => covered() ? close() : el instanceof HTMLInputElement ? blur() : back(), Tab: () => tab(e.shiftKey ? -1 : 1), Enter: search ? () => { if (!e.repeat) openHit(); } : press, Space: press };
   const run = keys[e.code];
   if (run) { e.preventDefault(); run(); }
 });
-addEventListener("pointerdown", () => { held = true; });
+addEventListener("pointerdown", () => { held = true; root.classList.remove("keys"); });
 for (const name of ["pointerup", "pointercancel", "blur"]) addEventListener(name, release);
-$("#bar")?.addEventListener("dblclick", () => act("zoom"));
+document.addEventListener("dblclick", (e) => {
+  if (e.target instanceof Element && data.mac && e.target.closest("#bar, header") && !e.target.closest("button, input")) act("zoom");
+});
 setInterval(redraw, 5000);
+setInterval(blink, 9000);
 setInterval(() => { if (at === "disk" && data.disk.busy || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
 
 window.tim = { pull, open, askRun, find: () => find(), go: jump, toast, result };

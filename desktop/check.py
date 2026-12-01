@@ -172,6 +172,29 @@ def back_section():
     ok("и на прежнюю строку", js("!$('.box') && $('.row.on').dataset.row") == "site:mail.invalid")
 
 
+def keyboard(home):
+    """Ходьба с клавиатуры: по кругу, внутри вопроса и обратно на кнопку, с которой он открыт."""
+    js("window.tim.go('ports')")
+    wait("!!$('.row.port')")
+    where = "(e => e?.matches('.scroll .row') ? 'строка' : e?.closest('nav') ? 'меню' : e?.closest('aside') ? 'карточка' : e?.id)(document.activeElement)"
+    seen = []
+    for _ in range(40):
+        key("Tab")
+        seen.append(js(where))
+    ok("Tab обходит меню, фильтр и список, в список заходит один раз", {"меню", "filter", "строка"} <= set(seen) and "строка строка" not in " ".join(map(str, seen)), str(seen))
+    click("[data-row]")
+    js("$('[data-stop]')?.focus()")
+    if js("!!$('[data-stop]')"):
+        click("[data-stop]")
+        inside = []
+        for _ in range(5):
+            inside.append(js("!!document.activeElement.closest('#over')"))
+            key("Tab")
+        key("Escape")
+        ok("Tab не выходит из вопроса, Esc возвращает на кнопку", all(inside) and js("document.activeElement?.hasAttribute('data-stop')") is True, str(inside))
+    ok("окно тащат за шапку, а не за кнопки", js("[getComputedStyle($('header')), getComputedStyle($('#filter'))].map(s => s.getPropertyValue('--wails-draggable').trim())") in (["drag", "no-drag"], ["", ""]))
+
+
 def states(home):
     """Итог и причины карточек по подставленным ответам: настоящих таких состояний здесь не добиться."""
     js("window.realFetch = window.fetch")
@@ -206,7 +229,8 @@ def now_section(home):
     click("[data-act=unmute]")
     ok("скрытая возвращается", wait("v.troubles.find(t => t.id === 'site:mail.invalid').group === 0", 5, view))
 
-    ok("итог один в окне и в меню", wait("text('header h1').length > 0") and wait(f"$('.top h1')?.textContent === {json.dumps(js("text('header h1')"))}", 5, lambda x: js(x, "menu")), js("$('.top')?.textContent", "menu"))
+    head = js("text('header h1')")
+    ok("итог один в окне и в меню", head and wait(f"$('.top h1')?.textContent === {json.dumps(head)}", 5, lambda x: js(x, "menu")), js("$('.top')?.textContent", "menu"))
     key("Digit3", meta=True)
     ok("сайты со временем проверки", wait("document.querySelectorAll('.row.site').length === 2 && text('footer').includes('3 ч назад')"), js("text('footer')"))
     click("[data-row='fine.invalid']")
@@ -260,6 +284,7 @@ def run_section(home):
     click("aside [data-run='cert mail.invalid']")
     ok("ошибка команды словами", wait("text('h1') === 'cert mail.invalid' && text('.fail').length > 20", 15), js("text('.mod')"))
     back_section()
+    keyboard(home)
     states(home)
 
 
@@ -293,6 +318,9 @@ def disk_section(home):
 
 
 def scenario(home, probe, twin, mark):
+    # В скрытом окне анимация стоит на первом кадре, и окошко на снимке было бы прозрачным.
+    wait("!!$('nav')")
+    js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
     now_section(home)
     key("Digit2", meta=True)
     ok("порты пришли", wait(f"v.ports?.some(p => p.ports.includes({PORT})) ?? false", 20, view))

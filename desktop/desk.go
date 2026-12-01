@@ -23,7 +23,7 @@ const (
 	macHidden   = 3 * time.Minute
 	savedTick   = time.Minute
 	modsTick    = 2 * time.Second
-	menuWidth   = 320
+	menuWidth   = 360
 )
 
 // extra: команды только проверочной сборки.

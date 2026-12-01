@@ -19,6 +19,7 @@ type summary struct {
 	Text  string `json:"text"`
 	Note  string `json:"note"`
 	Slash string `json:"slash"` // контур 28x20
+	Blink string `json:"blink"` // он же моргнул, пусто - не моргает
 
 	label string // рядом со значком: система дает только короткий текст, без цвета
 }
@@ -59,15 +60,12 @@ func summaryOf(v *view, at time.Time) summary {
 	age := at.Sub(time.UnixMilli(oldest))
 
 	var note []string
-	add := func(n int, format string) {
+	add := func(text string, n int) {
 		if n > 0 {
-			note = append(note, fmt.Sprintf(format, n))
+			note = append(note, fmt.Sprintf(text, n))
 		}
 	}
-	add(notes, "замечаний %d")
-	add(sites, "не проверено сайтов %d")
-	add(servers, "не опрошено серверов %d")
-	add(muted, "скрыто %d")
+	add("не проверено %d", sites+servers)
 	if v.PortsError != "" {
 		note = append(note, "порты не прочитаны")
 	}
@@ -75,7 +73,16 @@ func summaryOf(v *view, at time.Time) summary {
 		note = append(note, "диск не прочитан")
 	}
 	if age > staleAfter {
-		note = append(note, fmt.Sprintf("проверка %d дн назад", int(age.Hours()/24)))
+		what := "самая давняя проверка"
+		if sites+servers > 0 { // рядом уже сказано про проверки, а места в одну строку
+			what = "самая давняя"
+		}
+		note = append(note, fmt.Sprintf("%s %d дн назад", what, int(age.Hours()/24)))
+	}
+	add("скрыто %d", muted)
+	// Число замечаний стоит в списке рядом, здесь только сам факт.
+	if len(note) == 0 && notes > 0 {
+		note = append(note, "есть замечания")
 	}
 	s := summary{Note: strings.Join(note, ", ")}
 	set := func(mood string, pose brand.Mood, label, text string) summary {
@@ -93,6 +100,9 @@ func summaryOf(v *view, at time.Time) summary {
 		s.Note = "остальное еще собираю"
 		return set("asleep", brand.Asleep, strconv.Itoa(urgent), fmt.Sprintf("Уже видно: %d", urgent))
 	case urgent > 0:
+		if s.Note == "" {
+			s.Note = "остальное в порядке"
+		}
 		text := fmt.Sprintf("%d требуют внимания", urgent)
 		if urgent%10 == 1 && urgent%100 != 11 {
 			text = fmt.Sprintf("%d требует внимания", urgent)
@@ -106,6 +116,7 @@ func summaryOf(v *view, at time.Time) summary {
 	case sites+servers > 0:
 		return set("blank", brand.Calm, "?", "Проверено не все")
 	case len(note) > 0:
+		s.Blink = brand.MascotPath(brand.Calm | brand.Blink)
 		return set("calm", brand.Calm, "", "Срочного нет")
 	}
 	s.Note = "замечаний нет"

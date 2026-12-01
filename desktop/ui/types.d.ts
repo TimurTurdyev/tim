@@ -39,7 +39,7 @@ export interface Disk {
   busy: boolean; started: number; step: { where: string; done: number; total: number }; error?: string;
 }
 /** Итог словами и контур Слэша: те же, что у значка. */
-export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "calm" | "happy"; text: string; note: string; slash: string }
+export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "calm" | "happy"; text: string; note: string; slash: string; blink: string }
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
   servers: Server[] | null; serversKnown: boolean; mods: Mod[] | null;

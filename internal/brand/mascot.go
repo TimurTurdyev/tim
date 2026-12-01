@@ -147,25 +147,31 @@ type mascotPose struct {
 	rows        [2 * MascotCompactHeight]string
 }
 
-func MascotCompact(l Look, d Depth) []string {
-	if d == Basic {
-		return nil
-	}
-	mood := l.Mood &^ (Blink | Perk)
+// poseOf: пиксели позы вместе с морганием и поднятыми ушами.
+func poseOf(m Mood) mascotPose {
+	mood := m &^ (Blink | Perk)
 	if mood < Calm || mood >= Mood(len(mascotPoses)) {
 		mood = Calm
 	}
 	pose := mascotPoses[mood]
-	if l.Mood&Blink != 0 && (mood == Calm || mood == Worried) {
+	if m&Blink != 0 && (mood == Calm || mood == Worried) {
 		pose.rows[5] = ".....MMMMMMMMMMMMMMMMMMM...."
 		pose.rows[6] = ".MMMM.MMMM.....MM.....MM...."
 		if mood == Worried {
 			pose.rows[7] = ".MMMMMMMMMMMMMMMMMMMMMMM...."
 		}
 	}
-	if l.Mood&Perk != 0 {
+	if m&Perk != 0 {
 		copy(pose.rows[:], perkEars[mood])
 	}
+	return pose
+}
+
+func MascotCompact(l Look, d Depth) []string {
+	if d == Basic {
+		return nil
+	}
+	pose := poseOf(l.Mood)
 	ink := pose.dark
 	if l.Light {
 		ink = pose.light
@@ -195,11 +201,8 @@ func MascotCompact(l Look, d Depth) []string {
 
 // MascotPath: та же поза контуром для SVG 28x20, пиксель 1x2.
 func MascotPath(m Mood) string {
-	if m < Calm || m >= Mood(len(mascotPoses)) {
-		m = Calm
-	}
 	var b strings.Builder
-	for y, row := range mascotPoses[m].rows {
+	for y, row := range poseOf(m).rows {
 		for x := 0; x < len(row); x++ {
 			n := len(row[x:]) - len(strings.TrimLeft(row[x:], "M"))
 			if n > 0 {
