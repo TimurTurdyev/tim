@@ -257,7 +257,7 @@ func weights(was, now int) []Fact {
 	return f
 }
 
-func handleQR(_ context.Context, q Request) (Result, error) {
+func handleQR(ctx context.Context, q Request) (Result, error) {
 	if q.Opt["mode"] == "off" {
 		p, err := openImage(q.File)
 		if err != nil {
@@ -294,7 +294,7 @@ func handleQR(_ context.Context, q Request) (Result, error) {
 			}
 		}
 	}
-	data, _, err := encodeImage(img, "png", 0, false)
+	data, _, err := encodeImage(ctx, img, "png", 0, false)
 	if err != nil {
 		return Result{}, err
 	}

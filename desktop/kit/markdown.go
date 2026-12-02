@@ -10,9 +10,13 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
+	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
+
+const maxMarks = 4000
 
 // quiet показывает ссылки и картинки текстом: превью ничего не открывает и не загружает.
 type quiet struct{}
@@ -46,20 +50,56 @@ func (quiet) RegisterFuncs(r renderer.NodeRendererFuncRegisterer) {
 	})
 }
 
-func markdown(_ context.Context, q Request) (Result, error) {
+// brake прерывает разбор: у goldmark нет отмены, а время на скобках и звездочках растет квадратично.
+type brake struct {
+	ctx   context.Context
+	block ast.Node
+	marks int
+}
+
+type brakeError struct{ error }
+
+func (*brake) Trigger() []byte { return []byte("[*_~") }
+
+func (b *brake) Parse(parent ast.Node, _ text.Reader, _ parser.Context) ast.Node {
+	if b.block != parent {
+		b.block, b.marks = parent, 0
+	}
+	b.marks++
+	if b.ctx.Err() != nil {
+		panic(brakeError{stopped(b.ctx)})
+	}
+	if b.marks > maxMarks {
+		panic(brakeError{errors.New("в одном абзаце слишком много скобок и звездочек: раздели его пустыми строками")})
+	}
+	return nil
+}
+
+func markdown(ctx context.Context, q Request) (r Result, err error) {
+	defer func() {
+		e := recover()
+		if e == nil {
+			return
+		}
+		r, err = Result{}, errors.New("Markdown не разобрать")
+		if own, ok := e.(brakeError); ok {
+			err = own.error
+		}
+	}()
 	if strings.TrimSpace(q.Text) == "" {
 		return Result{}, errors.New("пусто: нужен текст Markdown")
 	}
 	var page, plain bytes.Buffer
 	kinds := goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList)
-	safe := goldmark.New(kinds, goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(quiet{}, 1))))
+	stop := goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(&brake{ctx: ctx}, 1)))
+	safe := goldmark.New(kinds, stop, goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(quiet{}, 1))))
 	if err := safe.Convert([]byte(q.Text), &page); err != nil {
 		return Result{}, errors.New("Markdown не разобрать")
 	}
-	if err := goldmark.New(kinds).Convert([]byte(q.Text), &plain); err != nil {
+	if err := goldmark.New(kinds, stop).Convert([]byte(q.Text), &plain); err != nil {
 		return Result{}, errors.New("Markdown не разобрать")
 	}
-	r := Result{Page: page.String(), Text: plain.String(), File: &File{Name: "page.html"}}
+	r = Result{Page: page.String(), Text: plain.String(), File: &File{Name: "page.html"}}
 	if strings.Contains(r.Text, "<!-- raw HTML omitted -->") {
 		r.Notes = append(r.Notes, note("info", "HTML внутри Markdown пропущен"))
 	}

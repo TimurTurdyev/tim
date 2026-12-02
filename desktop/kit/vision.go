@@ -81,7 +81,7 @@ func simulateVision(ctx context.Context, q Request) (Result, error) {
 			chosen = v
 		}
 	}
-	data, _, err := encodeImage(seen(nrgba(p.img), chosen.m), "png", 0, false)
+	data, _, err := encodeImage(ctx, seen(nrgba(p.img), chosen.m), "png", 0, false)
 	if err != nil {
 		return Result{}, err
 	}

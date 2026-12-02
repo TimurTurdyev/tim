@@ -19,7 +19,10 @@ import (
 	"golang.org/x/image/tiff"
 )
 
-const maxPreview = 1400
+const (
+	maxPreview = 1400
+	maxGIF     = 10_000_000 // подбор 256 цветов на большей картинке не укладывается в срок
+)
 
 // photo: раскрытая картинка и то, что при пересохранении теряется.
 type photo struct {
@@ -224,8 +227,8 @@ func picture(title string, img image.Image, size int) (Picture, error) {
 	return Picture{Title: title, Width: s.Dx(), Height: s.Dy(), Size: size, PNG: b.Bytes()}, nil
 }
 
-func encodeImage(img image.Image, to string, quality int, exact bool) ([]byte, []Note, error) {
-	var b bytes.Buffer
+func encodeImage(ctx context.Context, img image.Image, to string, quality int, exact bool) ([]byte, []Note, error) {
+	b := capped{ctx: ctx}
 	var notes []Note
 	var err error
 	switch to {
@@ -253,6 +256,9 @@ func encodeImage(img image.Image, to string, quality int, exact bool) ([]byte, [
 		}
 		err = (&png.Encoder{CompressionLevel: level}).Encode(&b, img)
 	case "gif":
+		if s := img.Bounds(); s.Dx()*s.Dy() > maxGIF {
+			return nil, nil, errors.New("GIF собирается до 10 мегапикселей: уменьши длинную сторону")
+		}
 		notes = append(notes, note("warn", "В GIF не больше 256 цветов: плавные переходы станут зернистыми"))
 		err = gif.Encode(&b, img, nil)
 	case "bmp":
@@ -261,6 +267,12 @@ func encodeImage(img image.Image, to string, quality int, exact bool) ([]byte, [
 		err = tiff.Encode(&b, img, &tiff.Options{Compression: tiff.Deflate, Predictor: true})
 	default:
 		return nil, nil, errors.New("такого формата нет")
+	}
+	if b.full {
+		return nil, nil, errors.New("файл вышел бы больше 32 МБ: уменьши длинную сторону или выбери JPEG или WebP")
+	}
+	if ctx.Err() != nil {
+		return nil, nil, stopped(ctx)
 	}
 	if err != nil {
 		return nil, nil, errors.New("картинка не сохранилась в этом формате")
@@ -288,7 +300,7 @@ func convertImage(ctx context.Context, q Request) (Result, error) {
 	if ctx.Err() != nil {
 		return Result{}, stopped(ctx)
 	}
-	data, notes, err := encodeImage(img, to, q.num("quality", 80, 1, 100), q.on("exact"))
+	data, notes, err := encodeImage(ctx, img, to, q.num("quality", 80, 1, 100), q.on("exact"))
 	if err != nil {
 		return Result{}, err
 	}

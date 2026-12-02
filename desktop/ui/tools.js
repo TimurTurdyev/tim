@@ -245,11 +245,15 @@ function render(r) {
   const plain = body && !!text && !r.table && !r.page && !r.diff && !r.marks;
   const next = plain ? tools.filter((t) => t.input && t.id !== tool.id) : [], likely = plain ? guess(text).filter((x) => x !== tool.id) : [];
   next.sort((a, b) => Number(likely.includes(b.id)) - Number(likely.includes(a.id)));
+  const at = document.activeElement, held = at instanceof HTMLElement && cap.contains(at) ? at.id ? `#${at.id}` : at.dataset.t ? `[data-t="${at.dataset.t}"]` : "select" : "", query = field("#t-in")?.value ?? "";
   cap.innerHTML = `<h2>${tool.view === "diff" ? "Изменения" : "Результат"}</h2>${tool.view === "image" && open.file ? `<span class="dim cut">${esc(open.file.name)}</span><button data-t="pick">Другой файл</button>` : ""}${tool.view === "diff" && body ? (r.facts ?? []).map((f) => `<span class="dim">${f.key.toLowerCase()} <b>${f.value}</b></span>`).join("") : ""}<span class="grow"></span>` + (body ? `${plain && text.split("\n", 13).length > 12 ? '<input id="t-in" placeholder="Найти" aria-label="Найти в результате" spellcheck="false" autocomplete="off"><span id="t-hits" class="dim"></span>' : ""}
     ${tool.view === "make" ? '<button data-t="again">Другие</button>' : ""}${tool.swap && text && open.opts.mode !== "parse" ? `<button data-t="swap" class="only" title="Обратно: результат станет вводом" aria-label="Обратно: результат станет вводом">${icon("swap")}</button>` : ""}${next.length ? `<select data-next title="Открыть результат в другом инструменте" aria-label="Открыть результат в другом инструменте"><option value="">Дальше</option>${next.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join("")}</select>` : ""}
     ${r.file ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}<span class="lbl">Сохранить</span></button>` : ""}${text ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
   out.replaceChildren(outcome(tool, open.opts, r, open.urls));
   paintWarn(root);
+  const find = field("#t-in");
+  if (find && query) { find.value = query; seek(0); }
+  if (held) $(`#t-cap ${held}`)?.focus();
   status(body ? `${text ? `${count([...text].length, "символ", "символа", "символов")}, ` : ""}${Math.max(1, Math.round(open.took))} мс` : "");
 }
 
@@ -263,7 +267,7 @@ function seek(by) {
   if (!q) { hits.textContent = ""; return; }
   const all = (box.textContent ?? "").toLowerCase(), at = [];
   for (let i = all.indexOf(q); i >= 0 && at.length < 5000; i = all.indexOf(q, i + q.length)) at.push(i);
-  const now = at.length ? (Number(box.dataset.at ?? -1) + by + at.length) % at.length : 0;
+  const now = at.length ? (Number(box.dataset.at ?? 0) + by + at.length) % at.length : 0;
   box.dataset.at = String(now);
   hits.textContent = at.length ? `${now + 1} из ${at.length}` : "нет";
   if (!at.length || !marks) return;
@@ -416,7 +420,7 @@ export function listen(main) {
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return;
     if (el.id === "t-find") return list();
     if (el.id === "t-paste") return hint(el.value);
-    if (el.id === "t-in") return seek(0);
+    if (el.id === "t-in") { $("#t-out .res")?.removeAttribute("data-at"); return seek(0); }
     if (el.classList.contains("cut-at")) return el.closest(".stage")?.setAttribute("style", `--cut: ${el.value}%`);
     if (el.type === "file" || !open) return;
     if (el.dataset.knob) {

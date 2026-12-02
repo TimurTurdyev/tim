@@ -28,10 +28,28 @@ static void shot(void *win, const char *path, int dark) {
 		});
 	});
 }
+
+// Настоящее нажатие: событие проходит путь AppKit и WebKit, а не создается на странице.
+static void press(void *win, int code, const char *chars, int cmd, int shift) {
+	NSString *s = [NSString stringWithUTF8String:chars];
+	NSWindow *w = (__bridge NSWindow *)win;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		WKWebView *web = webIn(w.contentView);
+		if (code < 0) { [web.undoManager undo]; return; }
+		if (w.firstResponder != web) [w makeFirstResponder:web];
+		NSEventModifierFlags f = (cmd ? NSEventModifierFlagCommand : 0) | (shift ? NSEventModifierFlagShift : 0);
+		for (int up = 0; up < 2; up++) {
+			NSEvent *e = [NSEvent keyEventWithType:up ? NSEventTypeKeyUp : NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f timestamp:NSProcessInfo.processInfo.systemUptime
+				windowNumber:w.windowNumber context:nil characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:code];
+			if (up) [web keyUp:e]; else if (!cmd || ![web performKeyEquivalent:e]) [web keyDown:e];
+		}
+	});
+}
 */
 import "C"
 
 import (
+	"strconv"
 	"strings"
 	"unsafe"
 )
@@ -41,6 +59,17 @@ func init() {
 		win := a.win
 		if strings.HasPrefix(what, "menu-") {
 			win = a.menu
+		}
+		if what == "press" { // код клавиши, символ, cmd, shift
+			part := strings.SplitN(arg, "|", 4)
+			code, err := strconv.Atoi(part[0])
+			if err != nil || len(part) != 4 {
+				return
+			}
+			chars := C.CString(part[1])
+			defer C.free(unsafe.Pointer(chars))
+			C.press(win.NativeWindow(), C.int(code), chars, C.int(len(part[2])), C.int(len(part[3])))
+			return
 		}
 		p := C.CString(arg)
 		defer C.free(unsafe.Pointer(p))

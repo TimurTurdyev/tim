@@ -74,6 +74,22 @@ func TestJSONKeepsWriting(t *testing.T) {
 }
 
 // Отступы раздувают два мегабайта до сотен: предел должен сработать до сборки результата.
+func TestMarkdownStops(t *testing.T) {
+	for _, s := range []string{"[a](", "_a*"} {
+		if r := do(t, "markdown", strings.Repeat(s, 100_000), ""); r.Fault == nil || strings.Contains(r.Fault.Text, "5 секунд") {
+			t.Errorf("%q: %+v", s, r.Fault)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := markdown(ctx, Request{Text: "[a](b)"}); err == nil {
+		t.Error("после отмены разбор продолжается")
+	}
+	if r := do(t, "markdown", strings.Repeat("- *a* [b](c)\n", 50_000), ""); r.Fault != nil {
+		t.Errorf("обычный длинный список: %v", r.Fault)
+	}
+}
+
 func TestOutputIsBounded(t *testing.T) {
 	deep := strings.Repeat("[", 120) + "0" + strings.Repeat(",0", 1_000_000) + strings.Repeat("]", 120)
 	sql := "select " + strings.Repeat("(select ", 120) + "0" + strings.Repeat(",0", 1_000_000) + strings.Repeat(")", 120)

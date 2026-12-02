@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
-модами и пробным процессом. Снимки - build/shots. Запуск: make check."""
-import datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
+модами и пробным процессом. Снимки - build/shots. Запуск: make check, один раздел инструментов - check.py --tools."""
+import check_tools
+import base64, datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 SHOTS = HERE / "build/shots"
@@ -69,6 +70,10 @@ def tool(name, window="main", **args):
 
 def js(expr, window="main"):
     return tool("js_eval", window, js=f"const $ = (q) => document.querySelector(q), text = (q) => $(q)?.innerText ?? ''; return ({expr})")
+
+
+def token(*parts):
+    return ".".join([base64.urlsafe_b64encode(json.dumps(p).encode()).decode().rstrip("=") for p in parts] + ["c2lnbg"])
 
 
 def view(expr):
@@ -429,6 +434,8 @@ def disk_section(home):
 
 
 def scenario(home, probe, twin, mark):
+    if "--tools" in sys.argv:
+        return check_tools.run(sys.modules[__name__], home)
     # В скрытом окне анимация стоит на первом кадре, и окошко на снимке было бы прозрачным.
     wait("!!$('nav')")
     js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
@@ -489,6 +496,7 @@ def scenario(home, probe, twin, mark):
     mail_section(home)
     header_section()
     disk_section(home)
+    check_tools.run(sys.modules[__name__], home)
     ok("моды в меню", wait("document.querySelectorAll('[data-go^=mod]').length === 3"))
     click("[data-go='mod:good']")
     ok("отчет мода", wait("text('.mod').includes('5.0 GB') && text('.mod').includes('<b>второй</b>')"), js("text('.mod')"))
@@ -514,6 +522,9 @@ def scenario(home, probe, twin, mark):
     shot("narrow")
     ok("меню у значка", js("$('.menu').textContent.includes('Открыть tim')", "menu") is True)
     shot("menu", window="menu")
+
+
+window = None
 
 
 def main():
@@ -545,6 +556,7 @@ def main():
         twin = [subprocess.Popen([sys.executable, "-c", listen % (family, addr, both)], cwd=home / "Dev/shop", env=env, stdout=log, stderr=log)
                 for family, addr in (("AF_INET", "127.0.0.1"), ("AF_INET6", "::1"))]
         twin[0].port = both
+        global window
         window = subprocess.Popen([HERE / "build/tim-desktop-check"], env=env, stdout=log, stderr=log)
         try:
             for _ in range(80):
