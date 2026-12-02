@@ -32,7 +32,7 @@ func TestSummaryOf(t *testing.T) {
 			v.Servers[0] = server{Group: serverSilent}
 			v.Troubles = trouble1(troubleNote, report.Warn)
 		}), "calm", "", "есть замечания"},
-		"почта прочитана не вся": {ready(func(v *view) { v.Sites[0].Checks = []check{{Level: report.OK, Part: true}} }), "blank", "?", "почта прочитана не вся 1"},
+		"почта прочитана не вся": {ready(func(v *view) { v.Sites[0].Checks = []check{{Level: report.OK, Part: true}} }), "blank", "?", "не проверено 1"},
 		"скрытая беда":           {ready(func(v *view) { v.Troubles = trouble1(troubleMuted, report.Bad) }), "calm", "", "скрыто 1"},
 		"проверка давно":         {ready(func(v *view) { v.Sites[0].At = at.Add(-50 * time.Hour).UnixMilli() }), "calm", "", "самая давняя проверка 2 дн назад"},
 		"все проверено и тихо":   {ready(func(*view) {}), "happy", "", "замечаний нет"},

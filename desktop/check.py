@@ -310,7 +310,9 @@ def mail_section(home):
 
     def answer(level, text, minutes, unread="", domain="mail.invalid", error=""):
         check = {"Name": "почта", "Level": level, "Text": text, "Detail": "почта: нет DMARC" if level == "bad" else "", "At": (now - datetime.timedelta(minutes=minutes)).isoformat()}
-        parts = {"Unread": unread, "Parts": [{"Name": n, "Level": "skip" if n in unread else "ok"} for n in ("MX", "SPF", "DKIM", "DMARC")]} if unread else {}
+        at = check["At"]
+        part = lambda n: {"Name": n, "Level": "skip", "Miss": at} if n in unread else {"Name": n, "Level": "bad", "Why": ["нет DMARC"], "At": at} if n == "DMARC" and level == "bad" else {"Name": n, "Level": "ok", "At": at}
+        parts = {"Unread": unread, "Parts": [part(n) for n in ("MX", "SPF", "DKIM", "DMARC")]}
         body = {"error": error} if error else {"report": {"title": domain, "blocks": [{"note": "подставной"}]}, "mail": [{"domain": domain, "check": check | parts}]}
         (home / "answers" / f"mail {domain}.json").write_text(json.dumps(body))
 
@@ -326,6 +328,8 @@ def mail_section(home):
     mail = "(n => v.sites.find(s => s.name === n)?.checks?.find(c => c.name === 'почта'))"
     trouble = "v.troubles.find(t => t.id === 'site:mail.invalid')"
 
+    answer("bad", "плохо", 170)
+    run()
     answer("skip", "-", 3, unread="DMARC")
     run()
     ok("неполный ответ не стер беду и назван", view(f"{mail}('mail.invalid').level === 'bad' && {trouble}.text.includes('прочитано не все')"), str(view(f"[{mail}('mail.invalid'), {trouble}]")))

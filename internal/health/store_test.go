@@ -40,7 +40,6 @@ func TestSaveCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	partial := func(c Check) Check { c.Unread = "DMARC"; return c } // не прочитано ничего: частей нет
 	later := round.Add(time.Hour)
 	for i, c := range []struct {
 		name  string
@@ -48,19 +47,13 @@ func TestSaveCheck(t *testing.T) {
 		want  string
 	}{
 		{"исправлено", mail(level.OK, "ок", later), "ок"},
-		{"ответа нет", partial(mail(level.Skip, "-", later)), "нет SPF, повтор"},
-		{"старше записанного", partial(mail(level.Skip, "-", round.Add(-time.Hour))), "нет SPF"},
-		{"старше записанного без сбоя", mail(level.OK, "ок", round.Add(-time.Hour)), "нет SPF"},
+		{"старше записанного", mail(level.OK, "ок", round.Add(-time.Hour)), "нет SPF"},
 	} {
 		name := "s" + strconv.Itoa(i)
 		start(name)
 		SaveCheck(name, c.fresh)
 		got, _ := SavedRow(name)
-		text := got.Get("почта").Text
-		if r := got.Get("почта").Retry; r != nil && r.Since.Equal(round) {
-			text += ", повтор"
-		}
-		if text != c.want || !got.At.Equal(round) || got.Get("сайт").Text != "503" {
+		if got.Get("почта").Text != c.want || !got.At.Equal(round) || got.Get("сайт").Text != "503" {
 			t.Errorf("%s: %+v в %v", c.name, got.Checks, got.At)
 		}
 	}
@@ -137,7 +130,7 @@ func TestFillUnread(t *testing.T) {
 		{"SPF исправлен, DMARC не прочитан", "+-++", "++?+", level.OK, ""},
 		{"SPF не прочитан, а раньше его не было", "+-++", "+?++", level.Bad, "почта: нет SPF (прежний ответ)"},
 		{"было хорошо, SPF не прочитан", "++++", "+?++", level.OK, ""},
-		{"не прочитано ничего", "+-++", "????", level.Bad, "почта: нет SPF"},
+		{"не прочитано ничего", "+-++", "????", level.Bad, "почта: нет SPF (прежний ответ)"},
 	} {
 		got := Saved{Row: Row{Checks: []Check{check(c.old, before)}}, At: before}.better(check(c.fresh, after))
 		if got.Level != c.level || got.Detail != c.detail || got.Retry == nil || !got.Retry.Since.Equal(before) {
@@ -153,11 +146,43 @@ func TestFillUnread(t *testing.T) {
 	if got := s.better(check("++++", after.Add(time.Minute))); got.Level != level.OK || got.Retry != nil {
 		t.Errorf("полный ответ: %+v", got)
 	}
-	// Запись прежней версии без частей: исправленное из нее не возвращается, непрочитанное остается.
-	legacy := Saved{Row: Row{Checks: []Check{{Name: "почта", Level: level.Bad, Text: "плохо", Detail: "почта: нет SPF; нет DMARC"}}}, At: before}
-	for fresh, want := range map[string]string{"++?+": "почта: нет DMARC (прежний ответ)", "+?++": "почта: нет SPF (прежний ответ)", "+++?": ""} {
-		if got := legacy.better(check(fresh, after)); got.Detail != want || got.Retry == nil {
-			t.Errorf("прежняя версия, %s: %q %+v", fresh, got.Detail, got.Retry)
+	// Проверки завершаются в любом порядке: запоздалая не возвращает исправленное и не прячет более свежий сбой.
+	row := func(c Check) Saved { return Saved{Row: Row{Checks: []Check{c}}, At: before} }
+	mid := before.Add(time.Hour)
+	for _, c := range []struct {
+		name, late, fresh string
+		level             level.Level
+		detail            string
+	}{
+		{"запоздалое нет SPF", "+-++", "++?+", level.OK, ""},
+		{"запоздалое все хорошо", "++++", "????", level.OK, ""},
+		{"запоздалое нет DMARC, он же не прочитан", "++-+", "++?+", level.Bad, "почта: нет DMARC (прежний ответ)"},
+	} {
+		one := row(check("++++", before)).better(check(c.fresh, after))
+		one = row(one).better(check(c.late, mid))
+		two := row(check("++++", before)).better(check(c.late, mid))
+		two = row(two).better(check(c.fresh, after))
+		for _, got := range []Check{one, two} {
+			if got.Level != c.level || got.Detail != c.detail || got.Retry == nil || !got.Retry.At.Equal(after) || !got.Retry.Since.Equal(mid) {
+				t.Errorf("%s: %v %q %+v", c.name, got.Level, got.Detail, got.Retry)
+			}
 		}
+	}
+	first := row(check("++?+", after)).better(check("+-++", mid))
+	if first.Level != level.OK || first.Retry == nil {
+		t.Errorf("первая запись неполная, следом запоздалая: %+v", first)
+	}
+
+	// Запись прежней версии без частей: новый ответ, даже неполный, вернее ее; без единого ответа она остается.
+	legacy := row(Check{Name: "почта", Level: level.Bad, Text: "плохо", Detail: "почта: нет SPF; DMARC только наблюдает"})
+	if got := legacy.better(check("++?+", after)); got.Level != level.Skip || got.Unread != "DMARC" {
+		t.Errorf("прежняя версия, SPF найден: %+v", got)
+	}
+	silent := legacy.better(check("????", after))
+	if silent.Level != level.Bad || silent.Retry == nil {
+		t.Errorf("прежняя версия, ответа нет: %+v", silent)
+	}
+	if got := row(silent).better(check("++++", mid)); got.Level != level.OK || got.Retry == nil {
+		t.Errorf("прежняя версия, сбой и запоздалый ответ: %+v", got)
 	}
 }

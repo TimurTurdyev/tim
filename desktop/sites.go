@@ -38,6 +38,8 @@ type check struct {
 	At    int64        `json:"at,omitempty"` // когда получен ответ, если не вместе с остальными
 	Retry *retry       `json:"retry,omitempty"`
 	Part  bool         `json:"part,omitempty"` // прочитано не все
+	// Unread: на что не ответили и прежнего ответа тоже нет.
+	Unread string `json:"unread,omitempty"`
 }
 
 // retry: последний раз ответили не на все, недостающее - из прежнего ответа.
@@ -53,7 +55,7 @@ func siteOf(r health.Row, at time.Time) site {
 		s.At, s.Group = at.UnixMilli(), siteOK
 	}
 	for _, c := range r.Checks {
-		one := check{Name: c.Name, Level: c.Level, Text: c.Text, Why: strings.TrimPrefix(c.Detail, c.Name+": "), Fix: c.Fix}
+		one := check{Name: c.Name, Level: c.Level, Text: c.Text, Why: strings.TrimPrefix(c.Detail, c.Name+": "), Fix: c.Fix, Unread: c.Unread}
 		if !c.At.IsZero() {
 			one.At = c.At.UnixMilli()
 		}

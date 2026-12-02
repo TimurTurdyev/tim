@@ -34,6 +34,7 @@ type Check struct {
 type Retry struct {
 	Unread string
 	Since  time.Time
+	At     time.Time // когда не ответили
 }
 
 // Incomplete: ответили не на все, и "бед нет" сказать нельзя.

@@ -149,7 +149,8 @@ export function siteCard(s, hide = "") {
   const missed = (s.checks ?? []).filter((c) => c.part || (c.level === "skip" && c.name !== "домен")).map((c) => c.name);
   const calm = missed.length ? `<div class="dim">Замечаний нет, но проверено не все: ${esc(missed.join(", "))}</div>` : clean;
   const apart = (s.checks ?? []).filter((c) => c.at && c.level !== "skip").map((c) => `<div class="seen dim">${esc(c.name)}: проверено ${ago(c.at ?? 0)}</div>`).join("") +
-    (s.checks ?? []).filter((c) => c.retry).map((c) => `<div class="seen warn">${esc(c.name)}: DNS ответил не на все. Не прочитано: ${esc(c.retry?.unread)}, взято из ответа ${ago(c.retry?.since ?? 0)}</div>`).join("");
+    (s.checks ?? []).filter((c) => c.retry).map((c) => `<div class="seen warn">${esc(c.name)}: DNS ответил не на все. Не прочитано: ${esc(c.retry?.unread)}, взято из ответа ${ago(c.retry?.since ?? 0)}</div>`).join("") +
+    (s.checks ?? []).filter((c) => c.unread).map((c) => `<div class="seen warn">${esc(c.name)}: DNS не ответил про ${esc(c.unread)}</div>`).join("");
   /** @param {string} cls */
   const check = (cls) => s.busy ? `<button class="${cls}" disabled>${icon("refresh")}Проверяю...</button>` : button("Проверить сейчас", "refresh", "sites", [s.name], cls);
   return card({ title: s.name, sub: s.at ? "сайт" : "сайт, еще не проверяли",

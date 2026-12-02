@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"syscall"
 	"time"
 
@@ -21,6 +20,9 @@ import (
 
 // StaleAfter: проверка старше суток показывается янтарной давностью - её пора повторить.
 const StaleAfter = 24 * time.Hour
+
+// again - что делать с проверкой, на которую ответили не полностью.
+const again = "DNS ответил не на все, проверь еще раз"
 
 // Saved: проверка из кэша и когда она была.
 type Saved struct {
@@ -41,7 +43,7 @@ func (s Saved) Shown() Row {
 			c.At = time.Time{}
 		}
 		if c.Retry != nil && c.Level >= level.Warn {
-			c.Fix = "DNS ответил не на все, проверь еще раз"
+			c.Fix = again
 		}
 	}
 	return r
@@ -90,83 +92,74 @@ func merge(old Saved, fresh Row) Row {
 	return out
 }
 
-// better: новый ответ или прежний. Прежний остается, если нового нет или если он сам свежее; неполный новый
-// дополняется прежним.
+// better: новый ответ или прежний. Проверки могут завершиться не в том порядке, в каком начаты, поэтому решает время
+// вопроса, а у почты - у каждой части свое.
 func (s Saved) better(c Check) Check {
 	prev := s.Get(c.Name)
-	late := !c.At.IsZero() && s.since(prev).After(c.At)
+	kept := prev
+	kept.At = s.since(prev)
+	late := !c.At.IsZero() && kept.At.After(c.At)
 	switch {
+	case c.At.IsZero() || len(c.Parts) == 0:
+		if prev.Level != level.Skip && (late || c.Level == level.Skip) {
+			return kept
+		}
+		return c
+	case len(prev.Parts) > 0:
+		return join(prev, c)
 	case prev.Level == level.Skip:
 		return c
-	case late || c.Level == level.Skip && c.Unread == "":
-		prev.At = s.since(prev)
-		return prev
-	case c.Unread != "":
-		return s.fill(prev, c)
+	case late:
+		return kept
+	}
+	// Запись прежней версии: частей в ней нет, а сбой она могла принять за "записи нет". Любой новый ответ вернее.
+	if !slices.ContainsFunc(c.Parts, func(p inspect.Part) bool { return p.Level != level.Skip }) {
+		if kept.Retry == nil || c.At.After(kept.Retry.At) {
+			kept.Retry = &Retry{Unread: c.Unread, Since: kept.At, At: c.At}
+		}
+		return kept
+	}
+	if prev.Retry != nil {
+		missed := c
+		missed.Parts = nil
+		for _, p := range c.Parts {
+			missed.Parts = append(missed.Parts, inspect.Part{Name: p.Name, Level: level.Skip, Miss: prev.Retry.At})
+		}
+		return join(missed, c)
 	}
 	return c
 }
 
-// fill: непрочитанное в c берется из prev. Если не прочитано ничего, остается prev целиком.
-func (s Saved) fill(prev, c Check) Check {
-	since := s.since(prev)
-	was := map[string]inspect.Part{}
-	old := prev.Parts
-	if len(old) == 0 {
-		old = legacyParts(prev)
-	}
-	for _, p := range old {
-		was[p.Name] = p
-	}
-	fresh := false
-	parts := slices.Clone(c.Parts)
+// join: у каждой части самый новый ответ и самая новая неудача. От порядка a и b зависит только порядок частей.
+func join(a, b Check) Check {
+	parts := slices.Clone(b.Parts)
 	for i, p := range parts {
-		if p.Level != level.Skip {
-			fresh = true
+		j := slices.IndexFunc(a.Parts, func(o inspect.Part) bool { return o.Name == p.Name })
+		if j < 0 {
 			continue
 		}
-		old, ok := was[p.Name]
-		if !ok || old.Level == level.Skip {
-			continue
+		o := a.Parts[j]
+		miss := p.Miss
+		if o.Miss.After(miss) {
+			miss = o.Miss
 		}
-		if old.At.IsZero() {
-			old.At = since
-		} else if old.At.Before(since) {
-			since = old.At
+		if o.At.After(p.At) {
+			p = o
 		}
-		parts[i] = old
+		p.Miss = miss
+		parts[i] = p
 	}
-	if !fresh {
-		prev.At, prev.Retry = s.since(prev), &Retry{c.Unread, since}
-		return prev
-	}
-	out := MailCheck(inspect.Judge(parts))
-	out.At, out.Parts, out.Fix = c.At, parts, c.Fix
-	var unread []string
-	for _, p := range parts {
-		if p.Level == level.Skip {
-			unread = append(unread, p.Name)
-		}
-	}
-	out.Unread, out.Retry = strings.Join(unread, ", "), &Retry{c.Unread, since}
-	return out
-}
-
-// legacyParts: части почты из записи прежней версии. В ней только общий уровень и причины через "; ", и каждая
-// причина называет свою часть.
-func legacyParts(c Check) []inspect.Part {
-	var out []inspect.Part
-	for _, name := range []string{"MX", "SPF", "DKIM", "DMARC"} {
-		p := inspect.Part{Name: name, Level: level.OK}
-		for why := range strings.SplitSeq(strings.TrimPrefix(c.Detail, c.Name+": "), "; ") {
-			if strings.Contains(why, name) {
-				p.Level, p.Why = c.Level, append(p.Why, why)
-			}
-		}
-		if name == "DKIM" { // без подписи хуже замечания не бывает
-			p.Level = min(p.Level, level.Warn)
-		}
-		out = append(out, p)
+	out := mailOfParts(parts)
+	switch {
+	case out.At.IsZero():
+		out.At = b.At
+	case out.Level < level.Warn:
+	case out.Incomplete():
+		out.Fix = again
+	case a.At.After(b.At): // полный итог дает только последняя проверка, ее и совет
+		out.Fix = a.Fix
+	default:
+		out.Fix = b.Fix
 	}
 	return out
 }
@@ -179,9 +172,6 @@ func SaveCheck(name string, c Check) {
 	defer lock()()
 	path := cache.Path(checksDir(), name)
 	old, ok := SavedRow(name)
-	if !ok && c.Level == level.Skip {
-		return
-	}
 	if !ok {
 		_ = cache.StoreAt(path, Row{Name: name, Checks: []Check{c}}, 0o644, c.At)
 		return

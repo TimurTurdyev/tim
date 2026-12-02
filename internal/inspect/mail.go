@@ -237,9 +237,13 @@ type Part struct {
 	Name  string
 	Level level.Level
 	Why   []string `json:",omitempty"`
-	// At: когда получен ответ, если он прежний, а на новый вопрос не ответили.
-	At time.Time `json:",omitzero"`
+	// At: когда спрашивали, если ответ получен; Miss: когда спрашивали последний раз без ответа.
+	At   time.Time `json:",omitzero"`
+	Miss time.Time `json:",omitzero"`
 }
+
+// Old: ответ есть, но после него спросили еще раз и ответа не получили.
+func (p Part) Old() bool { return p.Level != level.Skip && p.Miss.After(p.At) }
 
 // Parts: оценка почты по частям.
 func (m *Mail) Parts() []Part {
@@ -265,7 +269,7 @@ func (m *Mail) Parts() []Part {
 	switch {
 	case m.NullMX && m.SPF != "" && m.DMARC != "":
 		// Домен явно сказал, что почту не принимает: это осознанная настройка, а не дыра.
-		return []Part{{Name: "SPF", Level: level.OK}, {Name: "DMARC", Level: level.OK}, {Name: "DKIM", Level: level.OK}, mx}
+		spf, dmarc, dkim = Part{Name: "SPF", Level: level.OK}, Part{Name: "DMARC", Level: level.OK}, Part{Name: "DKIM", Level: level.OK}
 	case m.NullMX && len(m.Unread) > 0:
 		dkim = Part{Name: "DKIM", Level: level.OK}
 	case !m.NullMX && len(m.MX) == 0:
@@ -273,8 +277,9 @@ func (m *Mail) Parts() []Part {
 	}
 	parts := []Part{spf, dmarc, dkim, mx}
 	for i, p := range parts {
+		parts[i].At = m.At
 		if slices.Contains(m.Unread, p.Name) && (p.Name != "DKIM" || !m.NullMX) {
-			parts[i] = Part{Name: p.Name, Level: level.Skip}
+			parts[i] = Part{Name: p.Name, Level: level.Skip, Miss: m.At}
 		}
 	}
 	return parts
@@ -291,7 +296,7 @@ func Judge(parts []Part) (verdict level.Level, reasons []string) {
 		}
 		verdict = max(verdict, p.Level)
 		for _, why := range p.Why {
-			if !p.At.IsZero() {
+			if p.Old() {
 				why += " (прежний ответ)"
 			}
 			if !slices.Contains(reasons, why) {

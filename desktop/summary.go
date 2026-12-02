@@ -68,8 +68,7 @@ func summaryOf(v *view, at time.Time) summary {
 			note = append(note, fmt.Sprintf(text, n))
 		}
 	}
-	add("не проверено %d", sites+servers)
-	add("почта прочитана не вся %d", mail)
+	add("не проверено %d", sites+servers+mail)
 	if v.PortsError != "" {
 		note = append(note, "порты не прочитаны")
 	}
@@ -78,7 +77,7 @@ func summaryOf(v *view, at time.Time) summary {
 	}
 	if age > staleAfter {
 		what := "самая давняя проверка"
-		if sites+servers > 0 { // рядом уже сказано про проверки, а места в одну строку
+		if sites+servers+mail > 0 { // рядом уже сказано про проверки, а места в одну строку
 			what = "самая давняя"
 		}
 		note = append(note, fmt.Sprintf("%s %d дн назад", what, int(age.Hours()/24)))

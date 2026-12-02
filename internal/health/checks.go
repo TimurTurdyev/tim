@@ -98,13 +98,44 @@ func Mail(domain string) Check {
 
 // MailOf: то же по уже полученным записям.
 func MailOf(domain string, m *inspect.Mail) Check {
-	c := MailCheck(m.Verdict())
-	c.At, c.Unread, c.Parts = m.At, strings.Join(m.Unread, ", "), m.Parts()
+	c := mailOfParts(m.Parts())
+	c.At = m.At
 	if c.Level >= level.Warn {
 		c.Fix = "что добавить в DNS - tim mail " + domain
 		if c.Unread != "" {
 			c.Fix = "DNS ответил не на все, повтори - tim mail " + domain
 		}
+	}
+	return c
+}
+
+// mailOfParts: проверка по частям, свежим и прежним; At - самый новый ответ.
+func mailOfParts(parts []inspect.Part) Check {
+	c := MailCheck(inspect.Judge(parts))
+	c.Parts = parts
+	var unread, old []string
+	var retry Retry
+	for _, p := range parts {
+		if p.At.After(c.At) {
+			c.At = p.At
+		}
+		if p.Level == level.Skip {
+			unread = append(unread, p.Name)
+		}
+		if !p.Old() {
+			continue
+		}
+		old = append(old, p.Name)
+		if retry.Since.IsZero() || p.At.Before(retry.Since) {
+			retry.Since = p.At
+		}
+		if p.Miss.After(retry.At) {
+			retry.At = p.Miss
+		}
+	}
+	c.Unread = strings.Join(unread, ", ")
+	if retry.Unread = strings.Join(old, ", "); len(old) > 0 {
+		c.Retry = &retry
 	}
 	return c
 }
