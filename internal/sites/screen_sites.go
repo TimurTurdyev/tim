@@ -143,6 +143,9 @@ func sitesData(rows []health.Row, at time.Time) tui.BoardData {
 			cell := ""
 			if c.Level != level.Skip {
 				// Единица в шапке колонки: "СЕРТ, ДН" - в ячейке только число.
+				if c.Incomplete() {
+					c.Text += "?"
+				}
 				cell = level.Lamp(c.Level, ui.Clip(strings.TrimSuffix(c.Text, " дн"), 9))
 			}
 			row.Cells += ui.Pad(cell, 12)
@@ -173,6 +176,9 @@ func siteCard(r health.Row) *tui.Card {
 	}
 	if len(c.Facts) == 0 {
 		c.About = []string{ui.OK("● всё в порядке")}
+		if r.Get("почта").Incomplete() {
+			c.About = []string{ui.Dim("бед нет, но почта прочитана не вся")}
+		}
 	}
 	return c
 }

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/ui"
 	"github.com/TimurTurdyev/tim/report"
@@ -23,15 +24,20 @@ type Check struct {
 	At time.Time `json:",omitzero"`
 	// Unread: на что не ответили, например "SPF, DMARC". Названное верно, но бед может быть больше.
 	Unread string `json:",omitempty"`
-	// Retry: после этого ответа спрашивали еще раз и получили не все: ответ прежний и мог устареть.
+	// Parts: оценка почты по частям - по ним неполный ответ дополняется прежним.
+	Parts []inspect.Part `json:",omitempty"`
+	// Retry: последний раз ответили не на все, недостающее взято из прежнего ответа.
 	Retry *Retry `json:",omitempty"`
 }
 
-// Retry: неудачная попытка обновить ответ.
+// Retry: на что не ответили и от какого времени взятый взамен ответ.
 type Retry struct {
-	At     time.Time
 	Unread string
+	Since  time.Time
 }
+
+// Incomplete: ответили не на все, и "бед нет" сказать нельзя.
+func (c Check) Incomplete() bool { return c.Level == level.Skip || c.Unread != "" || c.Retry != nil }
 
 // Finding: проверка как находка отчёта; её форма в JSON и в кэше остаётся своей.
 func (c Check) Finding() report.Finding {

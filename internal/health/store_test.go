@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/cache"
+	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
 )
 
@@ -39,7 +40,7 @@ func TestSaveCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	partial := func(c Check) Check { c.Unread = "DMARC"; return c }
+	partial := func(c Check) Check { c.Unread = "DMARC"; return c } // не прочитано ничего: частей нет
 	later := round.Add(time.Hour)
 	for i, c := range []struct {
 		name  string
@@ -50,14 +51,13 @@ func TestSaveCheck(t *testing.T) {
 		{"ответа нет", partial(mail(level.Skip, "-", later)), "нет SPF, повтор"},
 		{"старше записанного", partial(mail(level.Skip, "-", round.Add(-time.Hour))), "нет SPF"},
 		{"старше записанного без сбоя", mail(level.OK, "ок", round.Add(-time.Hour)), "нет SPF"},
-		{"неполно и легче", partial(mail(level.Warn, "нет DKIM", later)), "нет SPF, повтор"},
 	} {
 		name := "s" + strconv.Itoa(i)
 		start(name)
 		SaveCheck(name, c.fresh)
 		got, _ := SavedRow(name)
 		text := got.Get("почта").Text
-		if r := got.Get("почта").Retry; r != nil && r.At.Equal(later) {
+		if r := got.Get("почта").Retry; r != nil && r.Since.Equal(round) {
 			text += ", повтор"
 		}
 		if text != c.want || !got.At.Equal(round) || got.Get("сайт").Text != "503" {
@@ -95,5 +95,69 @@ func TestSaveCheckTogether(t *testing.T) {
 	wg.Wait()
 	if got, _ := SavedRow("shop"); len(got.Checks) != 41 {
 		t.Errorf("проверок %d, жду 41", len(got.Checks))
+	}
+}
+
+// Неполный ответ: прочитанное заменяется новым, непрочитанное остается прежним и помечается.
+func TestFillUnread(t *testing.T) {
+	before, after := time.Now().Add(-5*time.Hour), time.Now()
+	// Каждая часть: "+" есть, "-" нет, "?" не прочитана; порядок - MX, SPF, DMARC, DKIM.
+	check := func(state string, at time.Time) Check {
+		m := &inspect.Mail{At: at, DKIM: map[string]string{}}
+		has := func(i int, name string) bool {
+			if state[i] == '?' {
+				m.Unread = append(m.Unread, name)
+			}
+			return state[i] == '+'
+		}
+		if has(0, "MX") {
+			m.MX = []string{"mx.example.com 10"}
+		}
+		m.NoAnswer = state[0] == '?'
+		txt := func(ok bool, rec string) []string {
+			if ok {
+				return []string{rec}
+			}
+			return nil
+		}
+		m.SPF, m.SPFF = inspect.AnalyzeSPF(txt(has(1, "SPF"), "v=spf1 mx -all"))
+		m.DMARC, m.DMRF = inspect.AnalyzeDMARC(txt(has(2, "DMARC"), "v=DMARC1; p=reject; rua=mailto:d@example.com"))
+		if has(3, "DKIM") {
+			m.DKIM["mail"] = "p=AAAA"
+		}
+		return MailOf("example.com", m)
+	}
+	for _, c := range []struct {
+		name, old, fresh string
+		level            level.Level
+		detail           string
+	}{
+		{"SPF исправлен, DMARC пропал, DKIM не прочитан", "+-++", "++-?", level.Bad, "почта: нет DMARC"},
+		{"MX не прочитан, SPF пропал", "++++", "?-++", level.Bad, "почта: нет SPF"},
+		{"SPF исправлен, DMARC не прочитан", "+-++", "++?+", level.OK, ""},
+		{"SPF не прочитан, а раньше его не было", "+-++", "+?++", level.Bad, "почта: нет SPF (прежний ответ)"},
+		{"было хорошо, SPF не прочитан", "++++", "+?++", level.OK, ""},
+		{"не прочитано ничего", "+-++", "????", level.Bad, "почта: нет SPF"},
+	} {
+		got := Saved{Row: Row{Checks: []Check{check(c.old, before)}}, At: before}.better(check(c.fresh, after))
+		if got.Level != c.level || got.Detail != c.detail || got.Retry == nil || !got.Retry.Since.Equal(before) {
+			t.Errorf("%s: %v %q %+v", c.name, got.Level, got.Detail, got.Retry)
+		}
+	}
+	// Еще одна неудача подряд не омолаживает прежний ответ, а полный ответ снимает пометку.
+	s := Saved{Row: Row{Checks: []Check{check("+-++", before)}}, At: before}
+	s.Checks = []Check{s.better(check("+?++", after))}
+	if got := s.better(check("+?++", after.Add(time.Minute))); got.Retry == nil || !got.Retry.Since.Equal(before) || got.Detail != "почта: нет SPF (прежний ответ)" {
+		t.Errorf("вторая неудача: %q %+v", got.Detail, got.Retry)
+	}
+	if got := s.better(check("++++", after.Add(time.Minute))); got.Level != level.OK || got.Retry != nil {
+		t.Errorf("полный ответ: %+v", got)
+	}
+	// Запись прежней версии без частей: исправленное из нее не возвращается, непрочитанное остается.
+	legacy := Saved{Row: Row{Checks: []Check{{Name: "почта", Level: level.Bad, Text: "плохо", Detail: "почта: нет SPF; нет DMARC"}}}, At: before}
+	for fresh, want := range map[string]string{"++?+": "почта: нет DMARC (прежний ответ)", "+?++": "почта: нет SPF (прежний ответ)", "+++?": ""} {
+		if got := legacy.better(check(fresh, after)); got.Detail != want || got.Retry == nil {
+			t.Errorf("прежняя версия, %s: %q %+v", fresh, got.Detail, got.Retry)
+		}
 	}
 }

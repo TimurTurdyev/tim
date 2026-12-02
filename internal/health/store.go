@@ -4,10 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/cache"
+	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/paths"
 	"github.com/TimurTurdyev/tim/internal/runner"
@@ -29,8 +31,8 @@ type Saved struct {
 // together: ответы, полученные с такой разницей, - одна проверка.
 const together = 2 * time.Minute
 
-// Shown: проверки для показа. Время стоит только у тех, что получены отдельно от записи, а прежний ответ назван
-// прежним и ничего исправлять не советует: новый мог бы его отменить.
+// Shown: проверки для показа. Время стоит только у тех, что получены отдельно от записи, а по неполному ответу
+// исправлять ничего не советуют: полный мог бы его отменить.
 func (s Saved) Shown() Row {
 	r := Row{Name: s.Name, Checks: slices.Clone(s.Checks)}
 	for i := range r.Checks {
@@ -39,7 +41,6 @@ func (s Saved) Shown() Row {
 			c.At = time.Time{}
 		}
 		if c.Retry != nil && c.Level >= level.Warn {
-			c.Detail += " (прежний ответ, новый неполный)"
 			c.Fix = "DNS ответил не на все, проверь еще раз"
 		}
 	}
@@ -89,23 +90,85 @@ func merge(old Saved, fresh Row) Row {
 	return out
 }
 
-// better: новый ответ или прежний. Прежний остается, если нового нет, если он сам свежее или если новый неполный
-// и хуже ничего не нашел.
+// better: новый ответ или прежний. Прежний остается, если нового нет или если он сам свежее; неполный новый
+// дополняется прежним.
 func (s Saved) better(c Check) Check {
 	prev := s.Get(c.Name)
-	if prev.Level == level.Skip {
-		return c
-	}
 	late := !c.At.IsZero() && s.since(prev).After(c.At)
-	poorer := c.Unread != "" && (prev.Level > c.Level || prev.Level == c.Level && prev.Unread == "")
-	if c.Level != level.Skip && !late && !poorer {
+	switch {
+	case prev.Level == level.Skip:
 		return c
+	case late || c.Level == level.Skip && c.Unread == "":
+		prev.At = s.since(prev)
+		return prev
+	case c.Unread != "":
+		return s.fill(prev, c)
 	}
-	prev.At = s.since(prev)
-	if !late && c.Unread != "" {
-		prev.Retry = &Retry{At: c.At, Unread: c.Unread}
+	return c
+}
+
+// fill: непрочитанное в c берется из prev. Если не прочитано ничего, остается prev целиком.
+func (s Saved) fill(prev, c Check) Check {
+	since := s.since(prev)
+	was := map[string]inspect.Part{}
+	old := prev.Parts
+	if len(old) == 0 {
+		old = legacyParts(prev)
 	}
-	return prev
+	for _, p := range old {
+		was[p.Name] = p
+	}
+	fresh := false
+	parts := slices.Clone(c.Parts)
+	for i, p := range parts {
+		if p.Level != level.Skip {
+			fresh = true
+			continue
+		}
+		old, ok := was[p.Name]
+		if !ok || old.Level == level.Skip {
+			continue
+		}
+		if old.At.IsZero() {
+			old.At = since
+		} else if old.At.Before(since) {
+			since = old.At
+		}
+		parts[i] = old
+	}
+	if !fresh {
+		prev.At, prev.Retry = s.since(prev), &Retry{c.Unread, since}
+		return prev
+	}
+	out := MailCheck(inspect.Judge(parts))
+	out.At, out.Parts, out.Fix = c.At, parts, c.Fix
+	var unread []string
+	for _, p := range parts {
+		if p.Level == level.Skip {
+			unread = append(unread, p.Name)
+		}
+	}
+	out.Unread, out.Retry = strings.Join(unread, ", "), &Retry{c.Unread, since}
+	return out
+}
+
+// legacyParts: части почты из записи прежней версии. В ней только общий уровень и причины через "; ", и каждая
+// причина называет свою часть.
+func legacyParts(c Check) []inspect.Part {
+	var out []inspect.Part
+	for _, name := range []string{"MX", "SPF", "DKIM", "DMARC"} {
+		p := inspect.Part{Name: name, Level: level.OK}
+		for why := range strings.SplitSeq(strings.TrimPrefix(c.Detail, c.Name+": "), "; ") {
+			if strings.Contains(why, name) {
+				p.Level, p.Why = c.Level, append(p.Why, why)
+			}
+		}
+		if name == "DKIM" { // без подписи хуже замечания не бывает
+			p.Level = min(p.Level, level.Warn)
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // SaveCheck запоминает одну проверку, сделанную отдельно: остальные и их давность не меняются.

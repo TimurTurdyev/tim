@@ -1,6 +1,9 @@
 package sites
 
 import (
+	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -37,5 +40,22 @@ func TestKeepMail(t *testing.T) {
 	}
 	if _, at, ok := Last("new.example.com"); ok || !at.IsZero() || mail("new.example.com") != level.OK {
 		t.Error("непроверенный сайт стал проверенным или потерял почту")
+	}
+}
+
+// Поля кэша в tim check --json не попадают: форма вывода прежняя.
+func TestPublicRows(t *testing.T) {
+	c := health.MailOf("example.com", &inspect.Mail{At: time.Now(), Unread: []string{"SPF"}, MX: []string{"mx.example.com 10"}})
+	c.Retry = &health.Retry{Unread: "SPF"}
+	data, err := json.Marshal(public([]health.Row{{Name: "example.com", Checks: []health.Check{c}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct{ Checks []map[string]any }
+	if err := json.Unmarshal(data, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if keys := slices.Sorted(maps.Keys(rows[0].Checks[0])); !slices.Equal(keys, []string{"Detail", "Fix", "Level", "Name", "Text"}) {
+		t.Errorf("поля: %v", keys)
 	}
 }

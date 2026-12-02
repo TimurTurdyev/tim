@@ -117,8 +117,8 @@ func collectTroubles(v *view, muted map[string]string) []trouble {
 			}
 			t.Level = max(t.Level, c.Level)
 			t.sign += fmt.Sprintf("%s %d;", c.Name, c.Level)
-			if c.Retry != nil {
-				c.Text += " (прежний ответ)"
+			if c.Part {
+				c.Text += ", прочитано не все"
 			}
 			words = append(words, c.Name+": "+c.Text)
 		}

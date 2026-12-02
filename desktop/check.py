@@ -310,7 +310,8 @@ def mail_section(home):
 
     def answer(level, text, minutes, unread="", domain="mail.invalid", error=""):
         check = {"Name": "почта", "Level": level, "Text": text, "Detail": "почта: нет DMARC" if level == "bad" else "", "At": (now - datetime.timedelta(minutes=minutes)).isoformat()}
-        body = {"error": error} if error else {"report": {"title": domain, "blocks": [{"note": "подставной"}]}, "mail": [{"domain": domain, "check": check | ({"Unread": unread} if unread else {})}]}
+        parts = {"Unread": unread, "Parts": [{"Name": n, "Level": "skip" if n in unread else "ok"} for n in ("MX", "SPF", "DKIM", "DMARC")]} if unread else {}
+        body = {"error": error} if error else {"report": {"title": domain, "blocks": [{"note": "подставной"}]}, "mail": [{"domain": domain, "check": check | parts}]}
         (home / "answers" / f"mail {domain}.json").write_text(json.dumps(body))
 
     def run(domain="mail.invalid"):
@@ -327,9 +328,9 @@ def mail_section(home):
 
     answer("skip", "-", 3, unread="DMARC")
     run()
-    ok("неполный ответ не стер беду и назван", view(f"{mail}('mail.invalid').level === 'bad' && {trouble}.text.includes('прежний ответ')"), str(view(f"[{mail}('mail.invalid'), {trouble}]")))
+    ok("неполный ответ не стер беду и назван", view(f"{mail}('mail.invalid').level === 'bad' && {trouble}.text.includes('прочитано не все')"), str(view(f"[{mail}('mail.invalid'), {trouble}]")))
     js("window.tim.go('now', 'site:mail.invalid')")
-    ok("карточка показывает, что не прочитано, и записи не советует", wait("text('aside').includes('не прочитано: DMARC') && !text('aside').includes('добавить')"), js("text('aside')"))
+    ok("карточка показывает, что не прочитано, и записи не советует", wait("text('aside').includes('Не прочитано: DMARC') && text('aside').includes('(прежний ответ)') && !text('aside').includes('добавить')"), js("text('aside')"))
 
     answer("ok", "ок", 2, domain="www.mail.invalid")
     run("www.mail.invalid")
@@ -348,6 +349,13 @@ def mail_section(home):
     ok("остальные проверки прежней давности", view("v.sites.find(s => s.name === 'mail.invalid').at < Date.now() - 3 * 3600e3 + 60e3") is True)
     js("window.tim.go('sites', 'mail.invalid')")
     ok("в карточке своя давность почты", wait("text('aside').includes('почта: проверено 1 мин назад') && text('aside').includes('3 ч назад')"), js("text('aside')"))
+
+    answer("skip", "-", 0, unread="SPF")
+    run()
+    js("window.tim.go('sites', 'mail.invalid')")
+    ok("сбой после хорошего ответа не выглядит спокойным", wait("!$('aside .ok') && text('aside').includes('проверено не все')") and view("v.sites.find(s => s.name === 'mail.invalid').group === 3"), js("text('aside')"))
+    answer("ok", "ок", 0)
+    run()
 
     answer("bad", "плохо", 30)
     run()

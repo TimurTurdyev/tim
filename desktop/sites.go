@@ -16,7 +16,7 @@ const (
 	siteBad = iota
 	siteWarn
 	siteOK
-	siteUnknown // еще ни разу не проверяли
+	siteUnknown // еще ни разу не проверяли или ответили не на все
 )
 
 // site: строка списка сайтов и ее карточка.
@@ -37,12 +37,13 @@ type check struct {
 	Fix   string       `json:"fix,omitempty"`
 	At    int64        `json:"at,omitempty"` // когда получен ответ, если не вместе с остальными
 	Retry *retry       `json:"retry,omitempty"`
+	Part  bool         `json:"part,omitempty"` // прочитано не все
 }
 
-// retry: ответ прежний, на новый вопрос ответили не на все.
+// retry: последний раз ответили не на все, недостающее - из прежнего ответа.
 type retry struct {
-	At     int64  `json:"at"`
 	Unread string `json:"unread"`
+	Since  int64  `json:"since"`
 }
 
 // siteOf: пустое at - сам сайт еще не проверяли, известно только то, что есть в r.
@@ -56,8 +57,12 @@ func siteOf(r health.Row, at time.Time) site {
 		if !c.At.IsZero() {
 			one.At = c.At.UnixMilli()
 		}
+		one.Part = c.Name == "почта" && c.Incomplete()
+		if one.Part && !at.IsZero() {
+			s.Group = siteUnknown
+		}
 		if c.Retry != nil {
-			one.Retry = &retry{c.Retry.At.UnixMilli(), c.Retry.Unread}
+			one.Retry = &retry{c.Retry.Unread, c.Retry.Since.UnixMilli()}
 		}
 		s.Checks = append(s.Checks, one)
 	}

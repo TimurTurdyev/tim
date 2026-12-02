@@ -69,7 +69,7 @@ func check(env *app.Env, args []string, o checkOptions) error {
 		watchOutsides(env, domains)
 	}
 	if o.json {
-		return ui.JSON(rows)
+		return ui.JSON(public(rows))
 	}
 	printCheck(rows)
 	if o.notify {
@@ -112,12 +112,20 @@ func checkRows(hosts, aliases []string) []health.Row {
 	rows = append(rows, par.Map(aliases, 6, ServerRow)...)
 	health.Sort(rows)
 	health.SaveRows(rows)
-	for _, r := range rows {
-		for i := range r.Checks { // время ответов нужно только кэшу
-			r.Checks[i].At = time.Time{}
-		}
-	}
 	return rows
+}
+
+// public: строки для --json без служебных полей кэша. Что не прочитано, сказано в самих ответах.
+func public(rows []health.Row) []health.Row {
+	out := make([]health.Row, 0, len(rows))
+	for _, r := range rows {
+		one := health.Row{Name: r.Name}
+		for _, c := range r.Checks {
+			one.Checks = append(one.Checks, health.Check{Name: c.Name, Level: c.Level, Text: c.Text, Detail: c.Detail, Fix: c.Fix})
+		}
+		out = append(out, one)
+	}
+	return out
 }
 
 func printCheck(rows []health.Row) {

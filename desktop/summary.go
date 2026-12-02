@@ -47,7 +47,7 @@ func summaryOf(v *view, at time.Time) summary {
 			sites++
 		} else {
 			oldest = min(oldest, s.At)
-			if slices.ContainsFunc(s.Checks, func(c check) bool { return c.Name == "почта" && c.Level == report.Skip }) {
+			if slices.ContainsFunc(s.Checks, func(c check) bool { return c.Part }) {
 				mail++
 			}
 		}
@@ -69,7 +69,7 @@ func summaryOf(v *view, at time.Time) summary {
 		}
 	}
 	add("не проверено %d", sites+servers)
-	add("почта не проверена %d", mail)
+	add("почта прочитана не вся %d", mail)
 	if v.PortsError != "" {
 		note = append(note, "порты не прочитаны")
 	}
@@ -117,7 +117,7 @@ func summaryOf(v *view, at time.Time) summary {
 		return set("worried", brand.Worried, strconv.Itoa(urgent), text)
 	case v.PortsError != "" || v.Machine.DiskFree == 0:
 		return set("worried", brand.Worried, "!", "Не все прочитано")
-	case sites+servers > 0:
+	case sites+servers+mail > 0:
 		return set("blank", brand.Calm, "?", "Проверено не все")
 	case len(note) > 0:
 		s.Blink = brand.MascotPath(brand.Calm | brand.Blink)

@@ -62,7 +62,7 @@ func facts(r health.Row) []health.Fact {
 		{"сайт", "ответ"}, {"сертификат", "сертификат"}, {"домен", "домен"}, {"почта", "почта"},
 	} {
 		switch c := r.Get(f.check); {
-		case c.Level == level.Skip:
+		case c.Level < level.Warn && c.Incomplete():
 			out = append(out, health.Fact{Name: f.name})
 		case c.Level < level.Warn:
 			if !c.At.IsZero() {

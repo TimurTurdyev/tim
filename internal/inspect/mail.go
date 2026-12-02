@@ -132,7 +132,7 @@ type Mail struct {
 	// NoAnswer: DNS не ответил вовремя - про почту ничего не известно, это не "нет MX".
 	NoAnswer bool
 	// Unread: записи, на вопрос о которых ответа не было, - MX, SPF, DKIM, DMARC. Есть они или нет, неизвестно.
-	Unread []string  `json:",omitempty"`
+	Unread []string  `json:"-"`
 	At     time.Time `json:"-"` // когда начали спрашивать
 	NullMX bool
 	MX     []string
@@ -232,49 +232,81 @@ func mailCheck(r *net.Resolver, domain string, selectors []string) *Mail {
 	return m
 }
 
-// Verdict: общая оценка почты домена и короткие причины. ok - принимает и защищена от подделок;
-// warn - работает, но есть чего не хватает; bad - есть серьезная дыра или почты нет; skip - DNS не ответил, или
-// ответил не на все, а в прочитанном бед нет.
-func (m *Mail) Verdict() (verdict level.Level, reasons []string) {
-	if m.NoAnswer {
-		return level.Skip, []string{"DNS не ответил"}
-	}
-	verdict = level.OK
-	drop := func(l level.Level) { verdict = max(verdict, l) }
-	seen := map[string]bool{}
-	add := func(why string) {
-		if why != "" && !seen[why] {
-			seen[why] = true
-			reasons = append(reasons, why)
+// Part: оценка одной части почты - MX, SPF, DKIM или DMARC. Skip - ответа на вопрос о ней не было.
+type Part struct {
+	Name  string
+	Level level.Level
+	Why   []string `json:",omitempty"`
+	// At: когда получен ответ, если он прежний, а на новый вопрос не ответили.
+	At time.Time `json:",omitzero"`
+}
+
+// Parts: оценка почты по частям.
+func (m *Mail) Parts() []Part {
+	of := func(name string, list []Finding) Part {
+		p := Part{Name: name, Level: level.OK}
+		for _, f := range list {
+			if f.Level < level.Warn {
+				continue
+			}
+			p.Level = max(p.Level, f.Level)
+			if f.Why != "" {
+				p.Why = append(p.Why, f.Why)
+			}
 		}
+		return p
 	}
-	for _, f := range append(append([]Finding{}, m.SPFF...), m.DMRF...) {
-		if f.Level >= level.Warn {
-			drop(f.Level)
-			add(f.Why)
-		}
-	}
-	if len(m.DKIM) == 0 && !slices.Contains(m.Unread, "DKIM") {
+	spf, dmarc := of("SPF", m.SPFF), of("DMARC", m.DMRF)
+	dkim, mx := Part{Name: "DKIM", Level: level.OK}, Part{Name: "MX", Level: level.OK}
+	if len(m.DKIM) == 0 {
 		// Селектор DKIM может быть любым: отсутствие на частых не доказывает, что подписи нет.
-		add("DKIM на частых селекторах не найден")
-		drop(level.Warn)
+		dkim.Level, dkim.Why = level.Warn, []string{"DKIM на частых селекторах не найден"}
 	}
 	switch {
-	case m.NullMX:
+	case m.NullMX && m.SPF != "" && m.DMARC != "":
 		// Домен явно сказал, что почту не принимает: это осознанная настройка, а не дыра.
-		if m.SPF != "" && m.DMARC != "" {
-			return level.OK, nil
+		return []Part{{Name: "SPF", Level: level.OK}, {Name: "DMARC", Level: level.OK}, {Name: "DKIM", Level: level.OK}, mx}
+	case m.NullMX && len(m.Unread) > 0:
+		dkim = Part{Name: "DKIM", Level: level.OK}
+	case !m.NullMX && len(m.MX) == 0:
+		mx.Level, mx.Why = level.Bad, []string{"нет MX"}
+	}
+	parts := []Part{spf, dmarc, dkim, mx}
+	for i, p := range parts {
+		if slices.Contains(m.Unread, p.Name) && (p.Name != "DKIM" || !m.NullMX) {
+			parts[i] = Part{Name: p.Name, Level: level.Skip}
 		}
-		drop(level.Warn)
-	case len(m.MX) == 0:
-		add("нет MX")
-		drop(level.Bad)
 	}
-	for _, name := range m.Unread {
-		add(name + " не прочитан")
+	return parts
+}
+
+// Judge: общая оценка по частям и короткие причины. ok - почта принимается и защищена от подделок; warn - работает, но
+// есть чего не хватает; bad - есть серьезная дыра или почты нет; skip - ответили не на все, а в прочитанном бед нет.
+func Judge(parts []Part) (verdict level.Level, reasons []string) {
+	var unread []string
+	for _, p := range parts {
+		if p.Level == level.Skip {
+			unread = append(unread, p.Name+" не прочитан")
+			continue
+		}
+		verdict = max(verdict, p.Level)
+		for _, why := range p.Why {
+			if !p.At.IsZero() {
+				why += " (прежний ответ)"
+			}
+			if !slices.Contains(reasons, why) {
+				reasons = append(reasons, why)
+			}
+		}
 	}
-	if len(m.Unread) > 0 && verdict < level.Warn {
+	switch {
+	case len(unread) == len(parts):
+		return level.Skip, []string{"DNS не ответил"}
+	case len(unread) > 0 && verdict < level.Warn:
 		verdict = level.Skip
 	}
-	return verdict, reasons
+	return verdict, append(reasons, unread...)
 }
+
+// Verdict: общая оценка почты домена и короткие причины.
+func (m *Mail) Verdict() (verdict level.Level, reasons []string) { return Judge(m.Parts()) }
