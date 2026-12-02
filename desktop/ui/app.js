@@ -1,5 +1,6 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
 import { age, ago, bytes, esc, icon, put, span } from "./html.js";
+import * as tools from "./tools.js";
 import * as views from "./views.js";
 
 /** @import { Level, Mod, Result, Trouble, View } from "./types.js" */
@@ -16,7 +17,7 @@ let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null,
   disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
   machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
-  { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }, { id: "disk", title: "Диск", icon: "disk" }];
+  { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }, { id: "disk", title: "Диск", icon: "disk" }, { id: "tools", title: "Инструменты", icon: "tools" }];
 let at = "now";
 let filter = "";
 /** @type {Record<string, string | undefined>} */
@@ -40,7 +41,7 @@ const root = document.documentElement;
 const $ = (q) => document.querySelector(q);
 /** @param {string} what @param {...string} args */
 const act = (what, ...args) => fetch(`/api/do?${new URLSearchParams([["what", what], ...args.map((a) => ["arg", a])])}`, { method: "POST" });
-const isList = () => sections.some((s) => s.id === at);
+const isList = () => at !== "tools" && sections.some((s) => s.id === at);
 const openMod = () => data.mods?.find((m) => `mod:${m.name}` === at);
 const covered = () => !!$("#over")?.childElementCount;
 
@@ -69,6 +70,8 @@ function groups() {
 function draw() {
   if (inMenu) return drawMenu();
   const mod = openMod(), run = at.startsWith("run:");
+  if (at === "tools") return drawTools();
+  tools.leave();
   if (!mod && !run && !isList()) at = "now";
   if (at === "now") pickTrouble();
   const app = $("#app"), kind = mod || run ? "mod" : "list";
@@ -80,6 +83,26 @@ function draw() {
   if (mod) drawMod(mod);
   else if (run) drawRun(at.slice(4));
   else drawList();
+}
+
+/** Раздел инструментов рисует себя сам и один раз: перерисовка окна его полей не касается. */
+function drawTools() {
+  const app = $("#app");
+  if (app && app.dataset.kind !== "tools") {
+    app.dataset.kind = "tools";
+    app.innerHTML = '<nav></nav><main class="mod-view"><section class="tools"></section></main>';
+    const section = $(".tools");
+    if (section) tools.listen(section);
+  }
+  put($("nav"), views.nav(data, at, data.mac ? "\u2318K" : "Ctrl K"));
+  const section = $(".tools"), id = tools.has(chosen.tools) ? chosen.tools : undefined;
+  if (section) tools.show(section, id, backLink(), { open: openTool, home: () => jump("tools"), toast, ask: (title, text, yes, run) => ask(title, text, yes, "danger", run) });
+}
+
+/** Инструмент из каталога или из другого инструмента: Назад вернет туда. @param {string} id */
+function openTool(id) {
+  trail.push(here());
+  go("tools", id);
 }
 
 /** Верхняя беда выбрана сразу. Пока данные собираются, выбор идет за худшей, потом обновление его не трогает. */
@@ -223,6 +246,7 @@ function hits() {
     const t = list.find((x) => x.from === from && x.ref === ref);
     return { icon: ic, level: t?.level, title, note: t && from === "sites" ? t.text : `${what}, ${t?.text ?? state}`, kind: "Найдено", does: `открыть карточку: ${what}`, text: `${title} ${t?.text ?? ""} ${more}`, go: [from, ref] };
   };
+  const local = tools.search(words).map((t) => /** @type {Hit} */ ({ icon: "tools", title: t.title, note: t.hint, kind: "Инструменты", does: "открыть инструмент", go: ["tools", t.id], near: Math.max(near(t.title, q), t.id === q ? 3 : 0) })).sort((a, b) => (b.near ?? 0) - (a.near ?? 0)).slice(0, 5);
   const own = ["sites", "servers", "ports"];
   const found = [
     ...(data.sites ?? []).map((s) => thing("sites", s.name, "globe", "сайт", s.name, (views.siteGroups[s.group] ?? "").toLowerCase(), views.troublesOf(s))),
@@ -234,7 +258,9 @@ function hits() {
   const runs = commandHits(), command = q.replace(/^tim\s+/, "").split(/\s+/)[0];
   // Набранное имя команды - явный выбор, оно выше похожих находок.
   const named = (data.commands ?? []).some((c) => c.name === command) && found[0]?.near !== 3;
-  return named ? [...runs, ...found] : [...found, ...runs];
+  // Названный инструмент выше похожих находок, но не выше команды с тем же именем.
+  if (local[0]?.near === 3 && !named && found[0]?.near !== 3) return [...local, ...found, ...runs];
+  return named ? [...runs, ...found, ...local] : [...found, ...local, ...runs];
 }
 
 /** @param {Hit} h */
@@ -310,7 +336,7 @@ function backLink() {
   while (trail.length && !alive(/** @type {Place} */ (trail.at(-1)))) trail.pop();
   const p = trail.at(-1);
   if (!p) return "";
-  const title = p.search ? p.search.query.trim() ? `Поиск: ${p.search.query.trim()}` : "Поиск" : sections.find((s) => s.id === p.at)?.title ?? data.mods?.find((m) => `mod:${m.name}` === p.at)?.title ?? p.at.slice(4).replace(" --fast", "");
+  const title = p.search ? p.search.query.trim() ? `Поиск: ${p.search.query.trim()}` : "Поиск" : p.at === "tools" ? tools.name(p.id) : sections.find((s) => s.id === p.at)?.title ?? data.mods?.find((m) => `mod:${m.name}` === p.at)?.title ?? p.at.slice(4).replace(" --fast", "");
   return `<button class="back" data-back title="Назад (Esc)">${icon("back")}<span class="cut">${esc(title)}</span></button>`;
 }
 
@@ -326,19 +352,20 @@ function back() {
   const input = /** @type {HTMLInputElement | null} */ ($("#filter")), scroll = $(".scroll");
   if (input) input.value = filter;
   if (scroll) scroll.scrollTop = p.scroll;
-  blur();
+  if (at !== "tools") blur();
   if (p.search) find(p.search.query, p.search.pick);
 }
 
 /** Переход из содержимого: Esc вернет сюда. @param {string} section @param {string} [id] @param {Place} [origin] */
 function follow(section, id, origin = here()) {
-  if (section !== origin.at || origin.search) trail.push(origin);
+  if (section !== origin.at || origin.search || (section === "tools" && id !== origin.id)) trail.push(origin);
   go(section, id);
 }
 
 /** Переход из меню слева, по цифре или от значка: возвращаться некуда. @param {string} section @param {string} [id] */
 function jump(section, id) {
   trail.length = 0;
+  if (section === "tools") chosen.tools = id;
   go(section, id);
 }
 
@@ -356,6 +383,7 @@ function go(section, id) {
   if (id) { chosen[at] = id; picked = true; }
   if (moved || id) filter = "";
   draw();
+  if (section === "tools") return;
   const input = /** @type {HTMLInputElement | null} */ ($("#filter")), scroll = $(".scroll");
   if (input) input.value = filter;
   if (moved && scroll) scroll.scrollTop = 0;
@@ -371,7 +399,7 @@ function blur() {
 
 /** WebKit по Tab обходит только поля ввода, поэтому обход свой; в окошке он не выходит наружу. @param {number} by */
 function tab(by) {
-  const list = [...document.querySelectorAll(`${covered() ? "#over" : "#app"} :is(button:not(:disabled), input, [tabindex="0"])`)].filter((x) => x.getClientRects().length);
+  const list = [...document.querySelectorAll(`${covered() ? "#over" : "#app"} :is(button:not(:disabled), input, textarea, select, [tabindex="0"])`)].filter((x) => x.getClientRects().length);
   const i = list.indexOf(/** @type {Element} */ (document.activeElement)), next = list[i < 0 ? (by > 0 ? 0 : list.length - 1) : (i + by + list.length) % list.length];
   root.classList.add("keys");
   if (next instanceof HTMLElement) next.focus();
@@ -469,9 +497,10 @@ document.addEventListener("input", (e) => {
   if (e.target.id === "filter") { filter = e.target.value; draw(); }
 });
 document.addEventListener("keydown", (e) => {
-  if (inMenu) return;
+  if (inMenu || e.defaultPrevented) return;
   const command = data.mac ? e.metaKey : e.ctrlKey, el = document.activeElement;
   const press = el instanceof HTMLElement && el.matches("a, .row, .tile") ? () => el.click() : undefined;
+  if (at === "tools" && !covered() && tools.key(e, command)) return;
   /** @type {Record<string, (() => unknown) | undefined>} */
   const keys = command
     ? { KeyK: () => search ? close() : find(), KeyF: () => $("#filter")?.focus(), KeyR: refresh, BracketLeft: () => covered() ? close() : back(), ...Object.fromEntries(sections.map((s, i) => [`Digit${i + 1}`, () => jump(s.id)])) }
@@ -482,11 +511,14 @@ document.addEventListener("keydown", (e) => {
 addEventListener("pointerdown", () => { held = true; root.classList.remove("keys"); });
 for (const name of ["pointerup", "pointercancel", "blur"]) addEventListener(name, release);
 document.addEventListener("dblclick", (e) => {
-  if (e.target instanceof Element && data.mac && e.target.closest("#bar, header") && !e.target.closest("button, input")) act("zoom");
+  if (e.target instanceof Element && data.mac && e.target.closest("#bar, header") && !e.target.closest("button, input, select")) act("zoom");
 });
 setInterval(redraw, 5000);
 setInterval(blink, 9000);
 setInterval(() => { if (at === "disk" && data.disk.busy || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
 
-window.tim = { pull, open, askRun, find: () => find(), go: jump, toast, result };
+// Файл, брошенный мимо инструмента, не должен открыться вместо страницы.
+for (const type of ["dragover", "drop"]) document.addEventListener(type, (e) => { if (e instanceof DragEvent && e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+
+window.tim = { wipe: tools.wipe, pull, open, askRun, find: () => find(), go: jump, toast, result };
 pull();

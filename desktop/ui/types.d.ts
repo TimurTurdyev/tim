@@ -49,11 +49,20 @@ export interface View {
   machine: { at: number; disk: number; diskFree: number; memFree: number };
 }
 
+/** Ответ инструмента, как его собирает kit. */
+export interface ToolSpan { t: string; on?: boolean }
+export interface ToolRow { k: string; a?: number; b?: number; l?: ToolSpan[]; r?: ToolSpan[]; skip?: number }
+export interface ToolResult {
+  text?: string; facts?: { key: string; value: string; level?: Level; group?: string }[]; table?: { head: string[]; rows: string[][]; all: number };
+  diff?: ToolRow[]; marks?: ToolSpan[]; page?: string; shots?: { title: string; width: number; height: number; size?: number; png: string }[];
+  notes?: { level: Level; text: string }[]; file?: { name: string; data?: string }; fault?: { text: string; line?: number; col?: number; offset: number; more?: boolean };
+}
+
 declare global {
   interface Window {
     tim?: {
       pull(): Promise<void>; open(section: string): Promise<void>; askRun(line: string): void; find(): void; go(section: string, id?: string): void;
-      toast(text: string): void; result(title: string, text: string): void;
+      toast(text: string): void; wipe(): void; result(title: string, text: string): void;
     };
   }
 }

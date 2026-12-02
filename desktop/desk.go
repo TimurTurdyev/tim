@@ -71,6 +71,7 @@ type desk struct {
 	app       *application.App
 	win, menu *application.WebviewWindow
 	tray      *application.SystemTray
+	tools     *desktopTools
 }
 
 func now() int64 { return time.Now().UnixMilli() }
@@ -100,6 +101,12 @@ func (a *desk) badge(s summary) {
 func (a *desk) call(fn string, args ...string) {
 	b, _ := json.Marshal(args)
 	a.win.ExecJS("window.tim?." + fn + "(..." + string(b) + ")")
+}
+
+func (a *desk) setClipboard(text string) { a.app.Clipboard.SetText(text) }
+
+func (a *desk) askPlace(name string) (string, error) {
+	return a.app.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(a.win).PromptForSingleSelection()
 }
 
 func (a *desk) say(text string)           { a.call("toast", text) }
@@ -217,7 +224,7 @@ func (a *desk) do(what string, args []string) {
 	case "stop":
 		a.stopPort(arg)
 	case "copy":
-		a.app.Clipboard.SetText(arg)
+		a.setClipboard(arg)
 		a.say("Скопировано")
 	case "browse":
 		if n := num(0); n > 0 {

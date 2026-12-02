@@ -61,12 +61,14 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", application.AssetFileServerFS(files))
 	a.api(mux)
+	a.tools = a.newTools()
+	a.tools.api(mux)
 
 	a.app = application.New(application.Options{
 		Name:           "tim",
 		Description:    "Что не так на Mac, сайтах и серверах",
 		Icon:           appIcon,
-		Assets:         application.AssetOptions{Handler: mux, DisableLogging: true},
+		Assets:         application.AssetOptions{Handler: guard(mux), DisableLogging: true},
 		OnShutdown:     runner.StopCaptures,
 		Linux:          application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "tim-desktop"},
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: appID, OnSecondInstanceLaunch: func(application.SecondInstanceData) { a.show("") }},
@@ -101,6 +103,10 @@ func (a *desk) windows() {
 	// Закрытое окно прячется: значок в строке меню и общая клавиша открывают его сразу.
 	for _, w := range []*application.WebviewWindow{a.win, a.menu} {
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+			if w == a.win {
+				w.ExecJS("window.tim?.wipe()")
+				a.tools.halt("")
+			}
 			w.Hide()
 			e.Cancel()
 		})
