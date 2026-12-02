@@ -48,7 +48,7 @@ export function show(main, id, back, by) {
   root = main;
   shown = key;
   const tool = tools.find((t) => t.id === id);
-  if (tool) mount(tool, back);
+  if (tool) mount(tool);
   else catalogue(back);
 }
 
@@ -89,23 +89,23 @@ async function send(path, head, file = new Uint8Array()) {
   return (await fetch(path, { method: "POST", body, cache: "no-store" })).json();
 }
 
-const promise = (/** @type {string} */ when) => `<span class="local">${icon("lock")}<b>Локально</b></span><span class="cut">${when}</span>`;
+const promise = (/** @type {string} */ when) => `<span class="local">${icon("lock")}<b>Обработка на этом устройстве</b></span><span class="cut">${when}</span>`;
 
 /** @param {string} back */
 function catalogue(back) {
   if (!root) return;
   root.innerHTML = `<header><span id="t-back">${back}</span><h1>Инструменты</h1><span class="grow"></span><input id="t-find" placeholder="Найти инструмент" spellcheck="false" autocomplete="off"></header>
     <div class="t-home"><label class="t-drop"><textarea id="t-paste" class="mono" placeholder="Вставь данные, подскажу подходящий инструмент" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea><div id="t-guess"></div></label><div id="t-list"></div></div>
-    <footer>${promise("Данные не покидают эту машину. Вставка сотрется, когда уйдешь отсюда или закроешь окно")}</footer>`;
+    <footer>${promise("Вставка сотрется, когда уйдешь отсюда или закроешь окно")}</footer>`;
   list();
 }
 
 function list() {
   const words = (field("#t-find")?.value ?? "").toLowerCase().split(/\s+/).filter(Boolean), found = tools.filter((t) => fits(t, words)), box = $("#t-list");
   if (!box) return;
-  box.innerHTML = groups.map((g, i) => {
+  box.innerHTML = groups.map(([g, ic], i) => {
     const part = found.filter((t) => t.group === i);
-    return part.length ? `<div class="t-group"><h2>${g}</h2>${part.map((t) => `<a role="button" tabindex="0" data-open="${t.id}"><b>${esc(t.title)}</b><span class="dim cut">${esc(t.hint)}</span></a>`).join("")}</div>` : "";
+    return part.length ? `<div class="t-group"><h2>${icon(ic)}${g}</h2>${part.map((t) => `<a role="button" tabindex="0" data-open="${t.id}"><b>${esc(t.title)}</b><span class="dim cut">${esc(t.hint)}</span></a>`).join("")}</div>` : "";
   }).join("") || '<div class="empty">Такого инструмента нет</div>';
 }
 
@@ -122,8 +122,8 @@ function knob(k) {
 /** @param {Tool} tool */
 const start = (tool) => Object.fromEntries(tool.knobs.map((k) => [k.id, k.def ?? k.of?.[0]?.[0] ?? (k.on ? "on" : "")]));
 
-/** @param {Tool} tool @param {string} back */
-function mount(tool, back) {
+/** @param {Tool} tool */
+function mount(tool) {
   if (!root) return;
   open = { tool, opts: start(tool), file: null, busy: "", again: false, result: null, urls: [], took: 0 };
   /** @param {string} id @param {string} title @param {string} hold @param {boolean} [line] */
@@ -131,10 +131,10 @@ function mount(tool, back) {
     ? `<input id="${id}" class="mono" placeholder="${esc(hold)}" aria-label="${title}" spellcheck="false" autocomplete="off" autocapitalize="off">`
     : `<textarea id="${id}" class="mono" placeholder="${esc(hold)}" aria-label="${title}" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="${tool.view === "diff" ? "off" : "soft"}"></textarea>`}</div>`;
   const second = tool.more ? box("t-more", tool.more, tool.moreHold ?? "", tool.line) : "", first = tool.input ? box("t-text", tool.input, tool.hold ?? "") : "";
-  root.innerHTML = `<header><span id="t-back">${back}</span><h1 class="cut">${esc(tool.title)}</h1><span class="grow dim cut">${esc(tool.hint)}</span>${tool.view === "make" ? "" : '<button data-t="sample">Пример</button><button data-t="wipe">Очистить</button>'}</header>
+  root.innerHTML = `<header><button class="back" data-t="home" title="Все инструменты" aria-label="Все инструменты">${icon("back")}<span class="lbl">Инструменты</span></button><h1 class="cut">${esc(tool.title)}</h1><span class="grow dim cut">${esc(tool.hint)}</span>${tool.view === "make" ? "" : '<button data-t="sample">Пример</button><button data-t="wipe">Очистить</button>'}</header>
     ${tool.knobs.length ? `<div class="knobs">${tool.knobs.map(knob).join("")}</div>` : ""}
-    <div class="work ${tool.view} ${tool.line ? "lined" : ""}">${tool.view === "image" ? "" : `<div class="ins">${tool.line ? second + first : first + second}</div>`}<div class="pane out"><div class="cap" id="t-cap"></div><div id="t-out"></div></div></div>
-    <footer>${promise("Данные сотрутся, когда закроешь инструмент или окно")}<span class="grow"></span><span id="t-state"></span></footer>${tool.file ? `<input type="file" id="t-file" accept="${tool.file}" hidden>` : ""}`;
+    <div class="work ${tool.view} ${tool.line ? "lined" : ""}">${tool.input ? `<div class="ins">${tool.line ? second + first : first + second}</div>` : ""}<div class="pane out"><div class="cap" id="t-cap"></div><div id="t-out"></div></div></div>
+    <footer>${promise("Сотрется при закрытии инструмента или окна, кроме скопированного")}<span class="grow"></span><span id="t-state"></span></footer>${tool.file ? `<input type="file" id="t-file" accept="${tool.file}" hidden>` : ""}`;
   adapt();
   const got = pending, input = field("#t-text");
   pending = null;
@@ -153,6 +153,8 @@ function adapt() {
   for (const k of tool.knobs) $(`[data-for="${k.id}"]`)?.toggleAttribute("hidden", !!k.when && !k.when.slice(1).includes(opts[k.when[0]] ?? ""));
   const need = tool.needs?.[opts.mode ?? ""];
   root.querySelector(".work")?.classList.toggle("filed", need === "file");
+  const pick = /** @type {HTMLInputElement | null} */ ($("#t-file"));
+  if (pick) pick.accept = tool.id === "b64image" && opts.mode === "off" ? "text/plain,.txt" : tool.file ?? "";
   $("[data-t=pick]")?.toggleAttribute("hidden", need === "text");
   $("#t-text")?.toggleAttribute("hidden", need === "file");
   if (tool.id === "jwt") {
@@ -161,6 +163,10 @@ function adapt() {
     if (caps[1]) caps[1].textContent = make ? "Ключ подписи" : "Ключ для проверки подписи";
     field("#t-text")?.setAttribute("placeholder", make ? '{"sub": "demo"}' : "Вставь JWT");
     field("#t-more")?.setAttribute("placeholder", make ? "Секрет или закрытый ключ PEM" : "Секрет или открытый ключ PEM. Без ключа токен только читается");
+  }
+  if (tool.id === "b64image") {
+    const cap = root.querySelector(".ins h2");
+    if (cap) cap.textContent = opts.mode === "off" ? "Base64 или data:" : "Картинка";
   }
   chosen();
 }
@@ -239,8 +245,8 @@ function render(r) {
   const plain = body && !!text && !r.table && !r.page && !r.diff && !r.marks;
   const next = plain ? tools.filter((t) => t.input && t.id !== tool.id) : [], likely = plain ? guess(text).filter((x) => x !== tool.id) : [];
   next.sort((a, b) => Number(likely.includes(b.id)) - Number(likely.includes(a.id)));
-  cap.innerHTML = `<h2>${tool.view === "diff" ? "Изменения" : "Результат"}</h2>${tool.view === "diff" && body ? (r.facts ?? []).map((f) => `<span class="dim">${f.key.toLowerCase()} <b>${f.value}</b></span>`).join("") : ""}<span class="grow"></span>` + (body ? `${plain && text.split("\n", 13).length > 12 ? '<input id="t-in" placeholder="Найти" aria-label="Найти в результате" spellcheck="false" autocomplete="off"><span id="t-hits" class="dim"></span>' : ""}
-    ${tool.view === "make" ? '<button data-t="again">Другие</button>' : ""}${tool.swap && text && open.opts.mode !== "parse" ? `<button data-t="swap" class="only" title="Обратно: результат станет вводом" aria-label="Обратно: результат станет вводом">${icon("swap")}</button>` : ""}${next.length ? `<select data-next aria-label="Открыть результат в другом инструменте"><option value="">Открыть в...</option>${next.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join("")}</select>` : ""}
+  cap.innerHTML = `<h2>${tool.view === "diff" ? "Изменения" : "Результат"}</h2>${tool.view === "image" && open.file ? `<span class="dim cut">${esc(open.file.name)}</span><button data-t="pick">Другой файл</button>` : ""}${tool.view === "diff" && body ? (r.facts ?? []).map((f) => `<span class="dim">${f.key.toLowerCase()} <b>${f.value}</b></span>`).join("") : ""}<span class="grow"></span>` + (body ? `${plain && text.split("\n", 13).length > 12 ? '<input id="t-in" placeholder="Найти" aria-label="Найти в результате" spellcheck="false" autocomplete="off"><span id="t-hits" class="dim"></span>' : ""}
+    ${tool.view === "make" ? '<button data-t="again">Другие</button>' : ""}${tool.swap && text && open.opts.mode !== "parse" ? `<button data-t="swap" class="only" title="Обратно: результат станет вводом" aria-label="Обратно: результат станет вводом">${icon("swap")}</button>` : ""}${next.length ? `<select data-next title="Открыть результат в другом инструменте" aria-label="Открыть результат в другом инструменте"><option value="">Дальше</option>${next.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join("")}</select>` : ""}
     ${r.file ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}<span class="lbl">Сохранить</span></button>` : ""}${text ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
   out.replaceChildren(outcome(tool, open.opts, r, open.urls));
   paintWarn(root);
@@ -363,6 +369,7 @@ async function copy(text) {
 /** @type {Record<string, (el: HTMLElement) => unknown>} */
 const does = {
   sample: () => filled() ? host.ask("Заменить данные примером?", "Введенное в этот инструмент сотрется.", "Заменить", sample) : sample(),
+  home: () => host.home(),
   wipe: () => wipe(),
   pick: () => $("#t-file")?.click(),
   unpick: () => { if (open) open.file = null; adapt(); run(0); },
@@ -374,6 +381,7 @@ const does = {
   swap: () => {
     const input = field("#t-text"), way = open?.tool.swap, r = open?.result?.text;
     if (!input || !way || !open || r === undefined) return;
+    if (r.length > 1 << 20 && new Blob([r]).size > 2 << 20) return host.toast("Больше 2 МБ в поле не войдет: сохрани файлом и выбери его здесь");
     const back = open.opts.mode === way[0] ? way[1] : way[0];
     open.file = null;
     input.value = r;
@@ -421,7 +429,13 @@ export function listen(main) {
   main.addEventListener("change", (e) => {
     const el = e.target;
     if (el instanceof HTMLInputElement && el.type === "file") { take(el.files?.[0]); el.value = ""; }
-    if (el instanceof HTMLSelectElement && "next" in el.dataset && el.value) { pending = { text: open?.result?.text ?? "" }; host.open(el.value); }
+    if (el instanceof HTMLSelectElement && "next" in el.dataset && el.value) {
+      const text = open?.result?.text ?? "", to = el.value;
+      el.value = "";
+      if (text.length > 1 << 20 && new Blob([text]).size > 2 << 20) return host.toast("Больше 2 МБ в поле не войдет: сохрани файлом");
+      pending = { text };
+      host.open(to);
+    }
   });
   main.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLElement && e.target.id === "t-in" && e.code === "Enter") { e.preventDefault(); seek(e.shiftKey ? -1 : 1); }

@@ -49,6 +49,15 @@ func (t *desktopTools) api(mux *http.ServeMux) {
 		answer(w, saved{})
 	})
 	mux.HandleFunc("POST /api/tool/save", t.save)
+	mux.HandleFunc("POST /api/tool/sample", func(w http.ResponseWriter, r *http.Request) {
+		var q kit.Request
+		if _, err := open(w, r, &q); err != nil {
+			answer(w, kit.Result{})
+			return
+		}
+		text, _ := kit.Sample(q.Tool)
+		answer(w, kit.Result{Text: text})
+	})
 }
 
 // halt останавливает одну операцию, а с пустым id - все.
@@ -72,7 +81,9 @@ func (t *desktopTools) run(w http.ResponseWriter, r *http.Request) {
 		answer(w, kit.Result{Fault: &kit.Fault{Text: err.Error(), Offset: -1}})
 		return
 	}
-	q.File = file
+	if len(file) > 0 {
+		q.File = file
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	t.mu.Lock()

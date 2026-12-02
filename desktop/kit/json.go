@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+var errLarge = errors.New("результат больше 32 МБ: выбери меньший отступ или меньше данных")
+
 // value: узел JSON с исходной записью: числа и строки не переписываются, порядок ключей сохраняется.
 type value struct {
 	kind byte // { [ " 0 t f n
@@ -212,6 +214,34 @@ func (v *value) text(indent string) string {
 	return b.String()
 }
 
+// length: сколько займет запись. Считается заранее: отступы раздувают вложенный документ в сотни раз.
+func (v *value) length(indent string, level int) int {
+	if v.kind != '{' && v.kind != '[' {
+		return len(v.raw)
+	}
+	if len(v.kids) == 0 {
+		return 2
+	}
+	n, line := 1+len(v.kids), 0 // скобки и запятые
+	if indent != "" {
+		line = 1
+	}
+	for i, k := range v.kids {
+		n += line*(1+len(indent)*(level+1)) + k.length(indent, level+1)
+		if v.kind == '{' {
+			n += len(v.keys[i].raw) + 1 + line
+		}
+	}
+	return n + line*(1+len(indent)*level)
+}
+
+func (v *value) pretty(indent string) (string, error) {
+	if v.length(indent, 0) > maxOut {
+		return "", errLarge
+	}
+	return v.text(indent), nil
+}
+
 func (v *value) count() int {
 	n := 1
 	for _, k := range v.kids {
@@ -247,9 +277,9 @@ func formatJSON(_ context.Context, q Request) (Result, error) {
 	if q.on("sort") {
 		v.sort()
 	}
-	out := v.text(indentOf(q))
-	if len(out) > maxOut {
-		return Result{}, errors.New("результат больше 32 МБ")
+	out, err := v.pretty(indentOf(q))
+	if err != nil {
+		return Result{}, err
 	}
 	what := map[byte]string{'{': "объект", '[': "массив"}[v.kind]
 	if what == "" {

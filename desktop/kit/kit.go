@@ -22,7 +22,14 @@ const (
 )
 
 var tools = map[string]func(context.Context, Request) (Result, error){
-	"json": formatJSON, "diff": compareTexts, "image": convertImage, "markdown": markdown,
+	"json": formatJSON, "sql": formatSQL, "xml": formatXML,
+	"time": explainTime, "cron": explainCron, "table": tableJSON, "yaml": jsonYAML, "number": convertNumber,
+	"diff": compareTexts, "lists": compareLists, "text": changeText, "escape": escapeText, "markdown": markdown,
+	"base64": convertBase64, "b64image": convertImageText, "jwt": handleJWT, "url": handleURL, "html": convertHTML,
+	"gzip": handleGzip, "qr": handleQR, "cert": readCertificate,
+	"hash": sumHash, "password": makePasswords, "uuid": makeUUIDs, "lorem": makeText,
+	"jsonpath": selectJSON, "regex": matchRegex, "xsd": checkSchema,
+	"image": convertImage, "vision": simulateVision,
 }
 
 // slots: библиотека без отмены дорабатывает в фоне, поэтому одновременно таких не больше трех.
@@ -200,6 +207,8 @@ func (q Request) on(key string) bool { return q.Opt[key] == "on" }
 func note(level, format string, args ...any) Note {
 	return Note{level, fmt.Sprintf(format, args...)}
 }
+
+func itoa(n int) string { return strconv.Itoa(n) }
 
 // plural: 1 строка, 2 строки, 5 строк.
 func plural(n int, one, few, many string) string {
