@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"html"
@@ -60,11 +61,20 @@ type brakeError struct{ error }
 
 func (*brake) Trigger() []byte { return []byte("[*_~") }
 
-func (b *brake) Parse(parent ast.Node, _ text.Reader, _ parser.Context) ast.Node {
+func (b *brake) Parse(parent ast.Node, block text.Reader, _ parser.Context) ast.Node {
 	if b.block != parent {
 		b.block, b.marks = parent, 0
+		// Каждая скобка просматривает абзац до конца, поэтому отказать надо до первой.
+		if parent.Type() == ast.TypeBlock {
+			for _, line := range parent.Lines().Sliced(0, parent.Lines().Len()) {
+				for _, c := range line.Value(block.Source()) {
+					if bytes.IndexByte(b.Trigger(), c) >= 0 {
+						b.marks++
+					}
+				}
+			}
+		}
 	}
-	b.marks++
 	if b.ctx.Err() != nil {
 		panic(brakeError{stopped(b.ctx)})
 	}

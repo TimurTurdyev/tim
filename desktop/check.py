@@ -2,7 +2,7 @@
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
 модами и пробным процессом. Снимки - build/shots. Запуск: make check, один раздел инструментов - check.py --tools."""
 import check_tools
-import base64, datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
+import base64, contextlib, datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 SHOTS = HERE / "build/shots"
@@ -527,9 +527,20 @@ def scenario(home, probe, twin, mark):
 window = None
 
 
+@contextlib.contextmanager
+def scratch():
+    tmp = tempfile.TemporaryDirectory()
+    try:
+        yield tmp.name
+    finally:
+        # Гаснущее окно еще может дописывать файлы; ignore_cleanup_errors есть только с Python 3.10.
+        with contextlib.suppress(OSError):
+            tmp.cleanup()
+
+
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    with scratch() as tmp:
         home = pathlib.Path(tmp).resolve()
         for d in ("bin", ".ssh", ".config/tim/commands", ".local/state/tim/checks", "Dev/shop"):
             (home / d).mkdir(parents=True)
