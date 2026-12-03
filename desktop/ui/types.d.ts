@@ -55,7 +55,7 @@ export interface ToolRow { k: string; a?: number; b?: number; l?: ToolSpan[]; r?
 export interface ToolResult {
   text?: string; facts?: { key: string; value: string; level?: Level; group?: string }[]; table?: { head: string[]; rows: string[][]; all: number };
   diff?: ToolRow[]; marks?: ToolSpan[]; page?: string; shots?: { title: string; width: number; height: number; size?: number; png: string }[];
-  notes?: { level: Level; text: string }[]; file?: { name: string; data?: string }; fault?: { text: string; line?: number; col?: number; offset: number; more?: boolean };
+  notes?: { level: Level; text: string }[]; file?: { name: string; data?: string }; partial?: boolean; fault?: { text: string; line?: number; col?: number; offset: number; more?: boolean };
 }
 
 declare global {

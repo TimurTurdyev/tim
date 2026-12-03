@@ -1,7 +1,6 @@
 package kit
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"html"
@@ -75,6 +74,17 @@ func (b *brake) Parse(parent ast.Node, _ text.Reader, _ parser.Context) ast.Node
 	return nil
 }
 
+// wall прерывает сборку: библиотека об ошибке записи узнает только в конце.
+type wall struct{ capped }
+
+func (w *wall) Write(p []byte) (int, error) {
+	n, err := w.capped.Write(p)
+	if err != nil {
+		panic(brakeError{err})
+	}
+	return n, nil
+}
+
 func markdown(ctx context.Context, q Request) (r Result, err error) {
 	defer func() {
 		e := recover()
@@ -89,7 +99,7 @@ func markdown(ctx context.Context, q Request) (r Result, err error) {
 	if strings.TrimSpace(q.Text) == "" {
 		return Result{}, errors.New("пусто: нужен текст Markdown")
 	}
-	var page, plain bytes.Buffer
+	page, plain := wall{capped{ctx: ctx}}, wall{capped{ctx: ctx}}
 	kinds := goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList)
 	stop := goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(&brake{ctx: ctx}, 1)))
 	safe := goldmark.New(kinds, stop, goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(quiet{}, 1))))
@@ -99,7 +109,13 @@ func markdown(ctx context.Context, q Request) (r Result, err error) {
 	if err := goldmark.New(kinds, stop).Convert([]byte(q.Text), &plain); err != nil {
 		return Result{}, errors.New("Markdown не разобрать")
 	}
-	r = Result{Page: page.String(), Text: plain.String(), File: &File{Name: "page.html"}}
+	if page.Len()+plain.Len() > maxOut {
+		return Result{}, errLarge
+	}
+	r = Result{Text: plain.String(), File: &File{Name: "page.html"}}
+	if q.Opt["show"] != "html" {
+		r.Page = page.String()
+	}
 	if strings.Contains(r.Text, "<!-- raw HTML omitted -->") {
 		r.Notes = append(r.Notes, note("info", "HTML внутри Markdown пропущен"))
 	}

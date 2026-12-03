@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -16,49 +15,138 @@ import (
 
 const maxPathDoc = 1 << 20
 
-func (v *value) plain() any {
+// twig: узел документа рядом с его видом для библиотеки. Обход свой: библиотека перебирает ключи объекта
+// в случайном порядке, а порядок и повторы выборки - часть ответа.
+type twig struct {
+	src  *value
+	raw  any
+	keys map[string]int
+	kids []*twig
+}
+
+func grow(v *value) *twig {
+	t := &twig{src: v}
 	switch v.kind {
 	case '{':
-		m := map[string]any{}
+		last := map[string]int{} // повтор ключа: действует последнее значение
 		for i, k := range v.keys {
-			m[k.str()] = v.kids[i].plain()
+			last[k.str()] = i
 		}
-		return m
+		m := make(map[string]any, len(last))
+		t.keys = make(map[string]int, len(last))
+		for i, k := range v.keys {
+			name := k.str()
+			if last[name] != i {
+				continue
+			}
+			kid := grow(v.kids[i])
+			m[name], t.keys[name], t.kids = kid.raw, len(t.kids), append(t.kids, kid)
+		}
+		t.raw = m
 	case '[':
 		list := make([]any, len(v.kids))
 		for i, k := range v.kids {
-			list[i] = k.plain()
+			kid := grow(k)
+			list[i], t.kids = kid.raw, append(t.kids, kid)
 		}
-		return list
+		t.raw = list
 	case '"':
-		return v.str()
+		t.raw = v.str()
 	case '0':
-		return json.Number(v.raw)
+		t.raw = json.Number(v.raw)
 	case 'n':
-		return nil
+	default:
+		t.raw = v.kind == 't'
 	}
-	return v.kind == 't'
+	return t
 }
 
-func (v *value) find(p spec.NormalizedPath) *value {
-	for _, step := range p {
-		switch s := step.(type) {
-		case spec.Index:
-			v = v.kids[int(s)]
-		case spec.Name:
-			next := (*value)(nil)
-			for i, k := range v.keys {
-				if k.str() == string(s) {
-					next = v.kids[i] // повтор ключа: действует последнее значение
+func (t *twig) pick(s spec.Selector, root any, add func(*twig) error) error {
+	n := len(t.kids)
+	switch s := s.(type) {
+	case spec.Name:
+		if i, ok := t.keys[string(s)]; ok {
+			return add(t.kids[i])
+		}
+	case spec.Index:
+		i := int(s)
+		if i < 0 {
+			i += n
+		}
+		if t.src.kind == '[' && i >= 0 && i < n {
+			return add(t.kids[i])
+		}
+	case spec.SliceSelector:
+		if t.src.kind != '[' {
+			return nil
+		}
+		low, high := s.Bounds(n)
+		i := low
+		if s.Step() < 0 {
+			i = high
+		}
+		for ; s.Step() > 0 && i < high || s.Step() < 0 && i > low; i += s.Step() {
+			if err := add(t.kids[i]); err != nil {
+				return err
+			}
+		}
+	case spec.WildcardSelector, *spec.FilterSelector:
+		f, _ := s.(*spec.FilterSelector)
+		for _, k := range t.kids {
+			if f != nil && !f.Eval(k.raw, root) {
+				continue
+			}
+			if err := add(k); err != nil {
+				return err
+			}
+		}
+	default:
+		return errors.New("такой выбор не поддержан")
+	}
+	return nil
+}
+
+func (t *twig) walk(ctx context.Context, path *spec.PathQuery) ([]*twig, error) {
+	now := []*twig{t}
+	for _, part := range path.Segments() {
+		var next []*twig
+		add := func(k *twig) error {
+			if len(next) >= maxNodes {
+				return errLarge
+			}
+			next = append(next, k)
+			return nil
+		}
+		var visit func(k *twig) error
+		visit = func(k *twig) error {
+			if ctx.Err() != nil {
+				return stopped(ctx)
+			}
+			for _, s := range part.Selectors() {
+				if err := k.pick(s, t.raw, add); err != nil {
+					return err
 				}
 			}
-			v = next
+			if part.IsDescendant() {
+				for _, kid := range k.kids {
+					if err := visit(kid); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		}
+		for _, k := range now {
+			if err := visit(k); err != nil {
+				return nil, err
+			}
+		}
+		now = next
 	}
-	return v
+	return now, nil
 }
 
-func selectJSON(_ context.Context, q Request) (Result, error) {
+func selectJSON(ctx context.Context, q Request) (Result, error) {
 	if len(q.Text) > maxPathDoc {
 		return Result{}, errors.New("для JSONPath документ до 1 МБ")
 	}
@@ -83,15 +171,14 @@ func selectJSON(_ context.Context, q Request) (Result, error) {
 		}
 		return Result{}, f
 	}
-	found := path.SelectLocated(v.plain())
-	hits := make([]*value, 0, len(found))
-	for _, n := range found {
-		if x := v.find(n.Path); x != nil {
-			hits = append(hits, x)
-		}
+	found, err := grow(v).walk(ctx, path.Query())
+	if err != nil {
+		return Result{}, err
 	}
-	slices.SortStableFunc(hits, func(a, b *value) int { return a.at - b.at })
-	hits = slices.Compact(hits)
+	hits := make([]*value, len(found))
+	for i, t := range found {
+		hits[i] = t.src
+	}
 	all := &value{kind: '[', kids: hits}
 	out, err := all.pretty(indentOf(q))
 	if err != nil {

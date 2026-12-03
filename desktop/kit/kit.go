@@ -54,7 +54,9 @@ type Result struct {
 	Shots []Picture `json:"shots,omitempty"`
 	Notes []Note    `json:"notes,omitempty"`
 	File  *File     `json:"file,omitempty"`
-	Fault *Fault    `json:"fault,omitempty"`
+	// Partial: Text - только показ, настоящий результат в File.
+	Partial bool   `json:"partial,omitempty"`
+	Fault   *Fault `json:"fault,omitempty"`
 }
 
 type Fact struct {

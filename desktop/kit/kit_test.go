@@ -90,6 +90,22 @@ func TestMarkdownStops(t *testing.T) {
 	}
 }
 
+func TestSmallInputBigOutput(t *testing.T) {
+	links := "[x]: " + strings.Repeat("a", 35_000) + "\n\n" + strings.Repeat("[x] ", 1000)
+	wide := "[" + strings.Repeat("{},", 3000) + "[1" + strings.Repeat(",1", 999) + "]]"
+	for tool, text := range map[string]string{"markdown": links, "table": wide} {
+		if r := do(t, tool, text, ""); r.Fault == nil {
+			t.Errorf("%s: принято, вышло %d байт", tool, len(r.Text)+len(r.Page))
+		}
+	}
+	if r := do(t, "table", "[{},[]]", ""); r.Fault == nil {
+		t.Error("пустая таблица без ошибки")
+	}
+	if r := do(t, "base64", "AA==", "", "mode", "off"); !r.Partial || !bytes.Equal(r.File.Data, []byte{0}) {
+		t.Errorf("двоичные данные выданы за текст: %+v", r)
+	}
+}
+
 func TestOutputIsBounded(t *testing.T) {
 	deep := strings.Repeat("[", 120) + "0" + strings.Repeat(",0", 1_000_000) + strings.Repeat("]", 120)
 	sql := "select " + strings.Repeat("(select ", 120) + "0" + strings.Repeat(",0", 1_000_000) + strings.Repeat(")", 120)
@@ -312,7 +328,8 @@ func TestJWT(t *testing.T) {
 
 func TestPath(t *testing.T) {
 	doc := `{"z":[{"n":90071992547409931,"q":2},{"n":1.10,"q":1}],"a":{"n":"x"}}`
-	for expr, want := range map[string]string{"$.z[*].n": `[90071992547409931,1.10]`, "$..n": `[90071992547409931,1.10,"x"]`, "$.z[?@.q > 1].q": `[2]`, "$.нет": `[]`, "$['a']['n']": `["x"]`} {
+	for expr, want := range map[string]string{"$.z[*].n": `[90071992547409931,1.10]`, "$..n": `[90071992547409931,1.10,"x"]`, "$.z[?@.q > 1].q": `[2]`, "$.нет": `[]`, "$['a']['n']": `["x"]`,
+		"$.z[::-1].q": `[1,2]`, "$.z[1,0,1].q": `[1,2,1]`, "$.*": `[[{"n":90071992547409931,"q":2},{"n":1.10,"q":1}],{"n":"x"}]`, "$.z[-1:].q": `[1]`} {
 		if r := good(t, do(t, "jsonpath", doc, expr, "indent", "none")); r.Text != want {
 			t.Errorf("%s: %s", expr, r.Text)
 		}

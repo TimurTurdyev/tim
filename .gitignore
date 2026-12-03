@@ -2,3 +2,4 @@
 /dist/
 /man/
 /desktop/build/
+__pycache__/

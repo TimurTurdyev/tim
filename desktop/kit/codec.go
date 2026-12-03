@@ -29,7 +29,7 @@ func bytesResult(b []byte, name string) Result {
 	if utf8.Valid(b) && bytes.IndexByte(b, 0) < 0 {
 		return Result{Text: string(b), File: &File{Name: name + ".txt"}}
 	}
-	return Result{File: &File{Name: name + ".bin", Data: b}, Text: hex.Dump(b[:min(len(b), 512)]),
+	return Result{File: &File{Name: name + ".bin", Data: b}, Text: hex.Dump(b[:min(len(b), 512)]), Partial: true,
 		Notes: []Note{note("warn", "Внутри не текст, а %d байт данных: показано начало, целиком - в файле", len(b))}}
 }
 
@@ -216,6 +216,9 @@ func handleGzip(_ context.Context, q Request) (Result, error) {
 	}
 	if in == nil || len(in) > 0 && in[0] != 0x1f { // в файле может лежать и Base64
 		b, err := decode64(q.Text + string(in))
+		if err != nil && in != nil {
+			return Result{}, errors.New("в файле не GZIP и не Base64 от него")
+		}
 		if err != nil {
 			return Result{}, err
 		}
@@ -238,7 +241,7 @@ func handleGzip(_ context.Context, q Request) (Result, error) {
 	}
 	r.Facts = weights(len(in), len(out))
 	if len(r.Text) > MaxText {
-		r.File.Data = out
+		r.File.Data, r.Partial = out, true
 		r.Text = strings.ToValidUTF8(r.Text[:MaxText], "")
 		r.Notes = append(r.Notes, note("warn", "Показаны первые 2 МБ, целиком - в файле"))
 	}

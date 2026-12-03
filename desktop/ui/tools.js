@@ -245,13 +245,13 @@ function render(r) {
   open.urls = [];
   open.result = r;
   const { tool } = open, body = !!r && !r.fault, text = body ? r.text ?? "" : "";
-  const plain = body && !!text && !r.table && !r.page && !r.diff && !r.marks;
+  const whole = !r?.partial, plain = body && !!text && whole && !r.table && !r.page && !r.diff && !r.marks;
   const next = plain ? tools.filter((t) => t.input && t.id !== tool.id) : [], likely = plain ? guess(text).filter((x) => x !== tool.id) : [];
   next.sort((a, b) => Number(likely.includes(b.id)) - Number(likely.includes(a.id)));
   const at = document.activeElement, held = at instanceof HTMLElement && cap.contains(at) ? at.id ? `#${at.id}` : at.dataset.t ? `[data-t="${at.dataset.t}"]` : "select" : "", query = field("#t-in")?.value ?? "";
   cap.innerHTML = `<h2>${tool.view === "diff" ? "Изменения" : "Результат"}</h2>${tool.view === "image" && open.file ? `<span class="dim cut">${esc(open.file.name)}</span><button data-t="pick">Другой файл</button>` : ""}${tool.view === "diff" && body ? (r.facts ?? []).map((f) => `<span class="dim">${f.key.toLowerCase()} <b>${f.value}</b></span>`).join("") : ""}<span class="grow"></span>` + (body ? `${plain && text.split("\n", 13).length > 12 ? '<input id="t-in" placeholder="Найти" aria-label="Найти в результате" spellcheck="false" autocomplete="off"><span id="t-hits" class="dim"></span>' : ""}
     ${tool.view === "make" ? '<button data-t="again">Другие</button>' : ""}${tool.swap && text && open.opts.mode !== "parse" ? `<button data-t="swap" class="only" title="Обратно: результат станет вводом" aria-label="Обратно: результат станет вводом">${icon("swap")}</button>` : ""}${next.length ? `<select data-next title="Открыть результат в другом инструменте" aria-label="Открыть результат в другом инструменте"><option value="">Дальше</option>${next.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join("")}</select>` : ""}
-    ${r.file ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}<span class="lbl">Сохранить</span></button>` : ""}${text ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
+    ${r.file ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}<span class="lbl">Сохранить</span></button>` : ""}${text && whole ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
   out.replaceChildren(outcome(tool, open.opts, r, open.urls));
   paintWarn(root);
   const find = field("#t-in");
@@ -388,8 +388,14 @@ const does = {
   swap: () => {
     const input = field("#t-text"), way = open?.tool.swap, r = open?.result?.text;
     if (!input || !way || !open || r === undefined) return;
+    const data = open.result?.partial && open.result.file?.data, back = open.opts.mode === way[0] ? way[1] : way[0];
+    if (data) {
+      open.file = new File([unpack(data)], open.result?.file?.name ?? "data.bin");
+      input.value = "";
+      set("mode", back);
+      return run(0);
+    }
     if (r.length > 1 << 20 && new Blob([r]).size > 2 << 20) return host.toast("Больше 2 МБ в поле не войдет: сохрани файлом и выбери его здесь");
-    const back = open.opts.mode === way[0] ? way[1] : way[0];
     open.file = null;
     input.value = r;
     set("mode", back);
@@ -410,6 +416,13 @@ const does = {
   kind: (el) => { set("kind", el.dataset.kind ?? ""); run(0); },
 };
 
+/** Открывает инструмент из каталога и несет в него вставку. @param {string} id */
+function choose(id) {
+  const got = field("#t-paste")?.value;
+  if (got) pending = { text: got };
+  host.open(id);
+}
+
 /** Раздел сам ведет свои события: до общего обработчика окна доходит только возврат. @param {HTMLElement} main */
 export function listen(main) {
   main.addEventListener("click", (e) => {
@@ -418,9 +431,7 @@ export function listen(main) {
     e.stopPropagation();
     if (!(el instanceof HTMLElement)) return;
     if (el.dataset.open) {
-      const got = field("#t-paste")?.value;
-      if (got) pending = { text: got };
-      host.open(el.dataset.open);
+      choose(el.dataset.open);
     } else does[el.dataset.t ?? ""]?.(el);
   });
   main.addEventListener("input", (e) => {
@@ -490,6 +501,6 @@ export function key(e, command) {
     }
     return true;
   }
-  if (el?.id === "t-find" && e.code === "Enter") { const one = $("#t-list [data-open]"); if (one) host.open(one.dataset.open ?? ""); return true; }
+  if (el?.id === "t-find" && e.code === "Enter") { const one = $("#t-list [data-open]"); if (one) choose(one.dataset.open ?? ""); return true; }
   return false;
 }

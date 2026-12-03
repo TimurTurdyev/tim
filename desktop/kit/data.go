@@ -16,7 +16,8 @@ import (
 
 const (
 	maxNodes = 2_000_000 // ссылки YAML раскрываются, поэтому маленький документ бывает огромным
-	maxTable = 500       // строк таблицы на экране
+	maxCells = 2_000_000
+	maxTable = 500 // строк таблицы на экране
 )
 
 var (
@@ -60,7 +61,6 @@ func tableJSON(_ context.Context, q Request) (Result, error) {
 		}
 		return v.text("")
 	}
-	total := 0
 	for _, item := range v.kids {
 		var row []cell
 		switch item.kind {
@@ -75,10 +75,14 @@ func tableJSON(_ context.Context, q Request) (Result, error) {
 		default:
 			row = append(row, cell{column("значение"), text(item)})
 		}
-		if total += len(head); total > 2_000_000 {
+		rows = append(rows, row)
+		// Ширина окончательная только в конце, и по ней выделяются все строки.
+		if len(rows)*len(head) > maxCells {
 			return Result{}, errors.New("в таблице больше 2 миллионов ячеек")
 		}
-		rows = append(rows, row)
+	}
+	if len(head) == 0 {
+		return Result{}, errors.New("в массиве нет ни одного значения: таблицу строить не из чего")
 	}
 	var b bytes.Buffer
 	w := csv.NewWriter(&b)
@@ -88,9 +92,7 @@ func tableJSON(_ context.Context, q Request) (Result, error) {
 	case "tab":
 		w.Comma = '\t'
 	}
-	if len(head) > 0 {
-		_ = w.Write(head)
-	}
+	_ = w.Write(head)
 	full := make([][]string, len(rows))
 	for i, row := range rows {
 		full[i] = make([]string, len(head))
