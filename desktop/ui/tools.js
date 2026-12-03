@@ -109,13 +109,16 @@ function list() {
   }).join("") || '<div class="empty">Такого инструмента нет</div>';
 }
 
+/** Ключ прикрыт точками, а не type=password: так работает многострочный PEM и не приходит автозаполнение. */
+const peek = `<button class="quiet peek" data-t="peek" title="Показать ключ" aria-label="Показать ключ" aria-pressed="false">${icon("eye")}</button>`;
+
 /** @param {Knob} k */
 function knob(k) {
   const id = `data-knob="${k.id}"`, was = open?.opts[k.id] ?? "";
   if (k.of) return `<label data-for="${k.id}"><span>${k.label}</span><select ${id}>${k.of.map(([v, t]) => `<option value="${esc(v)}" ${v === was ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
   if (k.range) return `<label data-for="${k.id}"><span>${k.label}</span><input type="range" ${id} min="${k.min}" max="${k.max}" value="${was}"><output>${was}</output></label>`;
   if (k.max) return `<label data-for="${k.id}"><span>${k.label}</span><input type="number" ${id} min="${k.min}" max="${k.max}" value="${was}"></label>`;
-  if (k.hold) return `<label data-for="${k.id}"><span>${k.label}</span><input type="text" ${id} placeholder="${esc(k.hold)}" spellcheck="false" autocomplete="off"></label>`;
+  if (k.hold) return `<label data-for="${k.id}"><span>${k.label}</span><input type="text" ${id} ${k.secret ? 'class="veiled"' : ""} placeholder="${esc(k.hold)}" spellcheck="false" autocomplete="off">${k.secret ? peek : ""}</label>`;
   return `<label data-for="${k.id}" class="check"><input type="checkbox" ${id} ${was === "on" ? "checked" : ""}><span>${k.label}</span></label>`;
 }
 
@@ -127,9 +130,9 @@ function mount(tool) {
   if (!root) return;
   open = { tool, opts: start(tool), file: null, busy: "", again: false, result: null, urls: [], took: 0 };
   /** @param {string} id @param {string} title @param {string} hold @param {boolean} [line] */
-  const box = (id, title, hold, line) => `<div class="pane ${line ? "line" : ""}" id="${id}-pane"><div class="cap"><h2>${title}</h2><span class="grow"></span>${id === "t-text" && tool.file ? '<button class="quiet" data-t="pick">Выбрать файл</button>' : ""}</div>${line
+  const box = (id, title, hold, line) => `<div class="pane ${line ? "line" : ""}" id="${id}-pane"><div class="cap"><h2>${title}</h2><span class="grow"></span>${id === "t-text" && tool.file ? '<button class="quiet" data-t="pick">Выбрать файл</button>' : ""}${id === "t-more" && tool.secret ? peek : ""}</div>${line
     ? `<input id="${id}" class="mono" placeholder="${esc(hold)}" aria-label="${title}" spellcheck="false" autocomplete="off" autocapitalize="off">`
-    : `<textarea id="${id}" class="mono" placeholder="${esc(hold)}" aria-label="${title}" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="${tool.view === "diff" ? "off" : "soft"}"></textarea>`}</div>`;
+    : `<textarea id="${id}" class="mono ${id === "t-more" && tool.secret ? "veiled" : ""}" placeholder="${esc(hold)}" aria-label="${title}" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="${tool.view === "diff" ? "off" : "soft"}"></textarea>`}</div>`;
   const second = tool.more ? box("t-more", tool.more, tool.moreHold ?? "", tool.line) : "", first = tool.input ? box("t-text", tool.input, tool.hold ?? "") : "";
   root.innerHTML = `<header><button class="back" data-t="home" title="Все инструменты" aria-label="Все инструменты">${icon("back")}<span class="lbl">Инструменты</span></button><h1 class="cut">${esc(tool.title)}</h1><span class="grow dim cut">${esc(tool.hint)}</span>${tool.view === "make" ? "" : '<button data-t="sample">Пример</button><button data-t="wipe">Очистить</button>'}</header>
     ${tool.knobs.length ? `<div class="knobs">${tool.knobs.map(knob).join("")}</div>` : ""}
@@ -397,6 +400,12 @@ const does = {
     input?.focus();
     input?.setSelectionRange(at, at + 1);
     if (input instanceof HTMLTextAreaElement) input.scrollTop = (Number(el.dataset.line) - 4) * 18;
+  },
+  peek: (el) => {
+    const veiled = !!el.closest(".pane, label")?.querySelector("input, textarea")?.classList.toggle("veiled"), title = veiled ? "Показать ключ" : "Скрыть ключ";
+    el.title = title;
+    el.setAttribute("aria-label", title);
+    el.setAttribute("aria-pressed", String(!veiled));
   },
   kind: (el) => { set("kind", el.dataset.kind ?? ""); run(0); },
 };

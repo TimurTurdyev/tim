@@ -109,6 +109,7 @@ select { appearance: none; -webkit-appearance: none; height: 28px; padding: 0 26
 .t-group a { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; padding: 4px 8px; border-radius: 6px; } .t-group a b { font-weight: 500; } .t-group a span { font-size: 11px; } .t-group a:hover, .t-group a:focus { background: var(--soft); } .t-group a:active { background: var(--press); }
 
 .knobs { flex: none; display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); } .knobs label { display: flex; align-items: center; gap: 8px; min-height: 28px; } .knobs label > span { color: var(--dim); } .knobs .check > span { color: inherit; }
+.veiled:not(:placeholder-shown) { -webkit-text-security: disc; } .peek { padding: 0 6px; } .peek svg { color: var(--dim); } .peek[aria-pressed=true] svg { color: var(--accent); }
 .knobs input[type=number] { width: 72px; } .knobs input[type=text] { width: 176px; } .knobs [data-knob=side] { width: 76px !important; } .knobs output { width: 24px; font-variant-numeric: tabular-nums; }
 input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--accent); margin: 0; } input[type=range] { padding: 0; border: 0; background: none; accent-color: var(--accent); }
 .work { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .work.make, .work.image { grid-template-columns: minmax(0, 1fr); }
