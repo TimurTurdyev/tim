@@ -1,6 +1,6 @@
 module github.com/TimurTurdyev/tim/desktop
 
-go 1.26.5
+go 1.27.5
 
 require (
 	github.com/TimurTurdyev/tim v0.0.0
