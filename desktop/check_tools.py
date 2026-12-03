@@ -72,6 +72,9 @@ def run(c, home):
             seen.update(sockets())
             stop.wait(.1)
 
+    # Проверка почты держит свои соединения открытыми еще минуту: новыми они не считаются.
+    before = sockets()
+    print("     открыто до инструментов:", before or "ничего", flush=True)
     threading.Thread(target=watch, daemon=True).start()
 
     js("window.tim.go('now')")
@@ -98,8 +101,8 @@ def run(c, home):
     privacy(c, home, js, ok, wait, click, put, go, knob, out, trap)
 
     stop.set()
-    foreign = {s for s in seen if not all(p.startswith(("127.0.0.1", "[::1]", "*")) for p in s.replace("(LISTEN)", "").split("->"))}
-    ok("во время работы инструментов программа наружу не соединялась", not foreign, str(foreign))
+    foreign = {s for s in seen - before if not all(p.startswith(("127.0.0.1", "[::1]", "*")) for p in s.replace("(LISTEN)", "").split("->"))}
+    ok("во время работы инструментов программа наружу не соединялась", not foreign, f"новые {foreign}, прежние {before}")
     canary.shutdown()
     js("window.tim.go('now')")
 
@@ -133,7 +136,7 @@ def maze(c, js, ok, wait, click, put, go, knob, out):
         wait("!!$('.res')")
         there = js("text('.res')")
         click("[data-t=swap]")
-        same = "JSON.stringify(JSON.parse(text('.res')))" if tool == "yaml" else "text('.res')"
+        same = "(() => { try { return JSON.stringify(JSON.parse(text('.res'))) } catch { return '' } })()" if tool == "yaml" else "text('.res')"
         want = json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=False) if tool == "yaml" else text
         ok(f"{tool}: туда и обратно", wait(f"$('.res') && $('#t-text').value === {json.dumps(there)} && {same} === {json.dumps(want)}"), js(out))
 
