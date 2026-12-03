@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/TimurTurdyev/tim/desktop/kit"
+	"github.com/TimurTurdyev/tim/internal/kit"
 )
 
 // policy: страница грузит только себя. Чужой адрес из вставленных данных WebKit не откроет, даже если он

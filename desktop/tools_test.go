@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/TimurTurdyev/tim/desktop/kit"
+	"github.com/TimurTurdyev/tim/internal/kit"
 )
 
 func TestSavedOnlyAsNewFile(t *testing.T) {
