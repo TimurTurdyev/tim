@@ -58,7 +58,7 @@ func compareTexts(ctx context.Context, q Request) (Result, error) {
 		return r, nil
 	}
 	r.Facts = []Fact{{Key: "Изменено", Value: fmt.Sprint(changed)}, {Key: "Удалено", Value: fmt.Sprint(minus)}, {Key: "Добавлено", Value: fmt.Sprint(plus)}}
-	if len(rows) > maxRows {
+	if len(rows) > maxRows && !q.Whole {
 		r.Diff = rows[:maxRows]
 		r.Notes = append(r.Notes, note("warn", "Показаны первые %d строк сравнения, целиком - в копии и файле", maxRows))
 	}

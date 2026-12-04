@@ -100,7 +100,9 @@ func lexSQL(s, dialect string) ([]lexeme, error) {
 			mark := sqlDollar.FindString(rest)
 			n := strings.Index(rest[len(mark):], mark)
 			if n < 0 {
-				return nil, at(s, start, "текст "+mark+" не закрыт")
+				f := at(s, start, "текст "+mark+" не закрыт")
+				f.Bare = "текст в долларовых кавычках не закрыт"
+				return nil, f
 			}
 			i += n + 2*len(mark)
 		case unicode.IsLetter(r) || r == '_' || r == '@' || r == ':' && len(rest) > 1 && isWord(rest[1]) && (start == 0 || s[start-1] != ':'):

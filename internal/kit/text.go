@@ -17,6 +17,7 @@ import (
 
 const (
 	maxMatches  = 1000
+	maxWhole    = 100_000 // совпадений и ошибок, когда результат нужен целиком
 	maxRegex    = 1 << 20
 	maxGroups   = 20
 	maxCell     = 300
@@ -92,7 +93,9 @@ func escapeText(_ context.Context, q Request) (Result, error) {
 			b.WriteString(part)
 			i = end - 1
 		default:
-			return Result{}, at(q.Text, where, "неизвестная последовательность \\"+string([]rune(s[i:min(len(s), i+4)])[:1]))
+			f := at(q.Text, where, "неизвестная последовательность \\"+string([]rune(s[i:min(len(s), i+4)])[:1]))
+			f.Bare = "неизвестная последовательность после косой черты"
+			return Result{}, f
 		}
 	}
 	return Result{Text: b.String(), File: &File{Name: "text.txt"}}, nil
@@ -349,7 +352,7 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 	var r Result
 	t := &Table{Head: []string{"Место", "Совпадение"}}
 	names := re.GetGroupNames()[1:]
-	if len(names) > maxGroups {
+	if len(names) > maxGroups && !q.Whole {
 		names = names[:maxGroups]
 		r.Notes = append(r.Notes, note("warn", "Показаны первые %d групп", maxGroups))
 	}
@@ -361,20 +364,23 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 	}
 	// Вложенные группы могут каждая держать весь текст, поэтому в таблице только начало.
 	short := func(from, n int) string {
-		if n > maxCell {
+		if n > maxCell && !q.Whole {
 			return string(text[from:from+maxCell]) + "..."
 		}
 		return string(text[from : from+n])
 	}
 	var all strings.Builder
-	end := 0
+	end, size := 0, 0
 	m, err := re.FindRunesMatch(text)
 	for ; m != nil && err == nil; m, err = re.FindNextMatch(m) {
 		if ctx.Err() != nil {
 			return Result{}, slow
 		}
 		t.All++
-		if t.All > maxMatches {
+		if q.Whole && (t.All > maxWhole || size > maxOut) {
+			return Result{}, errors.New("совпадений слишком много: сузь выражение")
+		}
+		if !q.Whole && t.All > maxMatches {
 			break
 		}
 		if m.Index > end {
@@ -391,6 +397,7 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 			if g := m.GroupByName(n); g != nil && len(g.Captures) > 0 {
 				cell = short(g.Index, g.Length)
 			}
+			size += len(cell)
 			row = append(row, cell)
 		}
 		t.Rows = append(t.Rows, row)
@@ -400,7 +407,7 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 	}
 	r.Marks = append(r.Marks, Span{Text: string(text[end:])})
 	r.Facts = []Fact{{Key: "Совпадений", Value: itoa(len(t.Rows))}}
-	if t.All > maxMatches {
+	if t.All > maxMatches && !q.Whole {
 		r.Notes = append(r.Notes, note("warn", "Показаны первые %d совпадений", maxMatches))
 	}
 	if len(t.Rows) == 0 {

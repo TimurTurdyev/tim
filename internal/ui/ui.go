@@ -93,6 +93,25 @@ func Capture(f func()) string {
 	return b.String()
 }
 
+// Captured: вывод собирает экран, а не терминал или труба.
+func Captured() bool {
+	_, file := writer().(*os.File)
+	return !file
+}
+
+// Aside: пояснение мимо результата - в stderr, а внутри экрана в его вывод.
+func Aside(role func(string) string, text string) {
+	if Captured() {
+		Println(role(text))
+		return
+	}
+	prev := enabled.Load()
+	enabled.Store(isTerminal(os.Stderr))
+	text = role(text)
+	enabled.Store(prev)
+	_, _ = fmt.Fprintln(os.Stderr, text)
+}
+
 // lockedBuffer: буфер, в который пишут из нескольких горутин команды.
 type lockedBuffer struct {
 	mu sync.Mutex

@@ -1,4 +1,4 @@
-// Package kit: локальные преобразования для раздела "Инструменты". Не хранит данные, не пишет в журнал,
+// Package kit: локальные преобразования для "Инструментов" окна и команды tim tool. Не хранит данные, не пишет в журнал,
 // не ходит в сеть и не запускает программы.
 package kit
 
@@ -42,6 +42,9 @@ type Request struct {
 	Opt  map[string]string `json:"opt"`
 	Name string            `json:"name"` // имя выбранного файла, без пути
 	File []byte            `json:"-"`
+	// Whole: результат целиком, без сокращений для экрана. Time: свой срок вместо обычного.
+	Whole bool          `json:"-"`
+	Time  time.Duration `json:"-"`
 }
 
 type Result struct {
@@ -80,6 +83,7 @@ type Span struct {
 type Note struct {
 	Level string `json:"level"`
 	Text  string `json:"text"`
+	Bare  string `json:"-"` // то же без кусков ввода: для журналов и stderr
 }
 
 // File: результат, который сохраняют файлом.
@@ -99,6 +103,7 @@ type Picture struct {
 // Fault: что не так и где. Offset - в единицах UTF-16, как считает поле ввода; -1 - место неизвестно.
 type Fault struct {
 	Text   string `json:"text"`
+	Bare   string `json:"-"` // то же без кусков ввода
 	Line   int    `json:"line,omitempty"`
 	Col    int    `json:"col,omitempty"`
 	Offset int    `json:"offset"`
@@ -107,6 +112,21 @@ type Fault struct {
 
 func (f *Fault) Error() string { return f.Text }
 
+// Quiet: сообщение, которое не повторяет ввод.
+func (f *Fault) Quiet() string {
+	if f.Bare != "" {
+		return f.Bare
+	}
+	return f.Text
+}
+
+func (n Note) Quiet() string {
+	if n.Bare != "" {
+		return n.Bare
+	}
+	return n.Text
+}
+
 // Run выполняет одну операцию. Ошибка данных лежит в Result.Fault.
 func Run(ctx context.Context, q Request) Result {
 	tool := tools[q.Tool]
@@ -114,12 +134,16 @@ func Run(ctx context.Context, q Request) Result {
 		return failed(errors.New("такого инструмента нет"))
 	}
 	if len(q.Text) > MaxText || len(q.More) > MaxText {
-		return failed(errors.New("текст больше 2 МБ: столько окно не обрабатывает"))
+		return failed(errors.New("текст больше 2 МБ: столько tim не обрабатывает"))
 	}
 	if len(q.File) > MaxFile {
-		return failed(errors.New("файл больше 16 МБ: столько окно не обрабатывает"))
+		return failed(errors.New("файл больше 16 МБ: столько tim не обрабатывает"))
 	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	term := limit
+	if q.Time > 0 {
+		term = q.Time
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, term, fmt.Errorf("не уложились в %.0f секунд: уменьши данные", term.Seconds()))
 	defer cancel()
 	select {
 	case slots <- struct{}{}:
@@ -151,7 +175,7 @@ func Run(ctx context.Context, q Request) Result {
 
 func stopped(ctx context.Context) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return errors.New("не уложились в 5 секунд: уменьши данные")
+		return context.Cause(ctx)
 	}
 	return errors.New("остановлено")
 }
@@ -207,7 +231,7 @@ func (q Request) num(key string, def, lo, hi int) int {
 func (q Request) on(key string) bool { return q.Opt[key] == "on" }
 
 func note(level, format string, args ...any) Note {
-	return Note{level, fmt.Sprintf(format, args...)}
+	return Note{Level: level, Text: fmt.Sprintf(format, args...)}
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

@@ -29,7 +29,7 @@ var notRemembered = map[string]bool{"help": true, "completion": true, "__complet
 	"version": true, "init": true, "status": true, "go": true, "ui": true}
 
 // argsHidden: команды, чьи аргументы не пишутся в недавнее - в них бывают токены, заголовки и чужие команды.
-var argsHidden = map[string]bool{"http": true, "ssh": true, "each": true, "hook": true}
+var argsHidden = map[string]bool{"http": true, "ssh": true, "each": true, "hook": true, "tool": true}
 
 // Home: главный экран и строка ":". Команды выполняются тем же деревом cobra, что и из терминала.
 type Home struct {

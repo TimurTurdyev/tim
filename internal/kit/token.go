@@ -83,11 +83,16 @@ func checkJWT(q Request, token string) []Note {
 	}
 	b, _ := conv.Base64Decode(strings.Split(token, ".")[0])
 	_ = json.Unmarshal(b, &head)
-	if strings.EqualFold(head.Alg, "none") || strings.HasSuffix(token, ".") {
+	isNone := strings.EqualFold(head.Alg, "none")
+	if jwt.GetSigningMethod(head.Alg) == nil {
+		head.Alg = "неизвестный алгоритм"
+	}
+	if isNone || strings.HasSuffix(token, ".") {
 		return []Note{note("bad", "Подписи нет: такой токен мог составить кто угодно")}
 	}
 	if strings.TrimSpace(q.More) == "" {
-		return []Note{note("warn", "Подпись не проверена (%s): токен только прочитан. Чтобы проверить, впиши ключ", head.Alg)}
+		return []Note{{Level: "warn", Text: fmt.Sprintf("Подпись не проверена (%s): токен только прочитан. Чтобы проверить, впиши ключ", head.Alg),
+			Bare: "Подпись не проверена: токен только прочитан"}}
 	}
 	key, err := jwtKey(q, head.Alg, false)
 	if err != nil {
@@ -141,7 +146,7 @@ func jwtKey(q Request, alg string, private bool) (any, error) {
 			key, err = jwt.ParseEdPublicKeyFromPEM(b)
 		}
 	default:
-		return nil, errors.New("алгоритм " + alg + " не поддержан")
+		return nil, errors.New("такой алгоритм не поддержан")
 	}
 	if err != nil {
 		what := "открытый"

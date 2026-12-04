@@ -244,7 +244,7 @@ func checkSchema(_ context.Context, q Request) (Result, error) {
 	}
 	schema, err := xsd.LoadWith(oneFile(q.More), xsd.LoadOptions{MaxFetches: -1}, "schema.xsd")
 	if err != nil {
-		return Result{}, &Fault{Text: "схему не применить: " + inRussian(strings.TrimPrefix(err.Error(), "schema.xsd: ")), Offset: -1, More: true}
+		return Result{}, &Fault{Bare: "схему не применить: она составлена с ошибкой", Text: "схему не применить: " + inRussian(strings.TrimPrefix(err.Error(), "schema.xsd: ")), Offset: -1, More: true}
 	}
 	var r Result
 	if strings.Contains(q.More, "schemaLocation") {
@@ -257,11 +257,23 @@ func checkSchema(_ context.Context, q Request) (Result, error) {
 		r.Notes = append(r.Notes, note("ok", "Документ соответствует схеме"))
 		return r, nil
 	case !ok:
-		return Result{}, err
+		return Result{}, &Fault{Text: err.Error(), Bare: "проверка по схеме не удалась", Offset: -1}
 	}
 	r.Notes = append(r.Notes, note("bad", "Документ не соответствует схеме: %s", plural(len(*issues), "ошибка", "ошибки", "ошибок")))
 	t := &Table{Head: []string{"Строка", "Где", "Что не так"}, All: len(*issues)}
-	for _, i := range (*issues)[:min(len(*issues), maxTable)] {
+	brief := q.Whole && !q.on("details")
+	if brief {
+		t.Head = []string{"Строка", "Что не так"}
+	}
+	top := maxTable
+	if q.Whole {
+		top = maxWhole
+	}
+	for _, i := range (*issues)[:min(len(*issues), top)] {
+		if brief {
+			t.Rows = append(t.Rows, []string{itoa(i.Line), issueKind(i.Kind)})
+			continue
+		}
 		text := inRussian(i.Msg)
 		if i.Kind == xsd.IssueValue && i.Value != "" {
 			text = "значение \"" + i.Value + "\": " + inRussian(i.Why)
@@ -273,4 +285,27 @@ func checkSchema(_ context.Context, q Request) (Result, error) {
 		r.Text += strings.Join(row, "\t") + "\n"
 	}
 	return r, nil
+}
+
+// issueKind: вид ошибки без имен и значений из документа.
+func issueKind(k xsd.IssueKind) string {
+	switch k {
+	case xsd.IssueRoot:
+		return "корневого элемента нет в схеме"
+	case xsd.IssueContent:
+		return "состав вложенных элементов не по схеме"
+	case xsd.IssueCharacters:
+		return "текст там, где его быть не должно"
+	case xsd.IssueAttribute:
+		return "атрибут лишний, пропущен или не тот"
+	case xsd.IssueValue:
+		return "значение не подходит своему виду"
+	case xsd.IssueIdentity:
+		return "значение должно быть единственным или ссылаться на другое"
+	case xsd.IssueID:
+		return "ID повторяется или ссылка ведет в никуда"
+	case xsd.IssueLimit:
+		return "документ слишком велик для проверки"
+	}
+	return "не по схеме"
 }

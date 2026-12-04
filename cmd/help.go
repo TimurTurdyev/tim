@@ -188,7 +188,8 @@ func setupHelp() {
 		for i, n := range utilCmds {
 			names[i] = ui.Label(n)
 		}
-		return strings.Join(names, " ") + ui.Dim("  - что каждая делает: tim help utils")
+		return strings.Join(names, " ") + ui.Dim("  - что каждая делает: tim help utils") +
+			"\n  " + ui.Label("tool") + "  инструменты для файлов и потоков: JSON, CSV, YAML, JWT, картинки" + ui.Dim("  - каталог: tim tool")
 	})
 	cobra.AddTemplateFunc("useline", func(s string) string { return strings.Replace(s, "[flags]", ui.Dim("[флаги]"), 1) })
 	root.SetUsageTemplate(usageTemplate)
@@ -295,6 +296,7 @@ func printUtils() {
 	}
 	ui.Println()
 	ui.Println(ui.Dim("подробнее: tim <утилита> --help"))
+	ui.Println(ui.Dim("для файлов и потоков - tim tool"))
 }
 
 // unknownHint: на неизвестную команду - куда она переехала, чем её заменить или на что она похожа.

@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+const oddSign = "неожиданный символ"
+
 var errLarge = errors.New("результат больше 32 МБ: уменьши отступ или данные")
 
 // value: узел JSON с исходной записью: числа и строки не переписываются, порядок ключей сохраняется.
@@ -36,7 +38,11 @@ func parseJSON(s string) (*value, *scanner, error) {
 	var any json.RawMessage
 	if err := json.Unmarshal([]byte(s), &any); err != nil {
 		if se, ok := errors.AsType[*json.SyntaxError](err); ok {
-			return nil, nil, at(s, int(se.Offset)-1, jsonError(s, se))
+			f := at(s, int(se.Offset)-1, jsonError(s, se))
+			if strings.HasPrefix(f.Text, oddSign) {
+				f.Bare = oddSign
+			}
+			return nil, nil, f
 		}
 		return nil, nil, err
 	}
@@ -93,7 +99,7 @@ func jsonError(s string, e *json.SyntaxError) string {
 		return "ключ должен быть строкой в двойных кавычках"
 	}
 	r := []rune(s[n:min(len(s), n+4)])
-	return "неожиданный символ " + string(r[0])
+	return oddSign + " " + string(r[0])
 }
 
 func (p *scanner) space() {
@@ -266,7 +272,9 @@ func twins(p *scanner) []Note {
 	if len(p.twins) == 0 {
 		return nil
 	}
-	return []Note{note("warn", "Ключ %q повторяется: большинство программ возьмут последнее значение", p.twins[0])}
+	n := note("warn", "Ключ %q повторяется: большинство программ возьмут последнее значение", p.twins[0])
+	n.Bare = "Ключ повторяется: большинство программ возьмут последнее значение"
+	return []Note{n}
 }
 
 func formatJSON(_ context.Context, q Request) (Result, error) {

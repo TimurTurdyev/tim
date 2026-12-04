@@ -16,6 +16,7 @@ func Commands() []*cobra.Command {
 	return []*cobra.Command{
 		hexCommand(), decCommand(), b64Command(), jwtCommand(), tsCommand(), uuidCommand(),
 		hashCommand(), jsonCommand(), qrCommand(), urlCommand(), passCommand(), cronCommand(),
+		toolCommand(),
 	}
 }
 
