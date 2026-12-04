@@ -399,3 +399,23 @@ func odd(b []byte) bool {
 		return r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r))
 	})
 }
+
+// Local выполняет инструмент над данными из памяти, с настройками по умолчанию: пример или строка из экрана.
+func Local(ctx context.Context, e kit.Entry, q kit.Request) error {
+	j := &job{entry: e, spec: toolSpecs[e.ID], opt: map[string]string{}, given: true, input: []byte(q.Text)}
+	for k, v := range j.spec.fixed {
+		j.opt[k] = v
+	}
+	for _, f := range j.spec.flags {
+		f.preset(j.opt)
+	}
+	switch {
+	case j.spec.expr:
+		j.expr = q.More
+	case j.spec.key:
+		j.key = []byte(q.More)
+	default:
+		j.other = []byte(q.More)
+	}
+	return j.run(ctx)
+}

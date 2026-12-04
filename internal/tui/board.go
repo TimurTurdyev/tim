@@ -293,6 +293,9 @@ func (b *board) refillAt(cur string) {
 		}
 		for _, m := range fuzzy.Filter(q, texts) {
 			b.shown = append(b.shown, m.Index)
+			if strings.EqualFold(b.data.Rows[m.Index].ID, q) {
+				cur = b.data.Rows[m.Index].ID // имя набрано целиком
+			}
 		}
 	} else {
 		for i := range b.data.Rows {

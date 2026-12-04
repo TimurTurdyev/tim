@@ -155,6 +155,16 @@ func (f toolFlag) apply(opt map[string]string, v string, set bool) error {
 	return nil
 }
 
+// preset: настройка, когда флаг не назван.
+func (f toolFlag) preset(opt map[string]string) {
+	switch {
+	case f.num > 0:
+		opt[f.opt] = strconv.Itoa(f.num)
+	case len(f.of) > 0:
+		_ = f.apply(opt, f.names()[0], false)
+	}
+}
+
 func (f toolFlag) names() []string {
 	out := make([]string, len(f.of))
 	for i, v := range f.of {

@@ -24,7 +24,7 @@ var toolSpecs = map[string]toolSpec{
 в "колонка 1", "колонка 2". Пустой массив - ошибка: столбцов у него нет.`,
 		example: "tim tool jsonpath '$.items[*]' data.json | tim tool table\ntim tool table rows.json --sep semicolon --out rows.csv"},
 	"yaml": {flags: []toolFlag{{name: "to", opt: "mode", usage: "во что перевести", of: []string{"yaml", "json"}}, indentFlag},
-		long: "По умолчанию JSON в YAML. Отступ действует на JSON.", example: "tim tool yaml config.json\ntim tool yaml --to json docker-compose.yml | tim tool jsonpath '$.services'"},
+		long: "По умолчанию JSON в YAML. Отступ действует на JSON.", example: "tim tool yaml config.json\ntim tool yaml --to json compose.yml | tim tool jsonpath '$.services'"},
 	"number": {facts: true, flags: []toolFlag{{name: "base", opt: "base", usage: "основание", of: []string{"auto", "2", "8", "10", "16"}}},
 		example: "echo 0xff | tim tool number"},
 

@@ -62,6 +62,14 @@ func (h *Home) runLine(line string) tui.Action {
 	if len(args) == 0 || args[0] == "ui" {
 		return tui.Action{}
 	}
+	if args[0] == "tool" {
+		if e, ok := toolOf(args); ok {
+			return h.openTool(e)
+		}
+		if args = splitArgs(strings.Join(args, " ")); len(args) > 1 {
+			return h.fileTool(args[1:])
+		}
+	}
 	if s := h.screenFor(args); s != nil {
 		return tui.Action{Push: s}
 	}
@@ -76,6 +84,8 @@ func (h *Home) runLine(line string) tui.Action {
 func (h *Home) screenFor(args []string) tui.Screen {
 	env, one := h.env, len(args) == 1
 	switch {
+	case args[0] == "tool" && one:
+		return h.utilsScreen()
 	case args[0] == "hw":
 		return machine.HWScreen(env)
 	case args[0] == "vpn" && one:
@@ -205,7 +215,7 @@ func (h *Home) sections() []tui.Section {
 		{Key: "n", Title: "Сеть", Hint: "обход VPN, страж, туннели", Open: push(func() tui.Screen { return bypass.Screen(h.env) })},
 		{Key: "m", Title: "Машина", Hint: "железо, процессы, запущенные, защита", Open: push(func() tui.Screen { return machine.HWScreen(h.env) })},
 		{Key: "d", Title: "Диск", Hint: "обзор, папки, хвосты", Open: push(func() tui.Screen { return diskScreen(h.env, nil) })},
-		{Key: "u", Title: "Утилиты", Hint: "jwt, uuid, base64, cron", Rows: h.utilRows(), Open: push(h.utilsScreen)},
+		{Key: "u", Title: "Утилиты", Hint: "jwt, uuid, cron; файлы: JSON, CSV, картинки", Rows: h.utilRows(), Open: push(h.utilsScreen)},
 	}
 }
 

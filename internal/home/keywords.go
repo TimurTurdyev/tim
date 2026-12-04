@@ -45,6 +45,9 @@ var stopWords = map[string]bool{"кто": true, "что": true, "как": true, 
 
 // searchLine: строка команды для поиска - имя, описание и слова, которых в описании нет.
 func searchLine(line, desc string) string {
+	if e, ok := toolOf(strings.Fields(line)); ok {
+		desc += " " + e.Words
+	}
 	return line + " " + desc + " " + keywords[line]
 }
 

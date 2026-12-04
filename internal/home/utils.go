@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TimurTurdyev/tim/internal/kit"
 	"github.com/TimurTurdyev/tim/internal/tui"
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
@@ -17,8 +18,12 @@ var askHints = map[string]string{"cron": "минута час день меся�
 // utilsScreen: мелкие утилиты списком; карточка - их справка из того же места, что --help.
 func (h *Home) utilsScreen() tui.Screen {
 	var data tui.BoardData
-	data.Status = ui.Count(len(h.utils), "утилита", "утилиты", "утилит")
+	data.Status = ui.Count(len(h.utils), "утилита", "утилиты", "утилит") + " и " +
+		ui.Count(len(kit.Catalog), "инструмент", "инструмента", "инструментов")
 	nameW := ui.Width("УТИЛИТА")
+	for _, e := range kit.Catalog {
+		nameW = max(nameW, ui.Width(toolPrefix+e.ID))
+	}
 	for _, n := range h.utils {
 		nameW = max(nameW, ui.Width(n))
 	}
@@ -28,7 +33,7 @@ func (h *Home) utilsScreen() tui.Screen {
 		if err != nil || c == h.root {
 			continue
 		}
-		row := tui.BoardRow{ID: n, Find: c.Short, Cells: ui.Pad(n, nameW+3) + ui.Dim(c.Short)}
+		row := tui.BoardRow{ID: n, Group: "Значение строкой", Find: c.Short, Cells: ui.Pad(n, nameW+3) + ui.Dim(c.Short)}
 		data.Wide = data.Wide || nameW+3+ui.Width(c.Short)+3 > 56
 		card := &tui.Card{Title: n, Enter: "ввести, что проверить, - строкой внизу"}
 		if runsBare[n] {
@@ -47,6 +52,8 @@ func (h *Home) utilsScreen() tui.Screen {
 		row.Card = card
 		data.Rows = append(data.Rows, row)
 	}
+	data.Rows = append(data.Rows, toolRows(nameW)...)
+	quick := func(row *tui.BoardRow) bool { return rowTool(row) == nil }
 	return tui.NewBoard(tui.BoardOpts{
 		Crumbs: []string{"Утилиты"},
 		Static: true,
@@ -59,8 +66,15 @@ func (h *Home) utilsScreen() tui.Screen {
 		},
 		Load: func(bool) tui.BoardData { return data },
 		Actions: append([]tui.BoardAction{
-			{Key: "enter", Label: "ввести", Do: func(row *tui.BoardRow) tui.Action { return h.runUtil(row.ID) }},
-			{Key: "1-3", Label: "дальше", Free: true},
+			{Key: "enter", Label: "ввести", Do: func(row *tui.BoardRow) tui.Action {
+				if e := rowTool(row); e != nil {
+					return h.openTool(*e)
+				}
+				return h.runUtil(row.ID)
+			}},
+			{Key: "m", Label: "пример", When: hasSample, Do: func(row *tui.BoardRow) tui.Action { return sampleTool(*rowTool(row)) }},
+			{Key: "i", Label: "ввести строкой", When: takesLine, Do: func(row *tui.BoardRow) tui.Action { return lineTool(*rowTool(row)) }},
+			{Key: "1-3", Label: "дальше", When: quick, Do: func(*tui.BoardRow) tui.Action { return tui.Action{} }},
 		}, h.exampleKeys()...),
 	})
 }
@@ -137,7 +151,7 @@ func splitArgs(s string) []string {
 func (h *Home) exampleKeys() []tui.BoardAction {
 	var out []tui.BoardAction
 	for i := range 3 {
-		out = append(out, tui.BoardAction{Key: strconv.Itoa(i + 1), Label: "дальше", Hidden: true, Do: func(row *tui.BoardRow) tui.Action {
+		out = append(out, tui.BoardAction{Key: strconv.Itoa(i + 1), Label: "дальше", Hidden: true, When: func(row *tui.BoardRow) bool { return rowTool(row) == nil }, Do: func(row *tui.BoardRow) tui.Action {
 			c, _, err := h.root.Find([]string{row.ID})
 			if err != nil {
 				return tui.Action{}
