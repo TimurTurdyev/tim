@@ -350,7 +350,8 @@ func convertImage(ctx context.Context, q Request) (Result, error) {
 	if s := p.img.Bounds(); big && to != "jpeg" {
 		w, h := fitted(s.Dx(), s.Dy(), q.num("side", 0, 0, 20000))
 		if w > maxPixels/h {
-			return Result{}, fmt.Errorf("снимок %s: в исходном размере он сохраняется только в JPEG. Выбери JPEG или уменьши длинную сторону, например до 1920", megapixels(w, h))
+			return Result{}, &Fault{Offset: -1, Large: true, Text: fmt.Sprintf("снимок %s: такой размер сохраняется только в JPEG. "+
+				"Выбери JPEG или уменьши длинную сторону, например до 1920", megapixels(w, h))}
 		}
 	}
 	before, err := shot("До", p.img, p.turn, len(q.File), q.Whole)

@@ -161,6 +161,12 @@ export function outcome(tool, opts, r, urls) {
       Object.assign(go.dataset, { t: "error", at: String(f.offset), line: String(f.line) }, f.more ? { more: "1" } : {});
       line.append(go);
     }
+    if (f.large) {
+      const small = el("button", "quiet", "Уменьшить до 1920"), jpeg = el("button", "quiet", "Оставить JPEG");
+      small.dataset.t = "shrink";
+      jpeg.dataset.t = "jpeg";
+      line.append(small, jpeg);
+    }
     box.append(line);
     return box;
   }

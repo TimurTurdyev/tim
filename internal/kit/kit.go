@@ -108,7 +108,8 @@ type Fault struct {
 	Line   int    `json:"line,omitempty"`
 	Col    int    `json:"col,omitempty"`
 	Offset int    `json:"offset"`
-	More   bool   `json:"more,omitempty"` // ошибка во втором поле
+	More   bool   `json:"more,omitempty"`  // ошибка во втором поле
+	Large  bool   `json:"large,omitempty"` // снимок не войдет в этот формат, пока его не уменьшить
 }
 
 func (f *Fault) Error() string { return f.Text }

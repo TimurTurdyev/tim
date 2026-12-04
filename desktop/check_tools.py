@@ -98,6 +98,7 @@ def run(c, home):
     editor(c, js, ok, wait, click, put, go, press, out)
     files(c, home, js, ok, wait, click, put, go, out)
     leaving(c, home, js, ok, wait, click, put, go, press, out)
+    photo(c, js, ok, wait, click, go, knob, out)
     privacy(c, home, js, ok, wait, click, put, go, knob, out, trap)
 
     stop.set()
@@ -319,6 +320,35 @@ def leaving(c, home, js, ok, wait, click, put, go, press, out):
     time.sleep(.3)
     gone = js("(URL.revokeObjectURL = realFree, old.every(u => freed.includes(u)))")
     ok("превью картинок освобождены", urls == 2 and gone is True)
+
+
+def photo(c, js, ok, wait, click, go, knob, out):
+    """Снимок больше 20 Мп: формат по умолчанию, отказ с действиями и исходный размер. Рисуется на месте."""
+    def give(name, kind, w, h):
+        js(f"""(() => {{ const k = document.createElement('canvas'); k.width = {w}; k.height = {h};
+            const g = k.getContext('2d'), s = g.createLinearGradient(0, 0, {w}, {h}); s.addColorStop(0, '#0a5'); s.addColorStop(1, '#e62');
+            g.fillStyle = s; g.fillRect(0, 0, {w}, {h}); for (let i = 0; i < 400; i++) {{ g.fillStyle = `hsl(${{i}} 60% 50%)`; g.fillRect(i * 97 % {w}, i * 61 % {h}, 90, 90); }}
+            k.toBlob(b => {{ const d = new DataTransfer(); d.items.add(new File([b], '{name}', {{type: '{kind}'}})); $('#t-file').files = d.files; $('#t-file').dispatchEvent(new Event('change', {{bubbles: true}})); k.width = 0; }}, '{kind}', .8); return 1; }})()""")
+    fmt = "$('[data-knob=to]').value"
+    go("image")
+    give("team.png", "image/png", 600, 400)
+    ok("PNG по умолчанию идет в WebP", wait(f"{out}.includes('600 x 400')", 5) and js(fmt) == "webp")
+    give("team-1.jpg", "image/jpeg", 7733, 5158)
+    ok("большой JPEG остается JPEG в исходном размере", wait(f"{out}.includes('7733 x 5158')", 12) and js(fmt) == "jpeg", js(out))
+    print("   снимок 7733x5158:", js("text('#t-state')"))
+    knob("to", "webp")
+    ok("отказ WebP называет размер и предлагает действия", wait("document.querySelectorAll('.fault button').length === 2", 5) and "7733 x 5158" in js(out), js(out))
+    c.shot("photo-large")
+    click("[data-t=shrink]")
+    ok("уменьшение сохраняет выбранный WebP", wait(f"{out}.includes('1920 x 1280')", 8) and js(fmt) == "webp", js(out))
+    give("team-2.jpg", "image/jpeg", 900, 600)
+    ok("выбранный руками формат остается у нового файла", wait(f"{out}.includes('900 x 600')", 5) and js(fmt) == "webp", js(out))
+    give("team-1.jpg", "image/jpeg", 7733, 5158)
+    wait(f"{out}.includes('1920 x 1280')", 12)
+    js("($('[data-knob=side]').value = '', $('[data-knob=side]').dispatchEvent(new Event('input', {bubbles: true})), 1)")
+    wait("document.querySelectorAll('.fault button').length === 2", 5)
+    click("[data-t=jpeg]")
+    ok("\"Оставить JPEG\" отдает исходный размер", wait(f"{out}.includes('7733 x 5158') && !$('.fault')", 12) and js(fmt) == "jpeg", js(out))
 
 
 def privacy(c, home, js, ok, wait, click, put, go, knob, out, trap):

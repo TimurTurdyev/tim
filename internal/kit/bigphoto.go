@@ -42,7 +42,8 @@ func (s stream) Read(p []byte) (int, error) {
 }
 
 func megapixels(w, h int) string {
-	return fmt.Sprintf("%d x %d, %.1f Мп", w, h, float64(w)*float64(h)/1e6)
+	tenths := (w/1000*h + w%1000*h/1000) / 100
+	return fmt.Sprintf("%d x %d, %d,%d Мп", w, h, tenths/10, tenths%10)
 }
 
 // roomFor: влезет ли картинка в пределы; JPEG раскрывается экономно, поэтому ему можно больше.

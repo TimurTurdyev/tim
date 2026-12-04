@@ -6,7 +6,7 @@ import { outcome, paintWarn } from "./toolview.js";
 /** @import { Tool, Knob } from "./toolspec.js" */
 /** @import { ToolResult } from "./types.js" */
 /** Что разделу нужно от окна. @typedef {{ open: (id: string) => void, home: () => void, ask: (title: string, text: string, yes: string, run: () => void) => void, toast: (text: string) => void }} Host */
-/** Открытый инструмент: после ухода или очистки он заменяется новым, и запоздалый ответ узнает об этом. @typedef {{ tool: Tool, opts: Record<string, string>, file: File | null, busy: string, again: boolean, result: ToolResult | null, urls: string[], took: number }} Open */
+/** Открытый инструмент: после ухода или очистки он заменяется новым, и запоздалый ответ узнает об этом. @typedef {{ tool: Tool, opts: Record<string, string>, file: File | null, busy: string, again: boolean, result: ToolResult | null, urls: string[], took: number, chosen?: boolean }} Open */
 
 const wait = 200;
 /** @type {Host} */
@@ -306,6 +306,8 @@ function take(f) {
   const most = open?.tool.id === "image" ? 32 : 16;
   if (f.size > most << 20) return host.toast(`Файл больше ${most} МБ: столько окно не обрабатывает`);
   open.file = f;
+  // Формат, выбранный руками, при новом файле остается.
+  if (open.tool.id === "image" && !open.chosen) set("to", f.type === "image/jpeg" ? "jpeg" : start(open.tool).to ?? "");
   adapt();
   run(0);
 }
@@ -414,6 +416,8 @@ const does = {
     el.setAttribute("aria-label", title);
     el.setAttribute("aria-pressed", String(!veiled));
   },
+  shrink: () => { set("side", "1920"); run(0); },
+  jpeg: () => { if (open) open.chosen = true; set("to", "jpeg"); run(0); },
   kind: (el) => { set("kind", el.dataset.kind ?? ""); run(0); },
 };
 
@@ -445,6 +449,7 @@ export function listen(main) {
     if (el.classList.contains("cut-at")) return el.closest(".stage")?.setAttribute("style", `--cut: ${el.value}%`);
     if (el.type === "file" || !open) return;
     if (el.dataset.knob) {
+      if (el.dataset.knob === "to") open.chosen = true;
       open.opts[el.dataset.knob] = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked ? "on" : "" : el.value;
       if (el.nextElementSibling instanceof HTMLOutputElement) el.nextElementSibling.value = el.value;
       adapt();
