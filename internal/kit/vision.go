@@ -60,7 +60,7 @@ func seen(src *image.NRGBA, m [9]float64) *image.NRGBA {
 }
 
 func simulateVision(ctx context.Context, q Request) (Result, error) {
-	p, err := openImage(q.File)
+	p, err := openImage(ctx, q.File)
 	if err != nil {
 		return Result{}, err
 	}

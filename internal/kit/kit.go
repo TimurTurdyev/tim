@@ -19,6 +19,7 @@ const (
 	maxDepth  = 128
 	maxPixels = 20_000_000
 	limit     = 5 * time.Second
+	photoTime = 20 * time.Second // JPEG больше 20 мегапикселей
 )
 
 var tools = map[string]func(context.Context, Request) (Result, error){
@@ -136,10 +137,13 @@ func Run(ctx context.Context, q Request) Result {
 	if len(q.Text) > MaxText || len(q.More) > MaxText {
 		return failed(errors.New("текст больше 2 МБ: столько tim не обрабатывает"))
 	}
-	if len(q.File) > MaxFile {
-		return failed(errors.New("файл больше 16 МБ: столько tim не обрабатывает"))
+	if most := FileLimit(q.Tool); len(q.File) > most {
+		return failed(fmt.Errorf("файл больше %d МБ: столько tim не обрабатывает", most>>20))
 	}
 	term := limit
+	if q.Tool == "image" && bigPhoto(q.File) {
+		term = photoTime
+	}
 	if q.Time > 0 {
 		term = q.Time
 	}

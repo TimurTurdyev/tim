@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"path"
+	"runtime"
+	"runtime/debug"
 	"strings"
 
 	"github.com/deepteams/webp"
@@ -29,9 +32,19 @@ type photo struct {
 	img   image.Image
 	kind  string
 	notes []Note
+	turn  int // поворот из EXIF, который еще не сделан
 }
 
-func openImage(data []byte) (photo, error) {
+// openImage: картинка до 20 мегапикселей, уже повернутая.
+func openImage(ctx context.Context, data []byte) (photo, error) {
+	p, err := readPhoto(ctx, data, false)
+	if err == nil {
+		p.img, p.turn = turn(p.img, p.turn), 1
+	}
+	return p, err
+}
+
+func readPhoto(ctx context.Context, data []byte, photos bool) (photo, error) {
 	if len(data) == 0 {
 		return photo{}, errors.New("выбери картинку: PNG, JPEG, WebP, GIF, BMP или TIFF")
 	}
@@ -39,16 +52,22 @@ func openImage(data []byte) (photo, error) {
 	if err != nil {
 		return photo{}, errors.New("это не картинка или формат не поддержан: нужен PNG, JPEG, WebP, GIF, BMP или TIFF")
 	}
-	if conf.Width <= 0 || conf.Height <= 0 || conf.Width > maxPixels/conf.Height {
-		return photo{}, errors.New("картинка больше 20 мегапикселей")
+	if err := roomFor(data, kind, conf.Width, conf.Height, photos); err != nil {
+		return photo{}, err
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	if kind != "jpeg" && len(data) > MaxFile {
+		return photo{}, errors.New("файл больше 16 МБ: до 32 МБ бывает только JPEG")
+	}
+	img, err := decodeStream(ctx, data)
+	if ctx.Err() != nil {
+		return photo{}, stopped(ctx)
+	}
 	if err != nil {
 		return photo{}, errors.New("картинка повреждена: до конца не читается")
 	}
-	p := photo{img: img, kind: kind}
+	p := photo{img: img, kind: kind, turn: 1}
 	if kind == "jpeg" {
-		p.img = turn(img, orientation(data))
+		p.turn = orientation(data)
 	}
 	if moving(kind, data) {
 		p.notes = append(p.notes, note("warn", "Картинка движется: берется только первый кадр"))
@@ -162,27 +181,32 @@ func turn(img image.Image, how int) image.Image {
 	out := image.NewNRGBA(size)
 	for y := range h {
 		for x := range w {
-			var X, Y int
-			switch how {
-			case 2:
-				X, Y = w-1-x, y
-			case 3:
-				X, Y = w-1-x, h-1-y
-			case 4:
-				X, Y = x, h-1-y
-			case 5:
-				X, Y = y, x
-			case 6:
-				X, Y = h-1-y, x
-			case 7:
-				X, Y = h-1-y, w-1-x
-			case 8:
-				X, Y = y, w-1-x
-			}
+			X, Y := place(how, x, y, w, h)
 			copy(out.Pix[out.PixOffset(X, Y):][:4], src.Pix[src.PixOffset(x, y):][:4])
 		}
 	}
 	return out
+}
+
+// place: куда встает точка при повороте how.
+func place(how, x, y, w, h int) (int, int) {
+	switch how {
+	case 2:
+		return w - 1 - x, y
+	case 3:
+		return w - 1 - x, h - 1 - y
+	case 4:
+		return x, h - 1 - y
+	case 5:
+		return y, x
+	case 6:
+		return h - 1 - y, x
+	case 7:
+		return h - 1 - y, w - 1 - x
+	case 8:
+		return y, w - 1 - x
+	}
+	return x, y
 }
 
 func nrgba(img image.Image) *image.NRGBA {
@@ -195,17 +219,22 @@ func nrgba(img image.Image) *image.NRGBA {
 	return out
 }
 
+func fitted(w, h, side int) (int, int) {
+	switch {
+	case side <= 0 || max(w, h) <= side:
+		return w, h
+	case w >= h:
+		return side, max(1, h*side/w)
+	}
+	return max(1, w*side/h), side
+}
+
 // fit уменьшает до длинной стороны side; 0 и большее значение - не трогать.
 func fit(img image.Image, side int, how draw.Scaler) image.Image {
 	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if side <= 0 || max(w, h) <= side {
+	w, h := fitted(b.Dx(), b.Dy(), side)
+	if w == b.Dx() && h == b.Dy() {
 		return img
-	}
-	if w >= h {
-		w, h = side, max(1, h*side/w)
-	} else {
-		w, h = max(1, w*side/h), side
 	}
 	out := image.NewNRGBA(image.Rect(0, 0, w, h))
 	how.Scale(out, out.Rect, img, b, draw.Src, nil)
@@ -280,6 +309,13 @@ func encodeImage(ctx context.Context, img image.Image, to string, quality int, e
 	return b.Bytes(), notes, nil
 }
 
+func kindName(kind string) string {
+	if kind == "webp" {
+		return "WebP"
+	}
+	return strings.ToUpper(kind)
+}
+
 func extOf(kind string) string {
 	if kind == "jpeg" {
 		return "jpg"
@@ -288,34 +324,61 @@ func extOf(kind string) string {
 }
 
 func convertImage(ctx context.Context, q Request) (Result, error) {
-	p, err := openImage(q.File)
+	big := bigPhoto(q.File)
+	if big {
+		select {
+		case heavy <- struct{}{}:
+		case <-ctx.Done():
+			return Result{}, stopped(ctx)
+		}
+		defer func() {
+			debug.FreeOSMemory() // окно живет долго, и сотни мегабайт за ним остаться не должны
+			<-heavy
+		}()
+	}
+	p, err := readPhoto(ctx, q.File, true)
 	if err != nil {
 		return Result{}, err
+	}
+	if m, ok := p.img.(*image.RGBA); ok && big {
+		p.img = planar(m)
 	}
 	to := q.Opt["to"]
 	if to == "" || to == "same" {
 		to = p.kind
 	}
-	img := fit(p.img, q.num("side", 0, 0, 20000), draw.CatmullRom)
-	if ctx.Err() != nil {
-		return Result{}, stopped(ctx)
+	if s := p.img.Bounds(); big && to != "jpeg" {
+		w, h := fitted(s.Dx(), s.Dy(), q.num("side", 0, 0, 20000))
+		if w > maxPixels/h {
+			return Result{}, fmt.Errorf("снимок %s: в исходном размере он сохраняется только в JPEG. Выбери JPEG или уменьши длинную сторону, например до 1920", megapixels(w, h))
+		}
+	}
+	before, err := shot("До", p.img, p.turn, len(q.File), q.Whole)
+	if err != nil {
+		return Result{}, err
+	}
+	img, err := resize(ctx, p.img, q.num("side", 0, 0, 20000))
+	if err != nil {
+		return Result{}, err
+	}
+	p.img = nil
+	img = upright(img, p.turn)
+	if big {
+		runtime.GC()
 	}
 	data, notes, err := encodeImage(ctx, img, to, q.num("quality", 80, 1, 100), q.on("exact"))
 	if err != nil {
 		return Result{}, err
 	}
+	img = nil
+	made, err := decodeStream(ctx, data)
 	if ctx.Err() != nil {
 		return Result{}, stopped(ctx)
 	}
-	made, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return Result{}, errors.New("результат не читается обратно, файл не отдаю")
 	}
-	before, err := picture("До", p.img, len(q.File))
-	if err != nil {
-		return Result{}, err
-	}
-	after, err := picture("После", made, len(data))
+	after, err := shot("После", made, 1, len(data), q.Whole)
 	if err != nil {
 		return Result{}, err
 	}
@@ -325,4 +388,43 @@ func convertImage(ctx context.Context, q Request) (Result, error) {
 	}
 	return Result{Shots: []Picture{before, after}, Notes: append(p.notes, notes...), File: &File{Name: name + "-new." + extOf(to), Data: data},
 		Facts: []Fact{{Key: "Было", Value: strings.ToUpper(p.kind)}, {Key: "Стало", Value: strings.ToUpper(to)}}}, nil
+}
+
+// bigPhoto: снимок, которому нужны свой срок и своя очередь.
+func bigPhoto(data []byte) bool {
+	conf, kind, err := image.DecodeConfig(bytes.NewReader(data))
+	return err == nil && kind == "jpeg" && conf.Height > 0 && conf.Width > maxPixels/conf.Height
+}
+
+func resize(ctx context.Context, img image.Image, side int) (image.Image, error) {
+	s := img.Bounds()
+	if w, h := fitted(s.Dx(), s.Dy(), side); w == s.Dx() && h == s.Dy() {
+		return img, nil
+	}
+	switch img.(type) {
+	case *image.YCbCr, *image.Gray:
+		return shrink(ctx, img, side)
+	}
+	img = fit(img, side, draw.CatmullRom)
+	if ctx.Err() != nil {
+		return nil, stopped(ctx)
+	}
+	return img, nil
+}
+
+// shot: превью картинки, еще не повернутой; bare - только размеры.
+func shot(title string, img image.Image, how, size int, bare bool) (Picture, error) {
+	s := img.Bounds()
+	p := Picture{Title: title, Size: size}
+	if !bare {
+		var err error
+		if p, err = picture(title, turn(fit(img, maxPreview, draw.ApproxBiLinear), how), size); err != nil {
+			return p, err
+		}
+	}
+	p.Width, p.Height = s.Dx(), s.Dy()
+	if how >= 5 {
+		p.Width, p.Height = p.Height, p.Width
+	}
+	return p, nil
 }

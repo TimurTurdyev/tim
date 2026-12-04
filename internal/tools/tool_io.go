@@ -30,7 +30,7 @@ func (j *job) read(ctx context.Context) error {
 	}
 	limit, raw := kit.MaxText, j.spec.raw || j.entry.ID == "qr" && j.opt["mode"] == "off"
 	if raw {
-		limit = kit.MaxFile
+		limit = kit.FileLimit(j.entry.ID)
 	}
 	var err error
 	if j.exprFile != "" {

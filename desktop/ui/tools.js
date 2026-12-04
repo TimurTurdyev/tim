@@ -303,7 +303,8 @@ function seek(by) {
 /** @param {File | null | undefined} f */
 function take(f) {
   if (!open || !f) return;
-  if (f.size > 16 << 20) return host.toast("Файл больше 16 МБ: столько окно не обрабатывает");
+  const most = open?.tool.id === "image" ? 32 : 16;
+  if (f.size > most << 20) return host.toast(`Файл больше ${most} МБ: столько окно не обрабатывает`);
   open.file = f;
   adapt();
   run(0);

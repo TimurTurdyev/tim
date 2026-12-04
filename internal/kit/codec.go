@@ -33,7 +33,7 @@ func bytesResult(b []byte, name string) Result {
 		Notes: []Note{note("warn", "Внутри не текст, а %d байт данных: показано начало, целиком - в файле", len(b))}}
 }
 
-func convertBase64(_ context.Context, q Request) (Result, error) {
+func convertBase64(ctx context.Context, q Request) (Result, error) {
 	in := q.File
 	if in == nil {
 		in = []byte(q.Text)
@@ -65,9 +65,9 @@ func decode64(s string) ([]byte, error) {
 	return nil, errors.New("Base64 не разобрать: не хватает символов или смешаны два алфавита")
 }
 
-func convertImageText(_ context.Context, q Request) (Result, error) {
+func convertImageText(ctx context.Context, q Request) (Result, error) {
 	if q.Opt["mode"] != "off" {
-		p, err := openImage(q.File)
+		p, err := openImage(ctx, q.File)
 		if err != nil {
 			return Result{}, err
 		}
@@ -93,7 +93,7 @@ func convertImageText(_ context.Context, q Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	p, err := openImage(b)
+	p, err := openImage(ctx, b)
 	if err != nil {
 		return Result{}, err
 	}
@@ -193,7 +193,7 @@ func handleURL(_ context.Context, q Request) (Result, error) {
 	return r, nil
 }
 
-func handleGzip(_ context.Context, q Request) (Result, error) {
+func handleGzip(ctx context.Context, q Request) (Result, error) {
 	in := q.File
 	if q.Opt["mode"] != "off" {
 		if in == nil {
@@ -262,7 +262,7 @@ func weights(was, now int) []Fact {
 
 func handleQR(ctx context.Context, q Request) (Result, error) {
 	if q.Opt["mode"] == "off" {
-		p, err := openImage(q.File)
+		p, err := openImage(ctx, q.File)
 		if err != nil {
 			return Result{}, err
 		}

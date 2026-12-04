@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/pem"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/image/draw"
 )
 
 func do(t *testing.T, tool, text, more string, opt ...string) Result {
@@ -435,5 +438,42 @@ func TestCertificate(t *testing.T) {
 	r := good(t, do(t, "cert", s, ""))
 	if !slices.ContainsFunc(r.Facts, func(f Fact) bool { return f.Key == "Имена" && f.Value == "shop.example.com, www.example.com" }) {
 		t.Errorf("%+v", r.Facts)
+	}
+}
+
+// Плоскости JPEG поворачиваются и уменьшаются сами по себе: сверка с обычным путем через RGB.
+func TestPlanesMatchRGB(t *testing.T) {
+	near := func(name string, a, b image.Image) {
+		t.Helper()
+		if a.Bounds() != b.Bounds() {
+			t.Fatalf("%s: размер %v вместо %v", name, a.Bounds(), b.Bounds())
+		}
+		for y := range a.Bounds().Dy() {
+			for x := range a.Bounds().Dx() {
+				p, q := color.NRGBAModel.Convert(a.At(x, y)).(color.NRGBA), color.NRGBAModel.Convert(b.At(x, y)).(color.NRGBA)
+				for _, d := range []int{int(p.R) - int(q.R), int(p.G) - int(q.G), int(p.B) - int(q.B)} {
+					if d < -8 || d > 8 {
+						t.Fatalf("%s: точка %d,%d: %v вместо %v", name, x, y, p, q)
+					}
+				}
+			}
+		}
+	}
+	for _, ratio := range []image.YCbCrSubsampleRatio{image.YCbCrSubsampleRatio444, image.YCbCrSubsampleRatio422, image.YCbCrSubsampleRatio420, image.YCbCrSubsampleRatio440, image.YCbCrSubsampleRatio411, image.YCbCrSubsampleRatio410} {
+		src := image.NewYCbCr(image.Rect(0, 0, 161, 95), ratio)
+		for y := range 95 {
+			for x := range 161 {
+				src.Y[src.YOffset(x, y)] = uint8(40 + x)
+				src.Cb[src.COffset(x, y)], src.Cr[src.COffset(x, y)] = uint8(90+y/2), uint8(100+x/4)
+			}
+		}
+		for how := 1; how <= 8; how++ {
+			near(fmt.Sprint(ratio, " поворот ", how), upright(src, how), turn(src, how))
+		}
+		small, err := shrink(context.Background(), src, 60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		near(fmt.Sprint(ratio, " меньше"), small, fit(nrgba(src), 60, draw.CatmullRom))
 	}
 }

@@ -21,7 +21,7 @@ import (
 const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; " +
 	"connect-src 'self'%s; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-const maxBody = 2*kit.MaxText*6 + kit.MaxFile // текст в JSON бывает до шести раз длиннее
+const maxBody = 2*kit.MaxText*6 + kit.MaxPhoto // текст в JSON бывает до шести раз длиннее
 
 // desktopTools: разделу "Инструменты" от окна нужны буфер и выбор места. Данные здесь не остаются.
 type desktopTools struct {
@@ -106,7 +106,7 @@ func open(w http.ResponseWriter, r *http.Request, head any) ([]byte, error) {
 	}
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
-		return nil, errors.New("слишком много данных: до 2 МБ текста и 16 МБ в файле")
+		return nil, errors.New("слишком много данных: до 2 МБ текста и 16 МБ в файле, снимок JPEG до 32 МБ")
 	}
 	if len(b) < 4 || int(binary.BigEndian.Uint32(b)) > len(b)-4 {
 		return nil, errors.New("запрос не дошел целиком")

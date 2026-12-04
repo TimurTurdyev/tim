@@ -80,7 +80,7 @@ var toolSpecs = map[string]toolSpec{
 
 	"image": {raw: true, exact: true, data: true, flags: []toolFlag{{name: "to", opt: "to", usage: "формат", of: []string{"webp", "jpeg", "png", "gif", "bmp", "tiff", "same"}}, {name: "quality", opt: "quality", usage: "качество WebP и JPEG", num: 80, min: 1, max: 100},
 		{name: "side", opt: "side", usage: "уменьшить до этой длинной стороны", min: 1, max: 20000}, {name: "lossless", on: "exact=on", usage: "WebP без потерь"}},
-		long: "До 20 мегапикселей, GIF до 10. Исходный файл не меняется.", example: "tim tool image photo.jpg --to webp --quality 80 --out photo.webp\ntim tool image photo.png --side 1600 --to jpeg > small.jpg"},
+		long: "JPEG до 64 мегапикселей и 32 МБ, другие форматы до 20. В исходном размере больше 20 мегапикселей сохраняются только в JPEG,\nв другие форматы - с --side. GIF до 10 мегапикселей. Размер сам не меняется, исходный файл тоже.", example: "tim tool image photo.jpg --to webp --quality 80 --out photo.webp\ntim tool image photo.png --side 1600 --to jpeg > small.jpg"},
 	"vision": {raw: true, exact: true, data: true, flags: []toolFlag{{name: "kind", opt: "kind", usage: "вариант", of: []string{"protan", "deutan", "tritan", "gray"}}},
 		example: "tim tool vision screen.png --kind deutan --out seen.png"},
 }

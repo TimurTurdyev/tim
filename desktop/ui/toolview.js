@@ -150,7 +150,7 @@ export function outcome(tool, opts, r, urls) {
     if (tool.view === "image") {
       const pick = el("button", "main", "Выбрать картинку");
       pick.dataset.t = "pick";
-      box.append(el("div", "invite", pick, el("span", "dim", "или перетащи ее сюда. Исходный файл не изменится"), el("span", "small dim", "PNG, JPEG, WebP, GIF, BMP, TIFF до 16 МБ и 20 мегапикселей")));
+      box.append(el("div", "invite", pick, el("span", "dim", "или перетащи ее сюда. Исходный файл не изменится"), el("span", "small dim", tool.id === "image" ? "JPEG до 64 мегапикселей и 32 МБ, PNG, WebP, GIF, BMP, TIFF до 20 мегапикселей и 16 МБ" : "PNG, JPEG, WebP, GIF, BMP, TIFF до 16 МБ и 20 мегапикселей")));
     } else box.append(el("div", "empty", tool.view === "diff" ? "Вставь два текста, покажу разницу" : "Здесь появится результат"));
     return box;
   }
