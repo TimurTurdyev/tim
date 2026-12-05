@@ -371,7 +371,6 @@ func convertImage(ctx context.Context, q Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	img = nil
 	made, err := decodeStream(ctx, data)
 	if ctx.Err() != nil {
 		return Result{}, stopped(ctx)
