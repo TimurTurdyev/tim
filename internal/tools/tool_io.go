@@ -167,17 +167,21 @@ func askSecret(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("--ask-key: терминала нет, возьми --key-file")
 	}
-	defer func() { _ = tty.Close() }()
 	before, err := term.GetState(tty.Fd())
 	if err != nil {
+		_ = tty.Close()
 		return nil, errors.New("--ask-key: терминал не отвечает, возьми --key-file")
 	}
 	_, _ = io.WriteString(tty, "Ключ (не виден): ")
 	b, err := background(ctx, func() ([]byte, error) { return term.ReadPassword(tty.Fd()) })
 	_ = term.Restore(tty.Fd(), before)
 	_, _ = io.WriteString(tty, "\n")
+	if errors.Is(err, errStopped) {
+		return nil, err // без Close: на macOS он ждет, пока закончится чтение, а оно еще идет
+	}
+	_ = tty.Close()
 	if err != nil {
-		return nil, err
+		return nil, errors.New("ключ с терминала не прочитан")
 	}
 	if len(b) == 0 {
 		return nil, errors.New("ключ не введен")

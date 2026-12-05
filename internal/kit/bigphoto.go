@@ -42,7 +42,7 @@ func (s stream) Read(p []byte) (int, error) {
 }
 
 func megapixels(w, h int) string {
-	tenths := (w/1000*h + w%1000*h/1000) / 100
+	tenths := (w*h + 50_000) / 100_000
 	return fmt.Sprintf("%d x %d, %d,%d Мп", w, h, tenths/10, tenths%10)
 }
 
