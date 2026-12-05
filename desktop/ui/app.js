@@ -1,13 +1,13 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
 import { age, ago, bytes, esc, icon, put, span } from "./html.js";
 import * as tools from "./tools.js";
-import { ghosts, lastNote, noteOf } from "./told.js";
+import { ghosts, noteOf, noteOfRun } from "./told.js";
 import * as views from "./views.js";
 
 /** @import { Level, Mod, Result, Trouble, View } from "./types.js" */
 /** @import { Ghost, Left } from "./told.js" */
 /** Находка Cmd+K. does - что сделает Enter, text - слова, по которым ищется. @typedef {{ icon: string, title: string, note: string, kind: string, does: string, go: [string, string?], level?: Level, text?: string, near?: number, run?: string, typed?: boolean, type?: string }} Hit */
-/** shown - находки на экране, pick - какая из них выбрана: обновление списка ее не подменит. lost - выбранная исчезла, сама новая не выберется. back - вернулись из разбора, его итог виден до первой буквы. @typedef {{ query: string, pick: string, shown: Hit[], lost?: boolean, back?: boolean }} Search */
+/** shown - находки на экране, pick - какая из них выбрана: обновление списка ее не подменит. lost - выбранная исчезла, сама новая не выберется. back - разбор, из которого вернулись: его итог виден до первой буквы. @typedef {{ query: string, pick: string, shown: Hit[], lost?: boolean, back?: string }} Search */
 /** Место, куда можно вернуться: раздел, строка, фильтр, прокрутка и поиск, если пришли из него; left - что было на экране. @typedef {{ at: string, id?: string, filter: string, scroll: number, search: Search | null, left: Left }} Place */
 
 const maxFound = 7;
@@ -314,7 +314,7 @@ function drawHits() {
   const on = list[pos];
   search.pick = on ? keyOf(on) : "";
   put($(".hits"), list.map((h, i) => `${h.kind !== list[i - 1]?.kind ? `<div class="head">${h.kind}</div>` : ""}<div class="row ${i === pos ? "on" : ""}" data-hit="${esc(keyOf(h))}"><span class="ic ${h.level ?? "dim"}">${icon(h.icon)}</span><span class="cut">${esc(h.title)}</span><span class="dim cut">${esc(h.note)}</span></div>`).join("") || '<div class="empty">Ничего не нашлось</div>');
-  const last = search.back && returned ? lastNote(returned.left, data) : null;
+  const last = search.back && returned ? noteOfRun(returned.left, data, search.back) : null;
   put($(".last"), last ? `<span class="cut ${last.note.tone}">${esc(`${last.ref}: ${last.note.lines.map((l) => l.text).join(", ")}`)}</span>` : "");
   put($(".does"), `<span class="cut">${on ? `<b>Enter</b> ${esc(on.does)}` : list.length ? "Выбери стрелками, что открыть" : ""}</span><span><b>Esc</b> закрыть</span>`);
 }
@@ -332,7 +332,7 @@ function popup(html) {
 }
 const close = () => popup("");
 
-function find(query = "", pick = "", back = false) {
+function find(query = "", pick = "", back = "") {
   popup('<div class="box" role="dialog" aria-modal="true"><input id="query" placeholder="Порт, сайт, сервер, мод или команда: mail example.com" spellcheck="false" autocomplete="off"><div class="last" role="status"></div><div class="hits"></div><div class="does"></div></div>');
   search = { query, pick, shown: [], back };
   const input = /** @type {HTMLInputElement | null} */ ($("#query"));
@@ -384,7 +384,7 @@ function backLink() {
 
 /** На то же место; из находки поиска - в поиск с тем же запросом. */
 function back() {
-  const p = trail.pop();
+  const p = trail.pop(), line = at.startsWith("run:") ? at.slice(4) : "";
   if (!p) return;
   close();
   ({ at, filter } = p);
@@ -396,7 +396,7 @@ function back() {
   if (input) input.value = filter;
   if (scroll) scroll.scrollTop = p.scroll;
   if (at !== "tools") blur();
-  if (p.search) find(p.search.query, p.search.pick, true);
+  if (p.search) find(p.search.query, p.search.pick, line);
 }
 
 /** Переход из содержимого: Esc вернет сюда. @param {string} section @param {string} [id] @param {Place} [origin] */

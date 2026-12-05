@@ -241,8 +241,10 @@ func siteRow(host string, site, cert, reg health.Check, m *inspect.Mail) health.
 func domainChecks(domain string, quiet bool) ([]health.Check, health.Row) {
 	site := health.Site("https://" + domain)
 	cert := health.Cert(domain)
+	asked := time.Now()
 	reg, err := registration(domain, quiet)
 	term := health.RegOf(reg, err)
+	term.At = asked
 	m := inspect.MailCheck(domain, inspect.DKIMSelectors)
 	mail := health.MailOf(domain, m)
 	row := siteRow(domain, site, cert, term, m)

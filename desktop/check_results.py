@@ -201,6 +201,22 @@ def run(c, home):
     key("Escape")
     ok("под поиском ушедшая беда на месте, выбор свой", js(f"{row('docs.invalid')}?.className.includes('gone') && $('.row.on').dataset.row === 'site:zeta.invalid'") is True, js("text('.scroll')"))
 
+    # Два разбора сразу: в поиск возвращается итог только своего.
+    site("docs.invalid", cert="bad")
+    reply("cert zeta.invalid", host("zeta.invalid", check("сертификат", "bad")), hold=True)
+    js("window.tim.go('now', 'site:zeta.invalid')")
+    start("cert zeta.invalid")
+    key("Escape")
+    c.ask("cert docs.invalid")
+    key("Enter")
+    wait("text('h1') === 'cert docs.invalid'")
+    ended("cert docs.invalid")
+    (answers / "cert zeta.invalid.hold").unlink()
+    ended("cert zeta.invalid")
+    key("Escape")
+    ok("в поиске итог своего разбора, а не последнего", wait("$('#query')?.value === 'cert docs.invalid' && text('.last').startsWith('docs.invalid:')"), js("text('.box')"))
+    key("Escape")
+
     # 9. Сайт, которого еще не проверяли: один разбор не делает его исправным.
     js("window.tim.go('sites', 'new.invalid')")
     reply("site new.invalid", domain("new.invalid", check("домен")), host("new.invalid", check("сертификат")), host("new.invalid", check("сайт")))
@@ -238,6 +254,27 @@ def servers(c, home, told, start, ended):
     ended("server alpha")
     key("Escape")
     ok("снова отвечает", wait("text('.told').includes('снова отвечает')") and js("$('.row.on').dataset.row") == line, told())
+    sample = (home / "server.txt").read_text()
+    for pct, words in ((89, "появилось: диск"), (98, 'диск - стало хуже: было "/ 89%", теперь "/ 98%"'), (50, "больше нет: диск")):
+        (home / "server.txt").write_text(sample.replace("50% /", f"{pct}% /"))
+        start("server alpha")
+        ended("server alpha")
+        key("Escape")
+        ok(f"диск {pct}%: {words}", wait("!!$('.told')") and words in told(), told())
+    # Общий опрос начался позже разбора, а ответил раньше.
+    (home / "slow-alpha").touch()
+    start("server alpha")
+    began = view("v.runs[0].started")
+    for _ in range(40):
+        if not (home / "slow-alpha").exists():
+            break
+        time.sleep(.1)
+    js("fetch('/api/do?what=servers', {method: 'POST'}) && 1")
+    ok("опрос успел раньше разбора", wait(f"v.servers.find(s => s.name === 'alpha').at > {began} && v.runs[0].busy", 5, view))
+    ended("server alpha")
+    key("Escape")
+    ok("чужой ответ себе не приписан", wait("text('h1') !== 'server alpha'") and view("v.runs[0].line === 'server alpha' && !v.runs[0].told") is True and not told(), told())
+    wait("v.servers.every(s => !s.busy)", 10, view)
     before = view("v.servers.find(s => s.name === 'alpha').at")
     (home / "down-alpha").touch()
     start("server alpha --attacks")
@@ -267,6 +304,6 @@ def widths(c, home, site, reply, domain, check, start, ended):
     for width, height, shot in ((980, 620, "return-narrow"), (1076, 680, "return-1076")):
         c.tool("window_control", action="set_size", width=width, height=height)
         time.sleep(.4)
-        ok(f"{width}: ничего не вылезает", js("['.scroll', 'aside', '.told'].every(q => $(q).scrollWidth <= $(q).clientWidth) && document.body.scrollWidth <= innerWidth") is True)
+        ok(f"{width}: ничего не вылезает", js("[...document.querySelectorAll('.tile .cut')].every(e => e.scrollWidth <= e.clientWidth) && ['.scroll', 'aside', '.told'].every(q => $(q).scrollWidth <= $(q).clientWidth) && document.body.scrollWidth <= innerWidth") is True)
         c.shot(shot + "-dark")
         c.shot(shot + "-light", light=True)

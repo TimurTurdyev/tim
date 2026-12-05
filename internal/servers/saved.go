@@ -1,6 +1,7 @@
 package servers
 
 import (
+	"path/filepath"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/cache"
@@ -20,10 +21,12 @@ func save(s serverState) {
 	if runner.DryRun || s.Err != "" {
 		return
 	}
+	path := savedPath(s.Target)
+	defer cache.Lock(filepath.Dir(path))()
 	if _, at, ok := saved(s.Target); ok && at.After(s.asked) {
 		return
 	}
-	_ = cache.StoreAt(savedPath(s.Target), s, 0o644, s.asked)
+	_ = cache.StoreAt(path, s, 0o644, s.asked)
 }
 
 // saved: последнее известное состояние сервера и когда его сняли.

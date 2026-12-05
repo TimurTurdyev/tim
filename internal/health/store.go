@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/cache"
@@ -57,15 +56,7 @@ func (s Saved) since(c Check) time.Time {
 }
 
 // lock: запись читается, дополняется и пишется целиком, а пишут ее окно и tim из терминала или по расписанию.
-func lock() (unlock func()) {
-	_ = os.MkdirAll(checksDir(), 0o755)
-	f, err := os.OpenFile(filepath.Join(checksDir(), ".lock"), os.O_CREATE|os.O_RDONLY, 0o644)
-	if err != nil {
-		return func() {}
-	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
-	return func() { _ = f.Close() }
-}
+func lock() (unlock func()) { return cache.Lock(checksDir()) }
 
 func checksDir() string { return paths.State("checks") }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/runner"
@@ -33,6 +34,17 @@ func Path(dir, key string) string {
 		return '_'
 	}, strings.ToLower(key))
 	return filepath.Join(dir, safe+".json")
+}
+
+// Lock: пока не отпущен, записи каталога читает и меняет только один процесс.
+func Lock(dir string) (unlock func()) {
+	_ = os.MkdirAll(dir, 0o755)
+	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDONLY, 0o644)
+	if err != nil {
+		return func() {}
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+	return func() { _ = f.Close() }
 }
 
 // Load читает запись; ok=false - файла нет, он битый, пустой или в старом формате без value:

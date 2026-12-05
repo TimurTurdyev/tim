@@ -114,6 +114,16 @@ func TestRegAnswers(t *testing.T) {
 	if got := keep(d, nil); got[1] != "shop.example.com taken" || levelOf("shop.example.com", "домен") != level.OK || levelOf("example.org", "домен") != level.Bad {
 		t.Errorf("свежий ответ: %v", got)
 	}
+	// Обычная проверка началась раньше, а закончилась позже.
+	late := health.RegOf(&inspect.Domain{Expires: time.Now().Add(24 * time.Hour)}, nil)
+	late.At = time.Now().Add(-time.Minute)
+	health.SaveRows([]health.Row{{Name: "example.com", Checks: []health.Check{late}}})
+	if levelOf("example.com", "домен") != level.OK {
+		t.Error("опоздавшая обычная проверка затерла свежую регистрацию")
+	}
+	if c := health.DomainReg("example.com"); c.At.IsZero() {
+		t.Error("у обычной проверки регистрации нет времени вопроса")
+	}
 }
 
 // Отчет о поддомене несет регистрацию всего домена, но почту - только свою.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/runner"
@@ -25,6 +26,8 @@ type Result struct {
 	Answers []sites.Answer `json:"answers,omitempty"`
 	// Silent: сервер не ответил, причина как в сводке серверов.
 	Silent string `json:"silent,omitempty"`
+	// Asked: когда спросили сервер, если снято его обычное состояние.
+	Asked time.Time `json:"asked,omitzero"`
 }
 
 // ExecuteFor выполняет команду tim без терминала и вопросов и пишет Result в out.
@@ -38,7 +41,7 @@ func ExecuteFor(args []string, out io.Writer) error {
 	root.SetErr(ui.Writer())
 	var err error
 	text, rep := view.Capture(func() { err = root.Execute() })
-	res := Result{Text: strings.TrimRight(ui.StripANSI(text), "\n "), Answers: sites.Answers(rep, err)}
+	res := Result{Text: strings.TrimRight(ui.StripANSI(text), "\n "), Answers: sites.Answers(rep, err), Asked: servers.Printed()}
 	if s, ok := errors.AsType[servers.Silent](err); ok {
 		res.Silent = s.Why
 	}

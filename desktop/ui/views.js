@@ -74,9 +74,9 @@ export function nav(v, at, key) {
 }
 
 /** @param {{ group: number }[]} list */
-export const siteGap = (list) => list.some((s) => s.group === 3) ? `${list.filter((s) => s.group === 3).length} не проверено` : "";
+export const siteGap = (list) => list.some((s) => s.group === 3) ? `без данных ${list.filter((s) => s.group === 3).length}` : "";
 /** Кого в счете "в порядке" нет не из-за бед. @param {{ group: number }[]} list */
-export const serverGaps = (list) => [["не отвечает", 3], ["не опрошено", 4]].map(([word, g]) => [list.filter((s) => s.group === g).length, word]).filter(([n]) => n).map((x) => x.join(" "));
+export const serverGaps = (list) => [["без связи", 3], ["без данных", 4]].map(([word, g]) => [word, list.filter((s) => s.group === g).length]).filter(([, n]) => n).map((x) => x.join(" "));
 
 /** @param {View} v */
 export function tiles(v) {

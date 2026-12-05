@@ -39,19 +39,37 @@ function siteLine(t, was, now) {
 /** @param {Site} s @param {Set<string>} named о чем уже сказано */
 const others = (s, named) => (s.checks ?? []).filter((c) => ill(c.level) && !named.has(c.name)).map((c) => words[c.name]?.[0] ?? c.name);
 
-/** Что беспокоит на сервере. @param {Server | undefined} s */
-const worries = (s) => [...new Set([...s?.news ?? [], ...(s?.findings ?? []).filter((f) => ill(f.level)).map((f) => f.area ?? f.text)])];
+/** Что беспокоит на сервере: по каждому месту худший уровень и слова. @param {Server | undefined} s @returns {Map<string, { level: Level, text: string }>} */
+function worries(s) {
+  /** @type {Map<string, { level: Level, text: string }>} */
+  const out = new Map((s?.news ?? []).map((x) => [x, { level: "warn", text: "" }]));
+  for (const f of s?.findings ?? []) {
+    if (!ill(f.level)) continue;
+    const key = f.area ?? f.text, was = out.get(key);
+    out.set(key, { level: was?.level === "bad" || f.level === "bad" ? "bad" : "warn", text: [was?.text, f.text].filter(Boolean).join(", ") });
+  }
+  return out;
+}
 
 /** @param {Told} t @param {Server | undefined} was @param {Server} now @returns {{ lines: Line[], kept: string[] } | null} */
 function serverNote(t, was, now) {
   if (t.state !== "taken" || now.at !== t.at || now.group === 3) return null;
   const before = worries(was), after = worries(now), known = !!was?.at;
-  const gone = before.filter((x) => !after.includes(x)), fresh = after.filter((x) => !before.includes(x)), kept = after.filter((x) => before.includes(x));
+  const gone = [...before.keys()].filter((x) => !after.has(x)), fresh = [...after.keys()].filter((x) => !before.has(x));
   /** @type {Line[]} */
   const lines = [];
+  /** @type {string[]} */
+  const kept = [];
   if (was?.group === 3) lines.push({ tone: "ok", text: "снова отвечает" });
   if (gone.length) lines.push({ tone: "ok", text: `больше нет: ${gone.join(", ")}` });
-  if (fresh.length) lines.push({ tone: now.group === 0 ? "bad" : "warn", text: `${known ? "появилось" : "замечания"}: ${fresh.join(", ")}` });
+  if (fresh.length) lines.push({ tone: fresh.some((x) => after.get(x)?.level === "bad") ? "bad" : "warn", text: `${known ? "появилось" : "замечания"}: ${fresh.join(", ")}` });
+  for (const [key, x] of after) {
+    const old = before.get(key);
+    if (!old) continue;
+    if (old.level === x.level && old.text === x.text) { kept.push(key); continue; }
+    const how = old.level === x.level ? "изменилось" : x.level === "bad" ? "стало хуже" : "стало легче";
+    lines.push({ tone: x.level === "bad" ? "bad" : "warn", text: `${key} - ${how}: было "${old.text}", теперь "${x.text}"` });
+  }
   if (!lines.length) lines.push({ tone: "dim", text: known ? "без изменений" : "ответил" });
   return { lines, kept };
 }
@@ -112,10 +130,11 @@ export function ghosts(left, v, id) {
   });
 }
 
-/** Последний разбор одной строкой - для поиска, в который вернулись. @param {Left} left @param {View} v @returns {{ ref: string, note: Note } | null} */
-export function lastNote(left, v) {
-  for (const r of runsSince(left, v)) for (const t of r.told ?? []) {
-    const note = noteOf(left, v, t.from, t.ref);
+/** Что сказал разбор, из которого вернулись в поиск; о других молчим. @param {Left} left @param {View} v @param {string} line @returns {{ ref: string, note: Note } | null} */
+export function noteOfRun(left, v, line) {
+  const own = { ...v, runs: (v.runs ?? []).filter((r) => r.line === line) };
+  for (const t of own.runs[0]?.told ?? []) {
+    const note = noteOf(left, own, t.from, t.ref);
     if (note) return { ref: t.ref, note };
   }
   return null;

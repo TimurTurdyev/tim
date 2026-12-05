@@ -24,6 +24,12 @@ type Silent struct {
 	Why string
 }
 
+// printed: когда спросили сервер, чей отчет напечатан; окно узнает по нему ответ своего запуска.
+var printed time.Time
+
+// Printed: время вопроса напечатанного отчета; пусто - обычного отчета не было.
+func Printed() time.Time { return printed }
+
 // printServer: отчёт о сервере строками или JSON.
 func printServer(target string, asJSON bool) error {
 	asked := time.Now()
@@ -33,6 +39,7 @@ func printServer(target string, asJSON bool) error {
 	}
 	findings := evaluate(target, r)
 	remembered := observe(target, r)
+	printed = asked
 	save(serverState{asked: asked, Target: target, Report: r, Findings: findings, Remembered: remembered})
 	if asJSON {
 		return ui.JSON(struct {

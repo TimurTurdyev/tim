@@ -158,7 +158,12 @@ func mailOfParts(parts []inspect.Part) Check {
 }
 
 // DomainReg проверяет, до каких пор оплачен домен.
-func DomainReg(domain string) Check { return RegOf(Registration(domain)) }
+func DomainReg(domain string) Check {
+	at := time.Now()
+	c := RegOf(Registration(domain))
+	c.At = at
+	return c
+}
 
 // RegOf: то же по уже полученной регистрации.
 func RegOf(d *inspect.Domain, err error) Check {

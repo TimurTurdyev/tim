@@ -25,6 +25,7 @@ SSH = """#!/bin/sh
 for a in "$@"; do case "$a" in alpha|beta|gamma) host=$a;; esac; done
 case "$*" in *-G*) printf 'hostname %s.invalid\\nport 22\\nuser deploy\\n' "$host"; exit;; esac
 [ -e "$HOME/down-$host" ] && exit 255
+[ -e "$HOME/slow-$host" ] && { rm "$HOME/slow-$host"; sleep 5; }
 case "$host" in beta) sleep 3;; gamma) exit 255;; esac
 cat "$HOME/server.txt"
 """
