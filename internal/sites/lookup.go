@@ -11,6 +11,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/dnsq"
+	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/netinfo"
 	"github.com/TimurTurdyev/tim/internal/par"
@@ -39,11 +40,18 @@ type certJSON struct {
 	Chain     []string  `json:"chain,omitempty"`
 	Verified  bool      `json:"verified"`
 	Error     string    `json:"error,omitempty"`
+
+	check health.Check // уходит только окну
 }
+
+type certList []certJSON
 
 func certJSONOf(host, port string) certJSON {
 	c := certJSON{Host: host, Port: port}
+	at := time.Now()
 	info, err := inspect.Cert(host, port)
+	c.check = health.CertOf(host, info, err)
+	c.check.At = at
 	if err != nil {
 		c.Error = err.Error()
 		return c
@@ -164,7 +172,7 @@ func printCert(arg string, asJSON bool) error {
 	host, port := netinfo.HostPort(arg, "443")
 	c := certJSONOf(host, port)
 	if c.Subject == "" && c.Error != "" {
-		return ui.Errorf("%s:%s: %s", host, port, c.Error)
+		return certError{ui.Errorf("%s:%s: %s", host, port, c.Error), c}
 	}
 	facts := report.Facts{{Key: "кому", Value: c.Subject}, {Key: "кем", Value: strings.TrimSpace(c.Issuer + "  " + c.IssuerOrg)},
 		{Key: "имена", Value: strings.Join(c.Names, " ")}, {Key: "с", Value: c.NotBefore.Format("2006-01-02")},
@@ -210,7 +218,7 @@ func printExpiries(cfg *config.Config, hosts []string, asJSON bool) error {
 		}
 		t.Rows = append(t.Rows, []any{c.Host, report.Mark{Text: days.Value, Level: days.Level}, c.Issuer, note})
 	}
-	err := view.Show(report.Report{Schema: "tim.cert.list/1", Data: certs, Blocks: []report.Block{t}}, asJSON)
+	err := view.Show(report.Report{Schema: "tim.cert.list/1", Data: certList(certs), Blocks: []report.Block{t}}, asJSON)
 	if err == nil && bad > 0 {
 		return ui.Verdictf("требуют внимания: %d из %d", bad, len(certs))
 	}

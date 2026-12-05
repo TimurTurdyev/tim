@@ -34,24 +34,39 @@ func registration(domain string, quiet bool) (*inspect.Domain, error) {
 }
 
 type domainAbout struct {
-	reg  *inspect.Domain
-	mail *inspect.Mail
+	reg    *inspect.Domain
+	regErr error
+	mail   *inspect.Mail
+}
+
+// domainData: данные отчета и то, что из них нужно карточкам сайтов; в JSON уходит сам отчет.
+type domainData struct {
+	*domaudit.Report
+	found []Answer
 }
 
 // aboutDomain: регистрация и почта домена; quiet - регистрацию спрашиваем только у реестра зоны.
 func aboutDomain(domain string, quiet bool) domainAbout {
 	var a domainAbout
 	par.All(func() {
-		if d, err := registration(domain, quiet); err == nil {
-			a.reg = d
+		if a.reg, a.regErr = registration(domain, quiet); a.regErr != nil {
+			a.reg = nil
 		}
 	}, func() { a.mail = inspect.MailCheck(domain, inspect.DKIMSelectors) })
 	return a
 }
 
+func (a domainAbout) answers(domain string) []Answer {
+	out := regAnswer(inspect.Registrable(domain), a.reg, a.regErr)
+	if a.mail != nil {
+		out = append(out, mailAnswer(domain, a.mail))
+	}
+	return out
+}
+
 // domainReport: всё о домене блоками; Data - то же, что уходит в --json.
 func domainReport(rep *domaudit.Report, about domainAbout) report.Report {
-	r := report.Report{Schema: "tim.domain/1", Title: rep.Domain, Data: rep}
+	r := report.Report{Schema: "tim.domain/1", Title: rep.Domain, Data: domainData{rep, about.answers(rep.Domain)}}
 	found := domainFindings(rep)
 	if len(found) > 0 {
 		worst := level.Skip

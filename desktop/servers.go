@@ -95,6 +95,10 @@ func (a *desk) listServers() []servers.Server {
 				continue
 			}
 			old := v.Servers[j]
+			if old.At > s.At { // пока читали кэш, пришел ответ новее
+				list[i] = old
+				continue
+			}
 			// Не ответивший остается таким, пока кто-нибудь не снял с него данные позже.
 			if old.Group == serverSilent && s.At <= old.tried {
 				list[i].Group, list[i].Error, list[i].tried = old.Group, old.Error, old.tried
@@ -118,20 +122,33 @@ func (a *desk) loadServers() {
 		}
 	})
 	servers.Each(targets, func(s servers.State) {
-		var fresh server
-		if s.Err == "" {
-			fresh = serverOf(s, time.Now())
-		}
-		a.change(func(v *view) {
-			i := slices.IndexFunc(v.Servers, func(o server) bool { return o.Name == s.Target })
-			if i < 0 {
-				return
-			}
-			if s.Err != "" { // прошлые данные остаются в карточке со своим временем
-				v.Servers[i].Busy, v.Servers[i].Group, v.Servers[i].Error, v.Servers[i].tried = false, serverSilent, s.Err, now()
-				return
-			}
-			v.Servers[i] = fresh
-		})
+		a.putServer(s.Target, s.Asked(), s.Err, true)
 	})
+}
+
+// putServer показывает, чем ответил сервер: самое новое из кэша. Отказ оставляет прошлые данные со своим временем, а
+// данные, снятые после вопроса, его отменяют. round - это ответ общего обхода. Возвращает время данных.
+func (a *desk) putServer(alias string, asked time.Time, why string, round bool) int64 {
+	s, at, ok := servers.Last(servers.Server{Alias: alias})
+	fresh := server{}
+	if ok {
+		s.Target = alias
+		fresh = serverOf(s, at)
+	}
+	tried := asked.UnixMilli()
+	a.change(func(v *view) {
+		i := slices.IndexFunc(v.Servers, func(o server) bool { return o.Name == alias })
+		if i < 0 {
+			return
+		}
+		one := &v.Servers[i]
+		busy := one.Busy && !round
+		if ok && fresh.At >= one.At && (why == "" || fresh.At > tried) && fresh.At > one.tried {
+			*one = fresh
+		} else if why != "" && one.At <= tried {
+			one.Group, one.Error, one.tried = serverSilent, why, max(tried, one.tried)
+		}
+		one.Busy = busy
+	})
+	return fresh.At
 }

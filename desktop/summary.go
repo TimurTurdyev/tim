@@ -41,18 +41,21 @@ func summaryOf(v *view, at time.Time) summary {
 		}
 	}
 	oldest := at.UnixMilli()
-	var sites, servers, mail int
+	var sites, servers, silent, partly int
 	for _, s := range v.Sites {
 		if s.At == 0 {
 			sites++
 		} else {
 			oldest = min(oldest, s.At)
-			if slices.ContainsFunc(s.Checks, func(c check) bool { return c.Part }) {
-				mail++
+			if slices.ContainsFunc(s.Checks, check.unsure) {
+				partly++
 			}
 		}
 	}
 	for _, s := range v.Servers {
+		if s.Group == serverSilent {
+			silent++
+		}
 		switch {
 		case s.At > 0:
 			oldest = min(oldest, s.At)
@@ -68,7 +71,8 @@ func summaryOf(v *view, at time.Time) summary {
 			note = append(note, fmt.Sprintf(text, n))
 		}
 	}
-	add("не проверено %d", sites+servers+mail)
+	add("не проверено %d", sites+servers+partly)
+	add("не отвечает %d", silent)
 	if v.PortsError != "" {
 		note = append(note, "порты не прочитаны")
 	}
@@ -77,7 +81,7 @@ func summaryOf(v *view, at time.Time) summary {
 	}
 	if age > staleAfter {
 		what := "самая давняя проверка"
-		if sites+servers+mail > 0 { // рядом уже сказано про проверки, а места в одну строку
+		if sites+servers+partly+silent > 0 { // рядом уже сказано про проверки, а места в одну строку
 			what = "самая давняя"
 		}
 		note = append(note, fmt.Sprintf("%s %d дн назад", what, int(age.Hours()/24)))
@@ -116,7 +120,7 @@ func summaryOf(v *view, at time.Time) summary {
 		return set("worried", brand.Worried, strconv.Itoa(urgent), text)
 	case v.PortsError != "" || v.Machine.DiskFree == 0:
 		return set("worried", brand.Worried, "!", "Не все прочитано")
-	case sites+servers+mail > 0:
+	case sites+servers+partly > 0:
 		return set("blank", brand.Calm, "?", "Проверено не все")
 	case len(note) > 0:
 		s.Blink = brand.MascotPath(brand.Calm | brand.Blink)

@@ -19,6 +19,12 @@ func Registration(domain string) (*inspect.Domain, error) {
 	})
 }
 
+// RegistrationAt: когда получена запомненная регистрация; пусто - ее нет.
+func RegistrationAt(domain string) time.Time {
+	e, _ := cache.Load[*inspect.Domain](cache.Path(paths.State("whois"), domain))
+	return e.Fetched
+}
+
 // RegistrationOwn: то же без посредника rdap.org.
 func RegistrationOwn(domain string) (*inspect.Domain, error) {
 	return cache.Get(cache.Path(paths.State("whois"), domain), CacheTTL, func() (*inspect.Domain, error) {

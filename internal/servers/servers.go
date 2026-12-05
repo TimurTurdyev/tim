@@ -37,6 +37,8 @@ type serverState struct {
 	Err      string         `json:"error,omitempty"`
 	// Remembered: первый сбор запомнил всё своим - "запомнил 14 ключей ssh, 9 портов".
 	Remembered string `json:"remembered,omitempty"`
+
+	asked time.Time
 }
 
 func (s serverState) level() level.Level {

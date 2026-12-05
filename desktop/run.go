@@ -99,8 +99,11 @@ type run struct {
 	Line    string `json:"line"`
 	Busy    bool   `json:"busy"`
 	Started int64  `json:"started"`
-	At      int64  `json:"at"` // когда пришел итог, 0 - еще не было
+	At      int64  `json:"at"`    // когда пришел итог, 0 - еще не было
+	Ended   int64  `json:"ended"` // когда закончился, в том числе неудачей
 	Error   string `json:"error,omitempty"`
+	// Told: что этот запуск сказал карточкам; у идущего - о ком он спрашивает.
+	Told []told `json:"told"`
 
 	result cmd.Result
 	stop   context.CancelFunc
@@ -136,7 +139,10 @@ func (a *desk) runLine(line string, sure bool) {
 			r = v.Runs[i]
 			v.Runs = slices.Delete(v.Runs, i, i+1)
 		}
-		r.Busy, r.Started, r.stop = true, now(), stop
+		r.Busy, r.Started, r.stop, r.Told = true, now(), stop, nil
+		if how == runNow {
+			r.Told = asks(v, args)
+		}
 		v.Runs = append([]*run{r}, v.Runs...)
 		for i := len(v.Runs) - 1; i > 0 && len(v.Runs) > runsKept; i-- {
 			if !v.Runs[i].Busy {
@@ -148,12 +154,14 @@ func (a *desk) runLine(line string, sure bool) {
 	if r == nil {
 		return
 	}
+	asked := time.Now()
 	res, err := execute(ctx, args, how == runAsk)
-	if err == nil && res.Error == "" {
-		a.keepMail(res.Mail)
+	var kept []told
+	if how == runNow {
+		kept = a.keep(args, asked, res, err)
 	}
 	a.change(func(*view) {
-		r.Busy, r.Error, r.stop = false, res.Error, nil
+		r.Busy, r.Error, r.stop, r.Told, r.Ended = false, res.Error, nil, kept, now()
 		switch {
 		case errors.Is(err, context.Canceled):
 			r.Error = "Остановлено"
@@ -166,15 +174,15 @@ func (a *desk) runLine(line string, sure bool) {
 }
 
 // ready: готовый ответ вместо команды, только в проверочной сборке.
-var ready func(args []string) (cmd.Result, bool)
+var ready func(ctx context.Context, args []string) (cmd.Result, bool, error)
 
 // execute: читающую команду выполняет сама программа окна отдельным процессом, меняющую - установленный tim:
 // службы запоминают путь к программе, и путь окна им не годится.
 func execute(ctx context.Context, args []string, changes bool) (cmd.Result, error) {
 	var res cmd.Result
 	if ready != nil {
-		if res, ok := ready(args); ok {
-			return res, nil
+		if res, ok, err := ready(ctx, args); ok {
+			return res, err
 		}
 	}
 	if changes {

@@ -68,6 +68,8 @@ type Report struct {
 	TLS    *TLS              `json:"tls,omitempty"`
 	HTTP   *inspect.Page     `json:"http,omitempty"`
 	Errors map[string]string `json:"errors,omitempty"`
+
+	found []Answer // уходит только окну
 }
 
 type TLS struct {
@@ -80,21 +82,33 @@ type TLS struct {
 func Collect(host, target string) *Report {
 	r := &Report{Host: host, Errors: map[string]string{}}
 	var dnsErr, geoErr, domainErr, tlsErr, httpErr error
+	base, asked := inspect.Registrable(host), time.Now()
+	var cert, page health.Check
 	par.All(
 		func() {
 			if r.IPs, dnsErr = net.LookupHost(host); dnsErr == nil {
 				r.Geo, geoErr = inspect.IPGeo(r.IPs[0])
 			}
 		},
-		func() { r.Domain, domainErr = health.Registration(inspect.Registrable(host)) },
+		func() { r.Domain, domainErr = health.Registration(base) },
 		func() {
-			info, err := inspect.Cert(host, "443")
+			info, err := inspect.Cert(host, certPort)
+			cert = health.CertOf(host, info, err)
 			if tlsErr = err; err == nil {
 				r.TLS = &TLS{Issuer: info.Leaf().Issuer.CommonName, Expires: info.Leaf().NotAfter, Verified: info.VerifyErr == nil}
 			}
 		},
-		func() { r.HTTP, httpErr = inspect.HTTP(target) },
+		func() {
+			r.HTTP, httpErr = inspect.HTTP(target)
+			page = health.SiteOf(target, r.HTTP, httpErr)
+		},
 	)
+	cert.At, page.At = asked, asked
+	r.found = append(regAnswer(base, r.Domain, domainErr), Answer{Host: host, Check: cert})
+	// Проверка сайта открывает главную по https; чужой путь или http о ней ничего не говорят.
+	if strings.EqualFold(strings.TrimSuffix(target, "/"), "https://"+host) {
+		r.found = append(r.found, Answer{Host: host, Check: page})
+	}
 	for k, err := range map[string]error{"dns": dnsErr, "geo": geoErr, "domain": domainErr, "tls": tlsErr, "http": httpErr} {
 		if err != nil {
 			r.Errors[k] = err.Error()

@@ -18,15 +18,22 @@ import (
 // serverTimeout: сколько ждать ssh и скрипт отчёта.
 const serverTimeout = 15 * time.Second
 
+// Silent: сервер не ответил. Why - та же причина, что в сводке.
+type Silent struct {
+	error
+	Why string
+}
+
 // printServer: отчёт о сервере строками или JSON.
 func printServer(target string, asJSON bool) error {
+	asked := time.Now()
 	r, err := collectFull(target)
 	if err != nil {
-		return ui.Errorf("%s: %v; маршрут и вход проверит tim ssh %s", target, err, target)
+		return Silent{ui.Errorf("%s: %v; маршрут и вход проверит tim ssh %s", target, err, target), sshError(err)}
 	}
 	findings := evaluate(target, r)
 	remembered := observe(target, r)
-	save(serverState{Target: target, Report: r, Findings: findings, Remembered: remembered})
+	save(serverState{asked: asked, Target: target, Report: r, Findings: findings, Remembered: remembered})
 	if asJSON {
 		return ui.JSON(struct {
 			Report   srvinfo.Report  `json:"report"`

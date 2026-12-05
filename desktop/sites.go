@@ -42,6 +42,9 @@ type check struct {
 	Unread string `json:"unread,omitempty"`
 }
 
+// unsure: по этой проверке нельзя сказать, что все хорошо. Срок домена многие зоны не отдают вовсе.
+func (c check) unsure() bool { return c.Part || c.Level == report.Skip && c.Name != "домен" }
+
 // retry: последний раз ответили не на все, недостающее - из прежнего ответа.
 type retry struct {
 	Unread string `json:"unread"`
@@ -67,6 +70,15 @@ func siteOf(r health.Row, at time.Time) site {
 			one.Retry = &retry{c.Retry.Unread, c.Retry.Since.UnixMilli()}
 		}
 		s.Checks = append(s.Checks, one)
+	}
+	// После одного разбора известна только часть проверок: о непроверенном молчать нельзя.
+	if !at.IsZero() {
+		for _, name := range []string{"сайт", "сертификат", "почта"} {
+			if !slices.ContainsFunc(s.Checks, func(c check) bool { return c.Name == name }) {
+				s.Checks = append(s.Checks, check{Name: name, Text: "-"})
+				s.Group = siteUnknown
+			}
+		}
 	}
 	switch r.Level() {
 	case report.Bad:
@@ -141,17 +153,4 @@ func (a *desk) loadSites(only string) {
 			}
 		})
 	})
-}
-
-// keepMail: разбор почты обновляет сайты этого домена, остальные их проверки остаются с прежним временем.
-func (a *desk) keepMail(answers []sites.MailAnswer) {
-	if len(answers) == 0 {
-		return
-	}
-	cfg, err := config.Load()
-	if err != nil {
-		cfg = a.env.Cfg
-	}
-	sites.KeepMail(sites.Hosts(cfg), answers)
-	a.listSites()
 }

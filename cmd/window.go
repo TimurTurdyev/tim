@@ -8,6 +8,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/runner"
+	"github.com/TimurTurdyev/tim/internal/servers"
 	"github.com/TimurTurdyev/tim/internal/sites"
 	"github.com/TimurTurdyev/tim/internal/tui"
 	"github.com/TimurTurdyev/tim/internal/ui"
@@ -20,8 +21,10 @@ type Result struct {
 	Report json.RawMessage `json:"report,omitempty"`
 	Text   string          `json:"text,omitempty"`
 	Error  string          `json:"error,omitempty"`
-	// Mail: итоги почты для карточек сайтов, отчет для этого не разбирают.
-	Mail []sites.MailAnswer `json:"mail,omitempty"`
+	// Answers: ответы для карточек сайтов, отчет для этого не разбирают.
+	Answers []sites.Answer `json:"answers,omitempty"`
+	// Silent: сервер не ответил, причина как в сводке серверов.
+	Silent string `json:"silent,omitempty"`
 }
 
 // ExecuteFor выполняет команду tim без терминала и вопросов и пишет Result в out.
@@ -35,13 +38,16 @@ func ExecuteFor(args []string, out io.Writer) error {
 	root.SetErr(ui.Writer())
 	var err error
 	text, rep := view.Capture(func() { err = root.Execute() })
-	res := Result{Text: strings.TrimRight(ui.StripANSI(text), "\n ")}
+	res := Result{Text: strings.TrimRight(ui.StripANSI(text), "\n "), Answers: sites.Answers(rep, err)}
+	if s, ok := errors.AsType[servers.Silent](err); ok {
+		res.Silent = s.Why
+	}
 	if rep != nil {
 		raw, encErr := report.Encode(*rep)
 		if encErr != nil {
 			return encErr
 		}
-		res.Report, res.Mail = raw, sites.MailAnswers(rep)
+		res.Report = raw
 	}
 	switch _, verdict := errors.AsType[ui.Verdict](err); {
 	case err == nil:

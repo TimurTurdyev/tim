@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
@@ -56,7 +57,15 @@ func MailCheck(verdict level.Level, reasons []string) Check {
 
 // Site запрашивает сайт и оценивает ответ.
 func Site(url string) Check {
+	at := time.Now()
 	page, err := inspect.HTTP(url)
+	c := SiteOf(url, page, err)
+	c.At = at
+	return c
+}
+
+// SiteOf: то же по уже полученному ответу.
+func SiteOf(url string, page *inspect.Page, err error) Check {
 	if err != nil {
 		c := SiteCheck(0, err)
 		c.Fix = "на каком шаге рвётся - DNS, соединение, TLS: tim http " + url
@@ -74,7 +83,15 @@ func Site(url string) Check {
 
 // Cert проверяет срок и пригодность сертификата.
 func Cert(host string) Check {
+	at := time.Now()
 	info, err := inspect.Cert(host, "443")
+	c := CertOf(host, info, err)
+	c.At = at
+	return c
+}
+
+// CertOf: то же по уже полученному сертификату.
+func CertOf(host string, info *inspect.CertInfo, err error) Check {
 	if err != nil {
 		return Check{Name: "сертификат", Level: level.Bad, Text: "нет", Detail: "сертификат не получен: " + ui.ShortErr(err),
 			Fix: "что не так - tim cert " + host}

@@ -3,9 +3,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/TimurTurdyev/tim/cmd"
 	"github.com/TimurTurdyev/tim/internal/paths"
@@ -33,11 +36,35 @@ func (a *desk) newTools() *desktopTools {
 	}
 }
 
+// Ответ команды лежит в answers/<команда>.json: сам Result и, если надо, fail - ошибка запуска. Пока рядом файл
+// .hold, команда идет.
 func init() {
-	ready = func(args []string) (cmd.Result, bool) {
-		var res cmd.Result
-		data, err := os.ReadFile(paths.Home() + "/answers/" + strings.Join(args, " ") + ".json")
-		ok := err == nil && json.Unmarshal(data, &res) == nil
-		return res, ok
+	ready = func(ctx context.Context, args []string) (cmd.Result, bool, error) {
+		var res struct {
+			cmd.Result
+			Fail string `json:"fail"`
+		}
+		path := paths.Home() + "/answers/" + strings.Join(args, " ")
+		if _, err := os.Stat(path + ".json"); err != nil {
+			return res.Result, false, nil
+		}
+		for {
+			if _, err := os.Stat(path + ".hold"); err != nil {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return res.Result, true, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		data, err := os.ReadFile(path + ".json")
+		if err == nil {
+			err = json.Unmarshal(data, &res)
+		}
+		if err == nil && res.Fail != "" {
+			err = errors.New(res.Fail)
+		}
+		return res.Result, true, err
 	}
 }

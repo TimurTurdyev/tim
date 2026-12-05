@@ -24,7 +24,7 @@ func TestKeepMail(t *testing.T) {
 	m := &inspect.Mail{At: time.Now(), MX: []string{"mx.example.com 10"}, SPF: "v=spf1 -all", DMARC: "v=DMARC1; p=reject", DKIM: map[string]string{"mail": "p=AAAA"}}
 	keep := func(domain string) {
 		r, _ := mailReport(domain, m, report.Finding{})
-		KeepMail(hosts, MailAnswers(&r))
+		Keep(hosts, Answers(&r, nil))
 	}
 	mail := func(host string) level.Level {
 		r, _ := health.SavedRow(host)

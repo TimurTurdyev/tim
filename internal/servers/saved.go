@@ -14,12 +14,16 @@ import (
 
 func savedPath(target string) string { return cache.Path(paths.State("servers"), hostKey(target)) }
 
-// save запоминает состояние доступного сервера; недоступный не затирает последнее известное.
+// save запоминает состояние доступного сервера со временем вопроса; недоступный не затирает последнее известное,
+// а опоздавший ответ - более новый.
 func save(s serverState) {
 	if runner.DryRun || s.Err != "" {
 		return
 	}
-	_ = cache.Store(savedPath(s.Target), s, 0o644)
+	if _, at, ok := saved(s.Target); ok && at.After(s.asked) {
+		return
+	}
+	_ = cache.StoreAt(savedPath(s.Target), s, 0o644, s.asked)
 }
 
 // saved: последнее известное состояние сервера и когда его сняли.
@@ -30,7 +34,7 @@ func saved(target string) (serverState, time.Time, bool) {
 
 // collect: состояние сервера по ssh, удачное - в кэш.
 func collect(t Server) serverState {
-	s := serverState{Target: t.Alias}
+	s := serverState{Target: t.Alias, asked: time.Now()}
 	r, err := srvinfoCollect(t.Alias)
 	if err != nil {
 		s.Err = sshError(err)

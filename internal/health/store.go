@@ -164,25 +164,28 @@ func join(a, b Check) Check {
 	return out
 }
 
-// SaveCheck запоминает одну проверку, сделанную отдельно: остальные и их давность не меняются.
-func SaveCheck(name string, c Check) {
+// SaveCheck запоминает одну проверку, сделанную отдельно: остальные и их давность не меняются. Возвращает то, что
+// теперь записано: более новый прежний ответ остается.
+func SaveCheck(name string, c Check) Check {
 	if runner.DryRun || c.At.IsZero() {
-		return
+		return c
 	}
 	defer lock()()
 	path := cache.Path(checksDir(), name)
 	old, ok := SavedRow(name)
 	if !ok {
 		_ = cache.StoreAt(path, Row{Name: name, Checks: []Check{c}}, 0o644, c.At)
-		return
+		return c
 	}
 	row := Row{Name: old.Name, Checks: slices.Clone(old.Checks)}
 	if i := slices.IndexFunc(row.Checks, func(o Check) bool { return o.Name == c.Name }); i >= 0 {
-		row.Checks[i] = old.better(c)
+		c = old.better(c)
+		row.Checks[i] = c
 	} else {
 		row.Checks = append(row.Checks, c)
 	}
 	_ = cache.StoreAt(path, row, 0o644, old.At)
+	return c
 }
 
 // SavedRow: последняя проверка сайта или сервера.
