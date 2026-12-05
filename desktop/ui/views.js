@@ -2,6 +2,7 @@
 import { ago, bytes, count, esc, icon, span } from "./html.js";
 
 /** @import { Block, Cell, Column, Disk, Finding, Mod, Place, Port, Result, Run, Server, Site, Trouble, View } from "./types.js" */
+/** @import { Ghost, Note } from "./told.js" */
 
 export const portGroups = ["Забытые", "Проекты и программы", "Контейнеры", "Службы системы"];
 export const serverGroups = ["Беда", "Есть замечания", "В порядке", "Не отвечают", "Еще не опрошены"];
@@ -72,21 +73,26 @@ export function nav(v, at, key) {
     `<a role="button" tabindex="0" class="end" data-act="mods" data-args="[]">${icon("folder")}<span>Папка модов</span></a>`;
 }
 
+/** @param {{ group: number }[]} list */
+export const siteGap = (list) => list.some((s) => s.group === 3) ? `${list.filter((s) => s.group === 3).length} не проверено` : "";
+/** Кого в счете "в порядке" нет не из-за бед. @param {{ group: number }[]} list */
+export const serverGaps = (list) => [["не отвечает", 3], ["не опрошено", 4]].map(([word, g]) => [list.filter((s) => s.group === g).length, word]).filter(([n]) => n).map((x) => x.join(" "));
+
 /** @param {View} v */
 export function tiles(v) {
   const m = v.machine, sites = v.sites ?? [], servers = v.servers ?? [], lost = forgotten(v).length;
   /** @param {string} title @param {string} main @param {string} note @param {string} to @param {string} age */
-  const tile = (title, main, note, to, age = "") => `<div class="tile" role="button" tabindex="0" data-go="${to}"><div class="dim"><span class="cut">${title}</span><small>${age}</small></div><b class="cut">${main}</b><span class="dim cut">${note}</span></div>`;
+  const tile = (title, main, note, to, age = "") => `<div class="tile" role="button" tabindex="0" data-go="${to}"><div class="dim"><span class="cut">${title}</span><small>${age}</small></div><b class="cut">${main}</b><span class="dim cut" title="${note}">${note}</span></div>`;
   /** @param {{ group: number, at: number }[]} list */
   const fine = (list) => `${list.filter((x) => x.group === 2).length} из ${list.length}`;
-  /** @param {{ group: number, at: number, busy: boolean }[]} list @param {string} none */
-  const when = (list, none) => list.some((x) => x.busy) ? "проверяю..." : list.some((x) => x.at) ? "в порядке" : none;
+  /** Под "0 из 3": чего не хватает для полной картины, иначе "в порядке". @param {{ group: number, at: number, busy: boolean }[]} list @param {string} none @param {string} gap */
+  const when = (list, none, gap) => list.some((x) => x.busy) ? "проверяю..." : !list.some((x) => x.at) ? none : gap || "в порядке";
   /** @param {{ at: number }[]} list */
   const old = (list) => list.some((x) => x.at) ? span((Date.now() - oldest(list)) / 1000) : "";
   return tile(v.mac ? "Mac" : "Компьютер", m.diskFree ? bytes(m.diskFree) : m.at ? "-" : "...", m.diskFree ? "свободно" : m.at ? "не прочитан" : "собираю", "disk") +
     tile("Порты", v.portsAt && (!v.portsError || v.ports?.length) ? String(v.ports?.length ?? 0) : v.portsError ? "-" : "...", v.portsError ? "не прочитаны" : !v.portsAt ? "собираю" : lost ? `забытых ${lost}` : "забытых нет", "ports") +
-    tile("Сайты", sites.length ? fine(sites) : v.sitesKnown ? "-" : "...", sites.length ? when(sites, "не проверены") : v.sitesKnown ? "не заданы" : "собираю", "sites", old(sites)) +
-    tile("Серверы", servers.length ? fine(servers) : v.serversKnown ? "-" : "...", servers.length ? when(servers, "не опрошены") : v.serversKnown ? "не заданы" : "собираю", "servers", old(servers));
+    tile("Сайты", sites.length ? fine(sites) : v.sitesKnown ? "-" : "...", sites.length ? when(sites, "не проверены", siteGap(sites)) : v.sitesKnown ? "не заданы" : "собираю", "sites", old(sites)) +
+    tile("Серверы", servers.length ? fine(servers) : v.serversKnown ? "-" : "...", servers.length ? when(servers, "не опрошены", serverGaps(servers)[0] ?? "") : v.serversKnown ? "не заданы" : "собираю", "servers", old(servers));
 }
 
 /** @param {Trouble} t @param {boolean} on */
@@ -94,8 +100,8 @@ export const troubleRow = (t, on) => `<div class="row trouble ${on ? "on" : ""} 
   t.level}"></i><span class="cut">${esc(t.title)}</span><span class="dim cut">${esc(t.text)}</span></div>`;
 
 /** Карточка: что случилось, одно главное действие, остальное тихо, факты последними.
- * @param {{ title: string, sub: string, cause: string, main: string, more: string[], tail?: string }} c */
-const card = (c) => `<div><h1 class="sel wrap">${esc(c.title)}</h1><div class="dim small">${esc(c.sub)}</div></div>${c.cause}${c.main && `<div class="stack">${c.main}</div>`}${
+ * @param {{ title: string, sub: string, told?: string, cause: string, main: string, more: string[], tail?: string }} c */
+const card = (c) => `<div><h1 class="sel wrap">${esc(c.title)}</h1><div class="dim small">${esc(c.sub)}</div></div>${c.told ?? ""}${c.cause}${c.main && `<div class="stack">${c.main}</div>`}${
   c.more.some(Boolean) ? `<div class="more">${c.more.join("")}</div>` : ""}${c.tail ?? ""}`;
 
 /** @param {Finding[]} list */
@@ -119,13 +125,29 @@ export const nothing = (s, busy) => s.mood === "blank"
     main: busy ? `<button class="main" disabled>${icon("refresh")}Проверяю...</button>` : button("Проверить сейчас", "refresh", "outside", [], "main"), more: [] })
   : s.mood === "asleep" ? "" : '<div class="empty">Здесь будет причина, если что-то случится</div>';
 
-/** Карточка беды - это карточка того, с кем она случилась. @param {View} v @param {Trouble} t */
-export function troubleCard(v, t) {
+/** Чем кончился разбор, из которого вернулись. @param {Note | null} [n] */
+const told = (n) => !n ? "" : `<div class="told ${n.tone}" role="status"><div class="dim small">tim ${esc(n.line)}${n.busy ? "" : `, ${ago(n.at)}`}</div>${
+  n.lines.map((l) => `<div class="${l.tone} wrap">${esc(l.text)}</div>`).join("")}${n.left ? `<div class="dim">${esc(n.left)}</div>` : ""}</div>`;
+
+/** На месте беды, которой больше нет. @param {Ghost} g @param {boolean} on */
+export const ghostRow = (g, on) => `<div class="row trouble gone ${on ? "on" : ""}" data-row="${esc(g.id)}"><span class="${g.tone === "ok" ? "ok" : "dim"}">${icon(g.tone === "ok" ? "check" : "refresh")}</span><span class="cut">${
+  esc(g.title)}</span><span class="cut ${g.tone === "ok" ? "ok" : "dim"}" title="${esc(g.text)}">${esc(g.text)}</span></div>`;
+
+/** @param {View} v @param {Ghost} g @param {Note | null} n */
+export function ghostCard(v, g, n) {
+  const site = v.sites?.find((x) => x.name === g.ref), server = v.servers?.find((x) => x.name === g.ref);
+  if (g.from === "sites" && site) return siteCard(site, "", n);
+  if (g.from === "servers" && server) return serverCard(server, "", n);
+  return card({ title: g.title, sub: "", cause: `<div class="wrap">Было: ${esc(g.was)}</div><div class="dim">${esc(g.text)}</div>`, main: "", more: [] });
+}
+
+/** Карточка беды - это карточка того, с кем она случилась. @param {View} v @param {Trouble} t @param {Note | null} n */
+export function troubleCard(v, t, n) {
   const port = v.ports?.find((x) => x.id === t.ref), site = v.sites?.find((x) => x.name === t.ref), server = v.servers?.find((x) => x.name === t.ref);
   const hide = t.group === 2 ? '<div class="dim small">Скрыто, пока не изменится</div>' + button("Больше не скрывать", "eye", "unmute", [t.id]) : button("Скрыть, пока не изменится", "hide", "mute", [t.id]);
   if (t.from === "ports" && port) return portCard(port, hide);
-  if (t.from === "sites" && site) return siteCard(site, hide);
-  if (t.from === "servers" && server) return serverCard(server, hide);
+  if (t.from === "sites" && site) return siteCard(site, hide, n);
+  if (t.from === "servers" && server) return serverCard(server, hide, n);
   const line = t.command?.replace(/^tim /, "") ?? "";
   const main = t.from === "mod" ? `<button class="main" data-go="mod:${esc(t.ref)}">${icon("mod")}Открыть отчет</button>` : line && runButton("Разобрать", line, "main");
   return card({ title: t.title, sub: t.from === "mac" ? "эта машина" : t.from === "mod" ? "мод" : t.from === "domain" ? "домен" : "", cause: causes([{ level: t.level, text: t.text, why: t.why, fix: t.fix }]) + seen(t.from === "mac" ? v.machine.at : t.from === "mod" ? v.mods?.find((m) => m.name === t.ref)?.at ?? 0 : 0),
@@ -139,8 +161,8 @@ export const siteRow = (s, on) => `<div class="row site ${on ? "on" : ""} ${s.gr
   return `<span class="cut ${c?.level === "bad" || c?.level === "warn" ? c.level : "dim"}" ${c?.part ? 'title="Прочитано не все"' : ""}>${esc(!c || c.level === "skip" ? "-" : c.text + (c.part ? "?" : ""))}</span>`;
 }).join("")}</div>`;
 
-/** Главная кнопка - по самой тяжелой причине. @param {Site} s */
-export function siteCard(s, hide = "") {
+/** Главная кнопка - по самой тяжелой причине. @param {Site} s @param {string} [hide] @param {Note | null} [n] */
+export function siteCard(s, hide = "", n = null) {
   const list = worst(s.checks?.filter((c) => c.level === "bad" || c.level === "warn")), why = list[0]?.name ?? "";
   /** @type {Record<string, [string, string]>} */
   const runs = { сертификат: ["Разобрать сертификат", `cert ${s.name}`], почта: [s.mail === s.name ? "Разобрать почту" : `Разобрать почту ${s.mail}`, `mail ${s.mail}`], домен: ["Разобрать домен", `domain ${s.name} --fast`] };
@@ -153,7 +175,7 @@ export function siteCard(s, hide = "") {
     (s.checks ?? []).filter((c) => c.unread).map((c) => `<div class="seen warn">${esc(c.name)}: DNS не ответил про ${esc(c.unread)}</div>`).join("");
   /** @param {string} cls */
   const check = (cls) => s.busy ? `<button class="${cls}" disabled>${icon("refresh")}Проверяю...</button>` : button("Проверить сейчас", "refresh", "sites", [s.name], cls);
-  return card({ title: s.name, sub: s.at ? "сайт" : "сайт, еще не проверяли",
+  return card({ title: s.name, sub: s.at ? "сайт" : "сайт, еще не проверяли", told: told(n),
     cause: (list.length ? causes(list.map((c) => ({ level: c.level, area: c.name, text: c.text, why: c.why, fix: c.fix }))) : s.at ? calm : unknown) + seen(s.at) + apart,
     main: main ? runButton(...main, "main") : check("main"),
     more: [main ? check("") : "", ...Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => runButton(...r)), runButton("Аудит снаружи", audit),
@@ -227,12 +249,13 @@ export function diskCard(d, mac) {
     (mac && !d.at ? '<div class="dim small">Во время замера macOS спросит доступ к папкам: без него их размер не узнать.</div>' : "");
 }
 
-/** @param {Server} s */
-export function serverCard(s, hide = "") {
+/** @param {Server} s @param {string} [hide] @param {Note | null} [n] */
+export function serverCard(s, hide = "", n = null) {
   const list = worst(s.findings), line = `server ${s.name}`, attacks = `${line} --attacks`;
-  const cause = (s.error ? causes([{ level: "warn", text: "Не ответил", why: s.error + (s.at ? ". Ниже прошлые данные" : "") }]) : "") +
+  const cause = (s.error && !n?.failed ? causes([{ level: "warn", text: "Не ответил", why: s.error }]) : "") +
+    (s.error && s.at ? `<div class="${Date.now() - s.at > day ? "warn" : "dim"}">Прошлые данные, сняты ${ago(s.at)}</div>` : "") +
     (s.news?.length ? `<div class="warn sel">Новое: ${esc(s.news.join(", "))}</div>` : "") + (list.length ? causes(list) : "");
-  return card({ title: s.name, sub: s.at || s.error ? "сервер" : "сервер, еще не опрашивали", cause: (cause || (s.at ? clean : unknown)) + seen(s.at),
+  return card({ title: s.name, sub: s.at || s.error ? "сервер" : "сервер, еще не опрашивали", told: told(n), cause: (cause || (s.at ? clean : unknown)) + (s.error ? "" : seen(s.at)),
     main: s.busy ? `<button class="main" disabled>${icon("refresh")}Опрашиваю...</button>` : runButton(s.at && !s.error ? "Разобрать по ssh" : "Опросить по ssh", line, "main"),
     more: [runButton("Кто ломится", attacks), ...fixes(list, [line, attacks]), button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`]), hide],
     tail: s.at ? facts([["система", s.os], ["работает", span(s.uptime)], ["память", `${bytes(s.memUsed)} из ${bytes(s.memTotal)}`], ["нагрузка", s.loads.map((l) => l.toFixed(2)).join("  ")],

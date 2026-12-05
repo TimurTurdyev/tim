@@ -26,7 +26,9 @@ export interface Block {
 }
 export interface Report { title?: string; verdict?: { level?: Level; text?: string }; blocks?: Block[] }
 export interface Mod { name: string; title: string; icon: string; path: string; report?: Report; error?: string; at: number }
-export interface Run { line: string; busy: boolean; started: number; at: number; error?: string }
+export interface Run { line: string; busy: boolean; started: number; at: number; ended: number; error?: string; told: Told[] | null }
+/** Что запуск сказал об одном объекте; check пуст - обо всем сразу. */
+export interface Told { from: "sites" | "servers"; ref: string; check?: string; state: "asking" | "taken" | "newer" | "partial" | "unknown" | "failed" | "stopped"; level: Level; text?: string; at?: number }
 export interface Result { report?: Report; text?: string }
 export interface Command { name: string; hint: string; arg?: string }
 export interface Place {

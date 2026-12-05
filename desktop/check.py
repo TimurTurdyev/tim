@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
-модами и пробным процессом. Снимки - build/shots. Запуск: make check, один раздел инструментов - check.py --tools."""
+модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools или --results."""
+import check_results
 import check_tools
 import base64, contextlib, datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
 
@@ -23,8 +24,9 @@ SSH = """#!/bin/sh
 # Подставной ssh: alpha отвечает сразу, beta через 3 секунды, gamma не отвечает.
 for a in "$@"; do case "$a" in alpha|beta|gamma) host=$a;; esac; done
 case "$*" in *-G*) printf 'hostname %s.invalid\\nport 22\\nuser deploy\\n' "$host"; exit;; esac
+[ -e "$HOME/down-$host" ] && exit 255
 case "$host" in beta) sleep 3;; gamma) exit 255;; esac
-cat "@SAMPLE@"
+cat "$HOME/server.txt"
 """
 DU = """#!/bin/sh
 # Подставной du: каждая папка весит 2 GB, а с файлом slow замер не кончается.
@@ -318,7 +320,7 @@ def mail_section(home):
         at = check["At"]
         part = lambda n: {"Name": n, "Level": "skip", "Miss": at} if n in unread else {"Name": n, "Level": "bad", "Why": ["нет DMARC"], "At": at} if n == "DMARC" and level == "bad" else {"Name": n, "Level": "ok", "At": at}
         parts = {"Unread": unread, "Parts": [part(n) for n in ("MX", "SPF", "DKIM", "DMARC")]}
-        body = {"error": error} if error else {"report": {"title": domain, "blocks": [{"note": "подставной"}]}, "mail": [{"domain": domain, "check": check | parts}]}
+        body = {"error": error} if error else {"report": {"title": domain, "blocks": [{"note": "подставной"}]}, "answers": [{"domain": domain, "check": check | parts}]}
         (home / "answers" / f"mail {domain}.json").write_text(json.dumps(body))
 
     def run(domain="mail.invalid"):
@@ -326,7 +328,7 @@ def mail_section(home):
         js(f"fetch('/api/do?' + new URLSearchParams([['what', 'run'], ['arg', 'mail {domain}']]), {{method: 'POST'}}) && 1")
         wait(f"(r => !!r && !r.busy && (r.at > {was} || !!r.error))(v.runs.find(r => r.line === 'mail {domain}'))", 10, view)
 
-    (home / "answers").mkdir()
+    (home / "answers").mkdir(exist_ok=True)
     saved_site(home, "mail.invalid", "bad")
     saved_site(home, "www.mail.invalid", "bad")
     (home / ".config/tim/config.toml").write_text('sites = ["mail.invalid", "fine.invalid", "www.mail.invalid", "new.invalid"]\n')
@@ -353,7 +355,7 @@ def mail_section(home):
     click("aside [data-run='mail mail.invalid']")
     ok("разбор открыт", wait("text('h1') === 'mail mail.invalid' && text('.mod').includes('подставной')"), js("text('.mod')"))
     key("Escape")
-    ok("после возврата беды нет", wait("text('h1') !== 'mail mail.invalid' && !$('[data-row=\"site:mail.invalid\"]')"), js("text('.scroll')"))
+    ok("после возврата беды нет", wait("text('h1') !== 'mail mail.invalid' && !$('[data-row=\"site:mail.invalid\"]:not(.gone)')"), js("text('.scroll')"))
     ok("счетчики сошлись", view(f"v.troubles.filter(t => t.group === 0).length === {urgent - 2} && v.summary.text.split(' ').includes('{urgent - 2}')"), str(view("v.summary")) + str(urgent))
     ok("остальные проверки прежней давности", view("v.sites.find(s => s.name === 'mail.invalid').at < Date.now() - 3 * 3600e3 + 60e3") is True)
     js("window.tim.go('sites', 'mail.invalid')")
@@ -436,6 +438,9 @@ def disk_section(home):
 def scenario(home, probe, twin, mark):
     if "--tools" in sys.argv:
         return check_tools.run(sys.modules[__name__], home)
+    if "--results" in sys.argv:
+        wait("!!$('nav')")
+        return check_results.run(sys.modules[__name__], home)
     # В скрытом окне анимация стоит на первом кадре, и окошко на снимке было бы прозрачным.
     wait("!!$('nav')")
     js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
@@ -494,6 +499,7 @@ def scenario(home, probe, twin, mark):
 
     run_section(home)
     mail_section(home)
+    check_results.run(sys.modules[__name__], home)
     header_section()
     disk_section(home)
     check_tools.run(sys.modules[__name__], home)
@@ -550,7 +556,7 @@ def main():
         saved_site(home, "mail.invalid", "bad")
         saved_site(home, "fine.invalid", "ok")
         (home / "Closed").mkdir(mode=0)
-        files = {"bin/du": DU, "bin/ssh": SSH.replace("@SAMPLE@", str(HERE.parent / "internal/srvinfo/testdata/ubuntu.txt")),
+        files = {"bin/du": DU, "bin/ssh": SSH, "server.txt": (HERE.parent / "internal/srvinfo/testdata/ubuntu.txt").read_text(),
                  ".config/tim/commands/tim-good": GOOD.replace("@MARK@", str(mark)),
                  ".config/tim/commands/tim-bad": '#!/bin/sh\n# tim: title=Плохой\necho \'{"blocks":[{"chart":1}]}\'\n',
                  ".config/tim/commands/tim-hang": "#!/bin/sh\n# tim: title=Зависший\nsleep 100\n"}

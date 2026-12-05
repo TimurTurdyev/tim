@@ -21,7 +21,8 @@ button { cursor: default; white-space: nowrap; border: 1px solid var(--line); ba
 button:hover, button:active { background: var(--press); } button:active { filter: brightness(.9); } button:disabled { opacity: .55; pointer-events: none; }
 button.main { background: var(--accent); border-color: transparent; color: light-dark(#fff, #10201e); font-weight: 600; } button.main:hover { filter: brightness(1.08); } button.main:active { filter: brightness(.92); }
 button.danger { color: var(--danger); border-color: transparent; background: color-mix(in srgb, var(--danger) 16%, transparent); } button.danger:hover { background: color-mix(in srgb, var(--danger) 26%, transparent); }
-button.quiet, .more button { border-color: transparent; background: none; padding: 0 8px; margin: 0 -8px; max-width: none; } button.quiet:hover, .more button:hover { background: var(--soft); } .more button:active { background: var(--press); }
+button.quiet, .more button { border-color: transparent; background: none; padding: 0 8px; margin: 0 -8px; max-width: none; }
+.more button { height: auto; min-height: 28px; white-space: normal; overflow-wrap: anywhere; text-align: left; } button.quiet:hover, .more button:hover { background: var(--soft); } .more button:active { background: var(--press); }
 input { width: 160px; height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); } input:focus { border-color: var(--accent); } input::placeholder { color: var(--faint); }
 .keys :focus, .ask [data-close]:focus { outline: 2px solid var(--accent); outline-offset: 1px; } .keys .row:focus, .keys nav a:focus { outline-offset: -2px; } .keys .box > input:focus { outline: none; }
 
@@ -57,6 +58,9 @@ aside { background: var(--panel); border-left: 1px solid var(--line); padding: 1
 .stack { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .more { width: 100%; border-top: 1px solid var(--line); padding: 8px 0 0; display: grid; } .more svg { color: var(--dim); } .more .danger, .more .danger svg { color: var(--danger); }
 .finding { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 8px; margin-bottom: 12px; overflow-wrap: anywhere; } .finding .dot { margin-top: 5px; } .finding:last-child { margin-bottom: 0; } .finding button { margin-top: 4px; } .finding p { margin-top: 2px; }
+.told { width: 100%; padding: 8px 12px; border-radius: 6px; background: var(--soft); border-left: 3px solid var(--faint); } .told.ok { border-color: var(--good); } .told.warn { border-color: var(--amber); } .told.bad { border-color: var(--danger); } .told { color: var(--text); }
+.gone { font-style: italic; } .gone svg { width: 14px; height: 14px; margin: 0 -3px; display: block; }
+.last { padding: 8px 20px 0; display: grid; } .last:empty { display: none; }
 .causes, .items { width: 100%; } .seen { margin-top: -4px; }
 dl { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; font-variant-numeric: tabular-nums; } dt { color: var(--dim); } dd { overflow-wrap: anywhere; }
 .items { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; font-variant-numeric: tabular-nums; } .items span { overflow-wrap: anywhere; }

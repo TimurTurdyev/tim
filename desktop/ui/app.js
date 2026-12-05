@@ -1,14 +1,18 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
 import { age, ago, bytes, esc, icon, put, span } from "./html.js";
 import * as tools from "./tools.js";
+import { ghosts, lastNote, noteOf } from "./told.js";
 import * as views from "./views.js";
 
 /** @import { Level, Mod, Result, Trouble, View } from "./types.js" */
+/** @import { Ghost, Left } from "./told.js" */
 /** Находка Cmd+K. does - что сделает Enter, text - слова, по которым ищется. @typedef {{ icon: string, title: string, note: string, kind: string, does: string, go: [string, string?], level?: Level, text?: string, near?: number, run?: string, typed?: boolean, type?: string }} Hit */
-/** shown - находки на экране, pick - какая из них выбрана: обновление списка ее не подменит. lost - выбранная исчезла, сама новая не выберется. @typedef {{ query: string, pick: string, shown: Hit[], lost?: boolean }} Search */
-/** Место, куда можно вернуться: раздел, строка, фильтр, прокрутка и поиск, если пришли из него. @typedef {{ at: string, id?: string, filter: string, scroll: number, search: Search | null }} Place */
+/** shown - находки на экране, pick - какая из них выбрана: обновление списка ее не подменит. lost - выбранная исчезла, сама новая не выберется. back - вернулись из разбора, его итог виден до первой буквы. @typedef {{ query: string, pick: string, shown: Hit[], lost?: boolean, back?: boolean }} Search */
+/** Место, куда можно вернуться: раздел, строка, фильтр, прокрутка и поиск, если пришли из него; left - что было на экране. @typedef {{ at: string, id?: string, filter: string, scroll: number, search: Search | null, left: Left }} Place */
 
 const maxFound = 7;
+/** Сколько видна строка на месте ушедшей беды: недолго, а если на ней стоят, то дольше. */
+const ghostKept = 2 * 60e3, ghostHeld = 10 * 60e3;
 const inMenu = location.search === "?menu";
 
 /** @type {View} */
@@ -33,6 +37,8 @@ const trail = [];
 let picked = false, settled = false;
 /** Откуда запущен разбор, который вот-вот откроется. @type {Place | null} */
 let from = null;
+/** Вернулись из разбора: с чем сравнивать, в каком разделе и когда. До ухода из раздела. @type {{ left: Left, at: string, id?: string, shown: number } | null} */
+let returned = null;
 /** Итоги разборов: большие, поэтому берутся отдельно и только для открытого. @type {Record<string, { at: number, result?: Result }>} */
 const results = {};
 
@@ -45,7 +51,25 @@ const isList = () => at !== "tools" && sections.some((s) => s.id === at);
 const openMod = () => data.mods?.find((m) => `mod:${m.name}` === at);
 const covered = () => !!$("#over")?.childElementCount;
 
-/** Группы списка с учетом фильтра. @returns {{ title: string, ids: string[], rows: string[] }[]} */
+/** Строки бед, ушедших за время разбора. @returns {Ghost[]} */
+const gone = () => at === "now" && returned ? ghosts(returned.left, data, returned.id) : [];
+
+/** Ушедшие беды стоят на своих местах, но в счет не идут. @param {{ title: string, ids: string[], rows: string[] }[]} list @param {string} q */
+function withGhosts(list, q) {
+  const out = list.map((g) => ({ ...g, count: g.ids.length }));
+  for (const g of gone()) {
+    if (![g.title, g.was, g.text].join(" ").toLowerCase().includes(q)) continue;
+    const row = views.ghostRow(g, g.id === chosen.now).replace("data-row", `tabindex="${g.id === chosen.now ? 0 : -1}" data-row`);
+    let group = out.find((x) => x.title === views.troubleGroups[g.group]) ?? out.find((x) => !x.count);
+    if (!group) out.unshift(group = { title: "После разбора", ids: [], rows: [], count: 0 });
+    const place = Math.max(-1, ...g.before.map((id) => group.ids.indexOf(id))) + 1;
+    group.ids.splice(place, 0, g.id);
+    group.rows.splice(place, 0, row);
+  }
+  return out;
+}
+
+/** Группы списка с учетом фильтра. @returns {{ title: string, ids: string[], rows: string[], count?: number }[]} */
 function groups() {
   const q = filter.toLowerCase(), on = chosen[at];
   /** @template {{ group: number }} T @param {string[]} titles @param {T[]} list @param {(x: T) => string} id @param {(x: T, on: boolean) => string} row */
@@ -56,7 +80,7 @@ function groups() {
     const part = list.filter((x) => x.group === i);
     return { title, ids: part.map(id), rows: part.map((x) => row(x, id(x) === on).replace("data-row", `tabindex="${id(x) === stop ? 0 : -1}" data-row`)) };
   }).filter((g) => g.ids.length); };
-  if (at === "now") return split(views.troubleGroups, (data.troubles ?? []).filter((t) => `${t.title} ${t.text}`.toLowerCase().includes(q)), (t) => t.id, views.troubleRow);
+  if (at === "now") return withGhosts(split(views.troubleGroups, (data.troubles ?? []).filter((t) => `${t.title} ${t.text}`.toLowerCase().includes(q)), (t) => t.id, views.troubleRow), q);
   if (at === "sites") return split(views.siteGroups, (data.sites ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, views.siteRow);
   if (at === "disk") {
     const list = data.disk.places ?? [], top = Math.max(...list.map((p) => p.size));
@@ -73,6 +97,7 @@ function draw() {
   if (at === "tools") return drawTools();
   tools.leave();
   if (!mod && !run && !isList()) at = "now";
+  fadeReturned();
   if (at === "now") pickTrouble();
   const app = $("#app"), kind = mod || run ? "mod" : "list";
   if (app && app.dataset.kind !== kind) {
@@ -107,10 +132,23 @@ function openTool(id) {
 
 /** Верхняя беда выбрана сразу. Пока данные собираются, выбор идет за худшей, потом обновление его не трогает. */
 function pickTrouble() {
-  const list = data.troubles ?? [], gone = !list.some((t) => t.id === chosen.now);
-  if (gone || (!picked && !settled)) chosen.now = list[0]?.id;
+  const list = data.troubles ?? [], lost = !list.some((t) => t.id === chosen.now), was = lost && returned?.left.view.troubles?.find((t) => t.id === chosen.now);
+  // У того же объекта теперь другая беда: сервер не ответил или ответил снова.
+  if (was && was.ref) chosen.now = list.find((t) => t.from === was.from && t.ref === was.ref)?.id ?? chosen.now;
+  if ((lost && ![...list, ...gone()].some((t) => t.id === chosen.now)) || (!picked && !settled && !returned)) chosen.now = list[0]?.id;
   settled ||= data.summary.mood !== "asleep";
 }
+
+/** Итог разбора живет до ухода из раздела, а строка ушедшей беды еще и недолго. */
+function fadeReturned() {
+  if (!returned) return;
+  if (at !== returned.at) { returned = null; return; }
+  if (data.runs?.some((r) => r.busy)) returned.shown = Date.now();
+  if (Date.now() - returned.shown > (gone().some((g) => g.id === chosen.now) ? ghostHeld : ghostKept)) returned = null;
+}
+
+/** @param {string} from @param {string | undefined} ref */
+const note = (from, ref) => returned && noteOf(returned.left, data, from, ref);
 
 /** @param {string} line */
 function drawRun(line) {
@@ -143,9 +181,9 @@ function section() {
     return waiting ? `проверяю, осталось ${waiting}` : list.some((x) => x.at) ? `данные ${ago(views.oldest(list))}` : none;
   };
   if (at === "now") {
-    const t = data.troubles?.find((x) => x.id === id);
+    const t = data.troubles?.find((x) => x.id === id), g = t ? undefined : gone().find((x) => x.id === id);
     const busy = [...servers, ...sites].some((x) => x.busy);
-    return { note: "", cols: views.tiles(data), empty: data.summary.mood === "asleep" ? "Собираю данные..." : data.summary.mood === "blank" ? "Срочного нет" : "Замечаний нет", card: t ? views.troubleCard(data, t) : views.nothing(data.summary, busy), hint: "",
+    return { note: "", cols: views.tiles(data), empty: data.summary.mood === "asleep" ? "Собираю данные..." : data.summary.mood === "blank" ? "Срочного нет" : "Замечаний нет", card: t ? views.troubleCard(data, t, note(t.from, t.ref)) : g ? views.ghostCard(data, g, note(g.from, g.ref)) : views.nothing(data.summary, busy), hint: "",
       foot: data.machine.at && data.portsAt ? `эта машина и порты: ${ago(Math.min(data.machine.at, data.portsAt))}` : "смотрю эту машину и порты", error: data.portsError,
       tool: busy ? "<button disabled>Проверяю...</button>" : `<button data-act="outside" data-args="[]" title="Проверить сайты и серверы" aria-label="Проверить сайты и серверы">${icon("refresh")}<span class="lbl">Сайты и серверы</span></button>` };
   }
@@ -155,8 +193,8 @@ function section() {
   }
   if (at === "sites") {
     const s = sites.find((x) => x.name === id);
-    return { note: `в порядке ${sites.filter((x) => x.group === 2).length} из ${sites.length}`, cols: sites.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
-      empty: data.sitesKnown ? 'Сайтов нет: добавь их в ~/.config/tim/config.toml - sites = ["example.com"]' : "Читаю конфиг...", card: s ? views.siteCard(s) : "", hint: sites.length ? "Выбери сайт слева" : "", foot: state(sites, "нажми, чтобы проверить") };
+    return { note: [`в порядке ${sites.filter((x) => x.group === 2).length} из ${sites.length}`, views.siteGap(sites)].filter(Boolean).join(", "), cols: sites.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
+      empty: data.sitesKnown ? 'Сайтов нет: добавь их в ~/.config/tim/config.toml - sites = ["example.com"]' : "Читаю конфиг...", card: s ? views.siteCard(s, "", note("sites", s.name)) : "", hint: sites.length ? "Выбери сайт слева" : "", foot: state(sites, "нажми, чтобы проверить") };
   }
   if (at === "disk") {
     const d = data.disk, p = d.places?.find((x) => x.id === id);
@@ -165,8 +203,8 @@ function section() {
       tool: d.busy ? views.button("Остановить", "stop", "disk-stop") : views.button(d.at ? "Померить заново" : "Померить", "refresh", "disk") };
   }
   const s = servers.find((x) => x.name === id);
-  return { note: `на связи ${servers.filter((x) => x.group < 3).length} из ${servers.length}`, cols: "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>",
-    empty: data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: s ? views.serverCard(s) : "", hint: "Выбери сервер слева", foot: state(servers, "нажми, чтобы опросить") };
+  return { note: [`в порядке ${servers.filter((x) => x.group === 2).length} из ${servers.length}`, ...views.serverGaps(servers)].join(", "), cols: "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>",
+    empty: data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: s ? views.serverCard(s, "", note("servers", s.name)) : "", hint: "Выбери сервер слева", foot: state(servers, "нажми, чтобы опросить") };
 }
 
 function drawList() {
@@ -174,7 +212,7 @@ function drawList() {
   put($("header"), `${backLink()}${at === "now" ? views.summary(data) : `<h1>${title}</h1><span class="grow dim cut">${s.note}</span>`}<input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
   if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : at === "disk" ? "measuring" : "server"}`;
   put(cols, s.cols ?? "");
-  put($(".scroll"), groups().map((g) => `<div class="head">${g.title}<i>${g.ids.length}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
+  put($(".scroll"), groups().map((g) => `<div class="head">${g.title}<i>${(g.count ?? g.ids.length) || ""}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
   const aside = $("aside"), card = `${at} ${chosen[at]}`;
   put(aside, s.card || `<div class="empty">${s.hint}</div>`);
   if (aside && aside.dataset.card !== card) { aside.dataset.card = card; aside.scrollTop = 0; }
@@ -276,6 +314,8 @@ function drawHits() {
   const on = list[pos];
   search.pick = on ? keyOf(on) : "";
   put($(".hits"), list.map((h, i) => `${h.kind !== list[i - 1]?.kind ? `<div class="head">${h.kind}</div>` : ""}<div class="row ${i === pos ? "on" : ""}" data-hit="${esc(keyOf(h))}"><span class="ic ${h.level ?? "dim"}">${icon(h.icon)}</span><span class="cut">${esc(h.title)}</span><span class="dim cut">${esc(h.note)}</span></div>`).join("") || '<div class="empty">Ничего не нашлось</div>');
+  const last = search.back && returned ? lastNote(returned.left, data) : null;
+  put($(".last"), last ? `<span class="cut ${last.note.tone}">${esc(`${last.ref}: ${last.note.lines.map((l) => l.text).join(", ")}`)}</span>` : "");
   put($(".does"), `<span class="cut">${on ? `<b>Enter</b> ${esc(on.does)}` : list.length ? "Выбери стрелками, что открыть" : ""}</span><span><b>Esc</b> закрыть</span>`);
 }
 
@@ -292,9 +332,9 @@ function popup(html) {
 }
 const close = () => popup("");
 
-function find(query = "", pick = "") {
-  popup('<div class="box" role="dialog" aria-modal="true"><input id="query" placeholder="Порт, сайт, сервер, мод или команда: mail example.com" spellcheck="false" autocomplete="off"><div class="hits"></div><div class="does"></div></div>');
-  search = { query, pick, shown: [] };
+function find(query = "", pick = "", back = false) {
+  popup('<div class="box" role="dialog" aria-modal="true"><input id="query" placeholder="Порт, сайт, сервер, мод или команда: mail example.com" spellcheck="false" autocomplete="off"><div class="last" role="status"></div><div class="hits"></div><div class="does"></div></div>');
+  search = { query, pick, shown: [], back };
   const input = /** @type {HTMLInputElement | null} */ ($("#query"));
   if (input) input.value = query;
   drawHits();
@@ -327,7 +367,9 @@ function toast(text) {
 }
 
 /** @returns {Place} */
-const here = () => ({ at, id: chosen[at], filter, scroll: $(".scroll")?.scrollTop ?? 0, search });
+const here = () => ({ at, id: chosen[at], filter, scroll: $(".scroll")?.scrollTop ?? 0, search,
+  // Стоят на ушедшей беде: сравнивать и дальше надо с тем временем, когда она была.
+  left: returned && gone().some((g) => g.id === chosen.now) ? returned.left : { since: Date.now(), view: data } });
 
 /** @param {Place} p */
 const alive = (p) => sections.some((s) => s.id === p.at) || !!data.mods?.some((m) => `mod:${m.name}` === p.at) || !!data.runs?.some((r) => `run:${r.line}` === p.at);
@@ -348,12 +390,13 @@ function back() {
   ({ at, filter } = p);
   chosen[at] = p.id;
   picked = true;
+  returned = { left: p.left, at, id: p.id, shown: Date.now() };
   draw();
   const input = /** @type {HTMLInputElement | null} */ ($("#filter")), scroll = $(".scroll");
   if (input) input.value = filter;
   if (scroll) scroll.scrollTop = p.scroll;
   if (at !== "tools") blur();
-  if (p.search) find(p.search.query, p.search.pick);
+  if (p.search) find(p.search.query, p.search.pick, true);
 }
 
 /** Переход из содержимого: Esc вернет сюда. @param {string} section @param {string} [id] @param {Place} [origin] */
@@ -364,9 +407,9 @@ function follow(section, id, origin = here()) {
 
 /** Переход из меню слева, по цифре или от значка: возвращаться некуда. @param {string} section @param {string} [id] */
 function jump(section, id) {
-  trail.length = 0;
+  const past = trail.splice(0);
   if (section === "tools") chosen.tools = id;
-  go(section, id);
+  go(section, id, past);
 }
 
 /** @param {string} line */
@@ -375,11 +418,12 @@ function run(line) {
   act("run", line);
 }
 
-/** @param {string} section @param {string} [id] */
-function go(section, id) {
+/** Из разбора в раздел, откуда его открыли: итог виден и без кнопки Назад. @param {string} section @param {string} [id] @param {Place[]} [past] */
+function go(section, id, past = trail) {
   close();
-  const moved = section !== at;
+  const moved = section !== at, p = at.startsWith("run:") ? past.findLast((x) => x.at === section) : undefined;
   at = section;
+  if (p && isList()) returned = { left: p.left, at, id: id ?? p.id, shown: Date.now() };
   if (id) { chosen[at] = id; picked = true; }
   if (moved || id) filter = "";
   draw();
@@ -466,8 +510,13 @@ function redraw() {
 }
 const release = () => setTimeout(() => { held = false; if (late) { late = false; redraw(); } });
 
+/** Номер последнего запроса и последнего показанного: ответы приходят не по порядку, старый не заменит новый. */
+let asked = 0, shown = 0;
 async function pull() {
-  data = await (await fetch("/api/view")).json();
+  const turn = ++asked, fresh = await (await fetch("/api/view")).json();
+  if (turn < shown) return;
+  shown = turn;
+  data = fresh;
   root.classList.toggle("mac", data.mac && !inMenu);
   redraw();
 }
