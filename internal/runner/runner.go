@@ -109,7 +109,7 @@ func output(limit time.Duration, stdin io.Reader, name string, args ...string) (
 	err := cmd.Run()
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
-		err = fmt.Errorf("%s не ответил за %s", filepath.Base(name), limit)
+		err = fmt.Errorf("%s не ответил за %s", filepath.Base(name), ui.Short(limit))
 	case err != nil && errOut.Len() > 0:
 		err = fmt.Errorf("%w: %s", err, firstLine(errOut.String()))
 	}
@@ -202,7 +202,7 @@ func StreamUntil(stop context.Context, limit time.Duration, dir string, env []st
 	case stop.Err() != nil:
 		err = stop.Err()
 	case ctx.Err() == context.DeadlineExceeded:
-		err = fmt.Errorf("не ответил за %s", limit)
+		err = fmt.Errorf("не ответил за %s", ui.Short(limit))
 	case err != nil && errOut.Len() > 0:
 		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(errOut.String()))
 	}
