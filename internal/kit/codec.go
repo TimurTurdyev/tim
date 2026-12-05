@@ -109,7 +109,8 @@ func convertHTML(_ context.Context, q Request) (Result, error) {
 	if q.on("all") {
 		var b strings.Builder
 		for _, r := range s {
-			if r < 0x80 {
+			// Коды 128-159 при разборе HTML становятся другими знаками, поэтому остаются сами собой.
+			if r < 0xa0 {
 				b.WriteRune(r)
 			} else {
 				fmt.Fprintf(&b, "&#%d;", r)

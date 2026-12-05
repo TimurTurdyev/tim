@@ -306,7 +306,12 @@ func sumHash(ctx context.Context, q Request) (Result, error) {
 		}
 		r.Facts = append(r.Facts, f)
 	}
+	only := strings.ToUpper(q.Opt["algo"]) // пусто или ALL - все суммы
+	picked := func(name string) bool { return only == "" || only == "ALL" || only == name }
 	for _, k := range kinds {
+		if !picked(k.name) {
+			continue
+		}
 		h, name := k.make(), k.name
 		if key := q.Opt["key"]; key != "" {
 			h, name = hmac.New(k.make, []byte(key)), "HMAC-"+k.name
@@ -317,8 +322,11 @@ func sumHash(ctx context.Context, q Request) (Result, error) {
 			return Result{}, stopped(ctx)
 		}
 	}
-	if q.Opt["key"] == "" {
+	if q.Opt["key"] == "" && picked("CRC32") {
 		add("CRC32", fmt.Sprintf("%08x", crc32.ChecksumIEEE(in)))
+	}
+	if len(r.Facts) == 0 {
+		return Result{}, errors.New("CRC32 с ключом не считается")
 	}
 	switch {
 	case want == "":

@@ -233,7 +233,8 @@ func writeNew(ctx context.Context, path string, body []byte) error {
 
 // pour пишет результат в stdout: ошибка записи - ошибка команды.
 func pour(ctx context.Context, body []byte) error {
-	err := copyTo(ctx, ui.Writer(), body)
+	// Запись в трубу, которую никто не читает, сама не прервется: ждем ее или отмены.
+	_, err := background(ctx, func() ([]byte, error) { return nil, copyTo(ctx, ui.Writer(), body) })
 	if err != nil && !errors.Is(err, errStopped) {
 		return errors.New("результат не вывелся до конца")
 	}

@@ -15,7 +15,8 @@ import (
 const (
 	MaxText   = 2 << 20
 	MaxFile   = 16 << 20
-	maxOut    = 32 << 20
+	MaxOut    = 32 << 20 // результат целиком
+	maxOut    = MaxOut
 	maxDepth  = 128
 	maxPixels = 20_000_000
 	limit     = 5 * time.Second

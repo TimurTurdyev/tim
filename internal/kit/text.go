@@ -397,7 +397,9 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 			if g := m.GroupByName(n); g != nil && len(g.Captures) > 0 {
 				cell = short(g.Index, g.Length)
 			}
-			size += len(cell)
+			if size += len(cell); q.Whole && size > maxOut {
+				return Result{}, errors.New("группы не помещаются в 32 МБ: сузь выражение")
+			}
 			row = append(row, cell)
 		}
 		t.Rows = append(t.Rows, row)

@@ -477,3 +477,21 @@ func TestPlanesMatchRGB(t *testing.T) {
 		near(fmt.Sprint(ratio, " меньше"), small, fit(nrgba(src), 60, draw.CatmullRom))
 	}
 }
+
+// Регрессия: выбранный алгоритм сверялся с суммами всех остальных.
+func TestHashChecksOnlyChosen(t *testing.T) {
+	const md5abc = "900150983cd24fb0d6963f7d28e17f72"
+	for algo, level := range map[string]string{"sha256": "bad", "md5": "ok", "all": "ok", "": "ok"} {
+		if r := good(t, do(t, "hash", "abc", "", "algo", algo, "want", md5abc)); r.Notes[0].Level != level {
+			t.Errorf("%q: %+v", algo, r.Notes)
+		}
+	}
+}
+
+func TestHTMLReturnsBytes(t *testing.T) {
+	src := "\u0080\u0091\u009f\u00a0<b>\r\n\u20ac&amp;\U0001f389"
+	r := good(t, do(t, "html", src, "", "mode", "on", "all", "on"))
+	if back := good(t, do(t, "html", r.Text, "", "mode", "off")); back.Text != src {
+		t.Errorf("%q вместо %q", back.Text, src)
+	}
+}

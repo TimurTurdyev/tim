@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	maxKeyW     = 40
 	toolTime    = 30 * time.Second
 	interrupted = app.ExitCode(130)
 	bom         = "\ufeff"
@@ -217,6 +218,9 @@ func (j *job) emit(ctx context.Context, r kit.Result) error {
 	} else if limit := j.backLimit(); limit > 0 && len(body) > limit {
 		return ui.Errorf("результат больше %d МБ: обратно такой не прочитать, раздели данные", limit>>20)
 	}
+	if len(body) > kit.MaxOut {
+		return ui.Errorf("результат больше %d МБ: раздели данные", kit.MaxOut>>20)
+	}
 	if j.out != "" {
 		return writeNew(ctx, j.out, body)
 	}
@@ -241,8 +245,8 @@ func (j *job) body(r kit.Result) ([]byte, bool, error) {
 		return r.File.Data, !utf8.Valid(r.File.Data) || odd(r.File.Data), nil
 	}
 	switch {
-	case j.oneAlgo():
-		return j.oneSum(r)
+	case j.oneAlgo() && len(r.Facts) > 0:
+		return []byte(r.Facts[0].Value + "\n"), false, nil
 	case j.opt["groups"] == "on":
 		b, err := groupsCSV(r.Table)
 		return b, false, err
@@ -262,15 +266,6 @@ func (j *job) oneAlgo() bool { return j.opt["algo"] != "" && j.opt["algo"] != "a
 func (j *job) showsFacts() bool {
 	return j.spec.facts && !j.oneAlgo() ||
 		j.entry.ID == "text" && j.opt["do"] == "none" || j.entry.ID == "url" && j.opt["mode"] == ""
-}
-
-func (j *job) oneSum(r kit.Result) ([]byte, bool, error) {
-	for _, f := range r.Facts {
-		if strings.EqualFold(strings.TrimPrefix(f.Key, "HMAC-"), j.opt["algo"]) {
-			return []byte(f.Value + "\n"), false, nil
-		}
-	}
-	return nil, false, errors.New("CRC32 с ключом не считается")
 }
 
 func (j *job) asJSON(r kit.Result) ([]byte, error) {
@@ -363,6 +358,7 @@ func factLines(r kit.Result, color bool) string {
 	for _, f := range r.Facts {
 		width = max(width, ui.Width(ui.Plain(f.Key)))
 	}
+	width = min(width, maxKeyW) // одно длинное имя не раздвигает все строки
 	var b strings.Builder
 	group := ""
 	for _, f := range r.Facts {
