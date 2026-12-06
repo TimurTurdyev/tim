@@ -17,10 +17,12 @@ build:
 	mkdir -p build
 	go build -tags production -trimpath -ldflags "-s -w" -o build/tim-desktop .
 ifeq ($(SYSTEM),Darwin)
+	rm -rf build/app.iconset
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources build/app.iconset
 	cp build/tim-desktop $(APP)/Contents/MacOS/
 	sed 's/@VERSION@/$(VERSION)/' Info.plist > $(APP)/Contents/Info.plist
-	for s in 16 32 128 256 512; do \
+# Без размеров 16 и 32: такие картинки macOS кладет на серую подложку, а крупные уменьшает сама.
+	for s in 128 256 512; do \
 		sips -z $$s $$s icon/app.png --out build/app.iconset/icon_$${s}x$$s.png >/dev/null; \
 		sips -z $$((s*2)) $$((s*2)) icon/app.png --out build/app.iconset/icon_$${s}x$$s@2x.png >/dev/null; \
 	done
@@ -33,6 +35,8 @@ install: build
 ifeq ($(SYSTEM),Darwin)
 	mkdir -p $(HOME)/Applications
 	ditto $(APP) $(HOME)/Applications/tim.app
+# По дате папки система замечает новый значок.
+	touch $(HOME)/Applications/tim.app
 	@echo "окно: $(HOME)/Applications/tim.app"
 else
 	install -D build/tim-desktop $(HOME)/.local/bin/tim-desktop
