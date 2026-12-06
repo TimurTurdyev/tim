@@ -82,6 +82,7 @@ func serverCommand(env *app.Env) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			asJSON = view.AsJSON
 			target := Target(env.Cfg, args[0])
+			warnOff([]string{target})
 			if recipe != "" {
 				return runRecipe(env, target, recipe, app.First(args[1:]))
 			}
@@ -156,12 +157,14 @@ func withWindow(since string, def time.Duration, run func(time.Duration) error) 
 func serversCommand(env *app.Env) *cobra.Command {
 	var o serversOptions
 	c := &cobra.Command{
-		Use:   "servers [алиас...] [--json] | servers record | install | uninstall",
+		Use:   "servers [алиас...] [--json] | servers logins | record | install | uninstall",
 		Short: "Все серверы одной таблицей: состояние, uptime, нагрузка, память, диск",
 		Long: `Те же отчёты, что tim server, по всем серверам сразу: без аргументов - по всем алиасам ~/.ssh/config,
-кроме git-хостов. По 6 серверов за раз, каждому 15 секунд, только чтение.
+кроме git-хостов и отключенных в tim servers logins, по одному входу на машину. По 6 серверов за раз, каждому 15 секунд, только чтение.
 --record дописывает замер в журнал каждого сервера, по нему tim server показывает, с какой скоростью
-уходит место и когда кончится. --install ставит такой замер раз в 6 часов (launchd, на Linux - systemd).`,
+уходит место и когда кончится. --install ставит такой замер раз в 6 часов (launchd, на Linux - systemd).
+Названные прямо алиасы опрашиваются как названы, даже отключенные. Сервер с именем подкоманды - после двух
+дефисов: tim servers -- record.`,
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			return sshx.Aliases(), cobra.ShellCompDirectiveNoFileComp
 		},
@@ -179,7 +182,7 @@ func serversCommand(env *app.Env) *cobra.Command {
 	for _, name := range []string{"all", "record", "install", "uninstall"} {
 		_ = f.MarkHidden(name)
 	}
-	c.AddCommand(&cobra.Command{
+	c.AddCommand(loginsCommand(env), &cobra.Command{
 		Use:   "record [алиас...]",
 		Short: "Записать замер каждого сервера в журнал - для прогноза места",
 		RunE: func(cmd *cobra.Command, args []string) error {

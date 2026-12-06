@@ -101,7 +101,7 @@ func (h *Home) screenFor(args []string) tui.Screen {
 	case args[0] == "server" && len(args) == 2:
 		return servers.Screen(env, servers.Target(env.Cfg, args[1]))
 	case args[0] == "servers" && one:
-		return servers.ServersScreen(env, servers.Targets(env, nil))
+		return servers.ServersScreen(env, nil)
 	case args[0] == "top" && one:
 		return machine.ProcsScreen(env, "")
 	case (args[0] == "ps" || args[0] == "kill") && len(args) == 2:
@@ -209,7 +209,7 @@ func (h *Home) sections() []tui.Section {
 	}
 	return []tui.Section{
 		{Key: "s", Title: "Серверы", Hint: "состояние, кто ломится, ssh", Open: push(func() tui.Screen {
-			return servers.ServersScreen(h.env, servers.Targets(h.env, nil))
+			return servers.ServersScreen(h.env, nil)
 		})},
 		{Key: "w", Title: "Сайты", Hint: "ответ, сертификат, почта, домен", Open: push(func() tui.Screen { return sites.SitesScreen(h.env) })},
 		{Key: "n", Title: "Сеть", Hint: "обход VPN, страж, туннели", Open: push(func() tui.Screen { return bypass.Screen(h.env) })},

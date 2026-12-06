@@ -27,6 +27,7 @@ const loginsWindow = 7 * 24 * time.Hour
 type explorer struct {
 	target string
 	mu     sync.Mutex
+	login  string // чей обход показан
 	e      *srvinfo.Explore
 	at     time.Time
 	err    error
@@ -35,6 +36,9 @@ type explorer struct {
 func (x *explorer) get(fresh bool) (*srvinfo.Explore, time.Time, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if login := LoginOf(x.target); login != x.login {
+		x.e, x.login = nil, login
+	}
 	if x.e == nil && !fresh {
 		if e, at, ok := savedExplore(x.target); ok {
 			x.e, x.at = &e, at

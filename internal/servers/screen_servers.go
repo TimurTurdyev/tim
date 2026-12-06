@@ -2,6 +2,7 @@ package servers
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,11 +14,13 @@ import (
 )
 
 // ServersScreen: серверы из кэша последнего состояния - без входа по ssh на каждый; enter - экран
-// сервера со сбором по ssh, r - собрать выбранный заново.
-func ServersScreen(env *app.Env, targets []Server) tui.Screen {
+// сервера со сбором по ssh, r - собрать выбранный заново. Список читается при каждом обновлении: входы могли отключить.
+func ServersScreen(env *app.Env, named []string) tui.Screen {
 	return tui.NewBoard(tui.BoardOpts{
 		Crumbs:  []string{"Серверы"},
 		Static:  true,
+		Every:   loginsEvery,
+		Stamp:   LoginsStamp,
 		Search:  true,
 		Loading: "смотрю, что известно о серверах",
 		Command: func(row *tui.BoardRow) string {
@@ -26,7 +29,7 @@ func ServersScreen(env *app.Env, targets []Server) tui.Screen {
 			}
 			return "tim server " + row.ID
 		},
-		Load:  func(bool) tui.BoardData { return serversData(targets) },
+		Load:  func(bool) tui.BoardData { return serversData(Targets(env, named)) },
 		Enter: func(*tui.BoardRow) string { return "состояние по ssh, tim остаётся" },
 		Actions: []tui.BoardAction{
 			{Key: "enter", Label: "состояние", Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: Screen(env, row.ID)} }},
@@ -36,9 +39,15 @@ func ServersScreen(env *app.Env, targets []Server) tui.Screen {
 			{Key: "a", Label: "кто ломится", Do: func(row *tui.BoardRow) tui.Action {
 				return tui.Action{Push: AttacksScreen(env, row.ID, 24*time.Hour)}
 			}},
+			{Key: "K", Label: "входы SSH", Free: true, Do: func(*tui.BoardRow) tui.Action {
+				return tui.Action{Push: LoginsScreen(env, "")}
+			}},
 			{Key: "r", Label: "обновить", Doing: "захожу по ssh", Free: true, Run: func(row *tui.BoardRow) (string, error) {
 				if row == nil {
 					return "", nil
+				}
+				if len(named) == 0 && !slices.Contains(Targets(env, nil), Server{Alias: row.ID}) {
+					return row.ID + " больше не опрашивается, список обновлен", nil
 				}
 				s := collect(Server{Alias: row.ID})
 				if s.Err != "" {
@@ -58,6 +67,9 @@ func serversData(targets []Server) tui.BoardData {
 	nameW += 2
 	d := tui.BoardData{Columns: ui.Pad("СЕРВЕР", nameW) + ui.Pad("ОС", 20) + ui.Pad("РАБОТАЕТ", 10) + "НАХОДКИ"}
 	d.Empty = "Серверов нет: tim берёт их из ~/.ssh/config - добавь туда Host с адресом сервера"
+	if AllOff() {
+		d.Empty = "Все входы отключены. K - входы SSH, space вернет вход в опрос"
+	}
 	var oldest time.Time
 	for _, t := range targets {
 		s, at, ok := saved(t.Alias)

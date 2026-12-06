@@ -15,13 +15,15 @@ import (
 // exploreTimeout: nginx -T и счёт журналов за сутки на нагруженном сервере идут дольше обычного отчёта.
 const exploreTimeout = 2 * time.Minute
 
-func explorePath(target string) string {
+// machinePath: обход, снятый под любым входом, - сайты и пользователи у машины одни.
+func machinePath(target string) string {
 	return cache.Path(paths.State("servers-explore"), hostKey(target))
 }
 
 // collectExplore: сайты и пользователи сервера по ssh; удачный обход - в кэш: из него новое на экране сервера
 // и на главном объясняет себя.
 func collectExplore(target string) (srvinfo.Explore, error) {
+	login := LoginOf(target)
 	out, err := runner.OutputStdinWithin(exploreTimeout, srvinfo.ExploreScript(), "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", target, "sh -s")
 	if !strings.Contains(out, "@@end") {
 		if err == nil {
@@ -29,16 +31,25 @@ func collectExplore(target string) (srvinfo.Explore, error) {
 		}
 		return srvinfo.Explore{}, err
 	}
+	if LoginOf(target) != login {
+		return srvinfo.Explore{}, errMoved
+	}
 	e := srvinfo.ParseExplore(out, time.Now())
 	if !runner.DryRun {
-		_ = cache.Store(explorePath(target), e, 0o644)
+		_ = cache.Store(machinePath(target), e, 0o644)
 	}
+	keep("servers-explore-login", login, e, time.Now())
 	return e, nil
 }
 
-// savedExplore: последний обход сайтов и пользователей.
+// savedExplore: последний обход сайтов и пользователей под этим входом.
 func savedExplore(target string) (srvinfo.Explore, time.Time, bool) {
-	e, ok := cache.Load[srvinfo.Explore](explorePath(target))
+	return recall[srvinfo.Explore]("servers-explore-login", LoginOf(target))
+}
+
+// machineExplore: последний обход машины, кто бы на нее ни заходил.
+func machineExplore(target string) (srvinfo.Explore, time.Time, bool) {
+	e, ok := cache.Load[srvinfo.Explore](machinePath(target))
 	return e.Value, e.Fetched, ok
 }
 
@@ -48,7 +59,7 @@ func explained(target string, it baseline.Item) string {
 	if it.Kind != "user" {
 		return ""
 	}
-	e, _, ok := savedExplore(target)
+	e, _, ok := machineExplore(target)
 	if !ok {
 		return ""
 	}

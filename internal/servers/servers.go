@@ -24,6 +24,9 @@ const (
 	serversLabel = "dev.tim.servers"
 	serversLimit = 6
 	serversEvery = 6 * 60 * 60
+
+	noServers = "серверов нет: tim берёт их из ~/.ssh/config - добавь туда Host с адресом сервера"
+	allOff    = "опрашивать нечего: все входы отключены, вернуть - tim servers logins on <алиас>"
 )
 
 // serversOptions: какие серверы и что с ними.
@@ -32,6 +35,7 @@ type serversOptions struct{ all, json, record, install, uninstall bool }
 // serverState: один сервер в сводке - отчёт и находки или почему не достучались.
 type serverState struct {
 	Target   string         `json:"target"`
+	Login    string         `json:"login,omitempty"` // чей это ответ
 	Report   srvinfo.Report `json:"report"`
 	Findings []health.Check `json:"findings"`
 	Err      string         `json:"error,omitempty"`
@@ -89,14 +93,20 @@ func runServers(env *app.Env, args []string, o serversOptions) error {
 		return nil
 	}
 	targets := Targets(env, args)
-	if len(targets) == 0 {
-		return ui.Errorf("серверов нет: tim берёт их из ~/.ssh/config - добавь туда Host с адресом сервера")
+	if len(targets) == 0 && !AllOff() {
+		return ui.Errorf("%s", noServers)
 	}
-	if o.record {
+	warnOff(args)
+	switch {
+	case app.Interactive() && !o.json && !o.record:
+		return env.Open(ServersScreen(env, args))
+	case o.json && len(targets) == 0:
+		return ui.JSON([]serverState{})
+	case len(targets) == 0:
+		ui.Println(ui.Dim(allOff))
+		return nil
+	case o.record:
 		return recordServers(targets)
-	}
-	if app.Interactive() && !o.json {
-		return env.Open(ServersScreen(env, targets))
 	}
 	states := collectAll(targets)
 	if o.json {
@@ -120,72 +130,31 @@ func hostKey(alias string) string {
 	return t.Host + "-" + t.Port
 }
 
-// Targets: аргументы как есть, иначе все алиасы ~/.ssh/config, кроме git-хостов. Один хост под разными
-// пользователями - один сервер.
+// Targets: аргументы как есть, даже если вход отключен. Без них - включенные входы ~/.ssh/config, кроме git-хостов, по
+// одному на машину.
 func Targets(env *app.Env, args []string) []Server {
-	var aliases []string
-	add := func(t string) {
-		if t != "" && !slices.Contains(aliases, t) {
-			aliases = append(aliases, t)
-		}
-	}
-	for _, a := range args {
-		add(Target(env.Cfg, a))
-	}
-	if len(args) == 0 {
-		for _, a := range sshx.Aliases() {
-			if !GitHost(a) {
-				add(a)
-			}
-		}
-		sort.Strings(aliases)
-	}
-	return byHost(env, aliases)
-}
-
-// byHost: алиасы одного хоста схлопываются в один сервер; заходим под root, если такой алиас есть, -
-// у него отчёт полный, без "не проверено".
-func byHost(env *app.Env, aliases []string) []Server {
-	resolved := par.Map(aliases, serversLimit, sshx.Resolve)
-	index := map[string]int{}
 	var out []Server
-	for i, a := range aliases {
-		t := resolved[i]
-		key := t.Host + ":" + t.Port
-		if t.Host == "" {
-			key = a
-		}
-		n, ok := index[key]
-		if !ok {
-			index[key] = len(out)
-			out = append(out, Server{Alias: a})
-			continue
-		}
-		if t.User == "root" && resolved[slices.Index(aliases, out[n].Alias)].User != "root" {
-			out[n].Alias = a
-		}
-	}
-	preferRoot(out, aliases, resolved)
-	return out
-}
-
-// preferRoot: если в ~/.ssh/config есть алиас root на тот же хост, сервер зовётся им - под root отчёт
-// полный, без "не проверено".
-func preferRoot(out []Server, aliases []string, resolved []sshx.Target) {
-	others := slices.DeleteFunc(sshx.Aliases(), func(a string) bool { return slices.Contains(aliases, a) || GitHost(a) })
-	extra := par.Map(others, serversLimit, sshx.Resolve)
-	for i := range out {
-		cur := resolved[slices.Index(aliases, out[i].Alias)]
-		if cur.User == "root" || cur.Host == "" {
-			continue
-		}
-		for j, t := range extra {
-			if t.User == "root" && t.Host == cur.Host && t.Port == cur.Port {
-				out[i].Alias = others[j]
-				break
+	if len(args) > 0 {
+		for _, a := range args {
+			if s := (Server{Alias: Target(env.Cfg, a)}); s.Alias != "" && !slices.Contains(out, s) {
+				out = append(out, s)
 			}
 		}
+		return out
 	}
+	aliases := enabled(sshx.Aliases())
+	resolved := par.Map(aliases, serversLimit, sshx.Resolve)
+	ways := make([]way, len(aliases))
+	for i, t := range resolved {
+		ways[i] = way{alias: aliases[i], root: t.User == "root"}
+		if t.Host != "" {
+			ways[i].machine = strings.ToLower(t.Host) + ":" + t.Port
+		}
+	}
+	for _, i := range onePer(ways) {
+		out = append(out, Server{Alias: aliases[i]})
+	}
+	return out
 }
 
 // GitHost: алиас для git, а не сервер, на который заходят.

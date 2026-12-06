@@ -77,6 +77,7 @@ type BoardOpts struct {
 	Wait    func(width int) []string
 	Actions []BoardAction
 	Every   time.Duration // перечитывать само; 0 - только по r
+	Stamp   func() string // с Every: перечитать, только если отметка другая
 	Static  bool          // данные не меняются: без r
 	Search  bool          // "/" ищет по строкам
 	Tab     string        // название вкладки, пока данных нет
@@ -97,6 +98,7 @@ type board struct {
 	input   textinput.Model
 	have    bool
 	loading bool
+	stamp   string
 	inTabs  bool // строку поиска рисуют вкладки
 	moved   bool // курсор двигали: до этого свежие данные ставят его на первую строку
 	fresh   bool // свежая загрузка после кэша уже шла
@@ -131,6 +133,9 @@ func (b *board) load(fresh bool) tea.Cmd {
 		return nil
 	}
 	b.loading = true
+	if b.opts.Stamp != nil {
+		b.stamp = b.opts.Stamp()
+	}
 	return func() tea.Msg { return boardDataMsg{b.opts.Load(fresh)} }
 }
 
@@ -340,6 +345,9 @@ func (b *board) Update(msg tea.Msg, app *App) tea.Cmd {
 		}
 		return nil
 	case boardTickMsg:
+		if b.opts.Stamp != nil && b.opts.Stamp() == b.stamp {
+			return b.tick()
+		}
 		return tea.Batch(b.load(false), b.tick())
 	case JobDone:
 		return b.load(false)

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"regexp"
 
 	"golang.org/x/sys/unix"
 
@@ -18,6 +18,9 @@ import (
 
 // RestoreNote: что еще сделает команда возврата.
 const RestoreNote = "вернет весь ~/.ssh/config, каким он был до этой правки: более поздние правки тоже пропадут"
+
+// plainPath: путь, который оболочка поймет без кавычек.
+var plainPath = regexp.MustCompile(`^[A-Za-z0-9~/._-]+$`)
 
 // beforeSwap: место, где проверка подменяет файл под рукой.
 var beforeSwap = func() {}
@@ -53,9 +56,7 @@ func Apply(code string, again func() (Plan, error)) (Done, error) {
 
 // short: путь для терминала через ~, если его не надо брать в кавычки.
 func short(path string) string {
-	if s := paths.Show(path); !strings.ContainsFunc(s, func(r rune) bool {
-		return r > 127 || !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("~/._-", r))
-	}) {
+	if s := paths.Show(path); plainPath.MatchString(s) {
 		return s
 	}
 	return shellq.Quote(path)

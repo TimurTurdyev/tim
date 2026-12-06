@@ -16,8 +16,8 @@ func (s serverState) Summary() (level.Level, string) { return s.level(), s.state
 // Asked: когда спросили.
 func (s serverState) Asked() time.Time { return s.asked }
 
-// Same: оба имени ведут на один сервер.
-func Same(a, b string) bool { return a == b || hostKey(a) == hostKey(b) }
+// Same: оба имени - один и тот же вход.
+func Same(a, b string) bool { return a == b || LoginOf(a) == LoginOf(b) }
 
 // Last: последнее известное состояние и когда его сняли - без захода на сервер.
 func Last(s Server) (State, time.Time, bool) { return saved(s.Alias) }

@@ -37,7 +37,7 @@ func InsideNames(env *app.Env, ips []string) []Inside {
 		if addrs[i] == "" || !slices.Contains(ips, addrs[i]) {
 			continue
 		}
-		e, at, ok := savedExplore(t.Alias)
+		e, at, ok := machineExplore(t.Alias)
 		if !ok {
 			continue
 		}

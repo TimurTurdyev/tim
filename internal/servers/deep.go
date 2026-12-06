@@ -4,11 +4,8 @@ import (
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/baseline"
-	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/level"
-	"github.com/TimurTurdyev/tim/internal/paths"
-	"github.com/TimurTurdyev/tim/internal/runner"
 	"github.com/TimurTurdyev/tim/internal/srvinfo"
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
@@ -16,17 +13,17 @@ import (
 // Глубокая проверка читает файлы сайтов и системы - минуту-две, поэтому только по c или --deep. Итог
 // хранится отдельно от обычного отчёта и показывается с давностью.
 
-func deepPath(target string) string { return cache.Path(paths.State("servers-deep"), hostKey(target)) }
-
 // runDeep: глубокая проверка и её итог в кэш; SUID-файлы сравниваются с прошлым разом.
 func runDeep(target string) (srvinfo.Deep, error) {
+	login := LoginOf(target)
 	d, err := srvinfo.CollectDeep(target)
+	if err == nil && LoginOf(target) != login {
+		err = errMoved
+	}
 	if err != nil {
 		return d, err
 	}
-	if !runner.DryRun {
-		_ = cache.Store(deepPath(target), d, 0o644)
-	}
+	keep("servers-deep", login, d, time.Now())
 	if d.NoSudo {
 		return d, nil
 	}
@@ -38,10 +35,10 @@ func runDeep(target string) (srvinfo.Deep, error) {
 	return d, nil
 }
 
-// savedDeep: последняя глубокая проверка.
+// savedDeep: последняя глубокая проверка под этим входом.
 func savedDeep(target string) (srvinfo.Deep, bool) {
-	e, ok := cache.Load[srvinfo.Deep](deepPath(target))
-	return e.Value, ok
+	d, _, ok := recall[srvinfo.Deep]("servers-deep", LoginOf(target))
+	return d, ok
 }
 
 // deepFindings: находки последней глубокой проверки; не было - одна строка "не проверено".

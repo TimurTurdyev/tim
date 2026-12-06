@@ -1,11 +1,11 @@
 package servers
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/cache"
+	"github.com/TimurTurdyev/tim/internal/paths"
 )
 
 // Опоздавший ответ не затирает снятое позже.
@@ -13,9 +13,9 @@ func TestSaveKeepsNewer(t *testing.T) {
 	t.Setenv("TIM_STATE_DIR", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
 	now := time.Now()
-	save(serverState{Target: "alpha", Remembered: "новый", asked: now})
-	save(serverState{Target: "alpha", Remembered: "старый", asked: now.Add(-time.Second)})
-	save(serverState{Target: "alpha", Remembered: "отказ", Err: "x", asked: now.Add(time.Second)})
+	save(serverState{Target: "alpha", Login: "alpha", Remembered: "новый", asked: now})
+	save(serverState{Target: "alpha", Login: "alpha", Remembered: "старый", asked: now.Add(-time.Second)})
+	save(serverState{Target: "alpha", Login: "alpha", Remembered: "отказ", Err: "x", asked: now.Add(time.Second)})
 	if s, at, _ := saved("alpha"); s.Remembered != "новый" || !at.Equal(now) {
 		t.Errorf("осталось %q от %v", s.Remembered, at)
 	}
@@ -25,21 +25,19 @@ func TestSaveKeepsNewer(t *testing.T) {
 func TestSaveWaitsForLock(t *testing.T) {
 	t.Setenv("TIM_STATE_DIR", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
-	now, path := time.Now(), savedPath("alpha")
-	unlock := cache.Lock(filepath.Dir(path))
+	now := time.Now()
+	unlock := cache.Lock(paths.State("servers"))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		save(serverState{Target: "alpha", Remembered: "старый", asked: now.Add(-time.Second)})
+		save(serverState{Target: "alpha", Login: "alpha", Remembered: "старый", asked: now.Add(-time.Second)})
 	}()
 	select {
 	case <-done:
 		t.Fatal("запись не ждет замка")
 	case <-time.After(100 * time.Millisecond):
 	}
-	if err := cache.StoreAt(path, serverState{Target: "alpha", Remembered: "новый"}, 0o644, now); err != nil {
-		t.Fatal(err)
-	}
+	keep("servers", "alpha", serverState{Target: "alpha", Remembered: "новый"}, now)
 	unlock()
 	<-done
 	if s, _, _ := saved("alpha"); s.Remembered != "новый" {

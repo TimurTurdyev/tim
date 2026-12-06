@@ -59,7 +59,11 @@ func check(env *app.Env, args []string, o checkOptions) error {
 			aliases = append(aliases, t.Alias)
 		}
 	}
-	if len(hosts) == 0 && len(aliases) == 0 {
+	off := o.servers && len(aliases) == 0 && servers.AllOff()
+	if off {
+		ui.Aside(ui.Dim, "серверы пропущены: все входы отключены, вернуть - tim servers logins on <алиас>")
+	}
+	if len(hosts) == 0 && len(aliases) == 0 && !off {
 		return ui.Errorf("проверять нечего: сайтов нет - добавь их в конфиг: sites = [\"example.com\"]; серверы - tim check --servers")
 	}
 	rows := checkRows(hosts, aliases)

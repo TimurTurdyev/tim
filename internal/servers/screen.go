@@ -78,6 +78,9 @@ func stateTab(env *app.Env, target string) tui.Tab {
 			{Key: "t", Label: "трафик", Free: true, Do: func(*tui.BoardRow) tui.Action {
 				return tui.Action{Push: TrafficScreen(env, target, 24*time.Hour)}
 			}},
+			{Key: "K", Label: "входы SSH", Free: true, Do: func(*tui.BoardRow) tui.Action {
+				return tui.Action{Push: LoginsScreen(env, target)}
+			}},
 			{Key: "space", Label: "отметить своим", Doing: "отмечаю своим",
 				When: func(row *tui.BoardRow) bool { return strings.HasPrefix(row.ID, newPrefix) },
 				Run: func(row *tui.BoardRow) (string, error) {

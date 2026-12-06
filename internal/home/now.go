@@ -116,6 +116,7 @@ type machineState struct {
 // savedMark: меняется с любой записью проверок - файл всегда подменяется целиком, и время папки сдвигается.
 func savedMark() string {
 	var out strings.Builder
+	out.WriteString(servers.LoginsStamp())
 	for _, dir := range []string{"checks", "servers", "servers-explore", "baseline"} {
 		if st, err := os.Stat(paths.State(dir)); err == nil {
 			out.WriteString(dir + st.ModTime().String())
@@ -164,6 +165,11 @@ func (h *Home) pages(s *machineState) tui.HomeMachine {
 		},
 		Empty: map[string]string{"": nowEmpty(web, srv),
 			secServers: "серверов нет: tim берет их из ~/.ssh/config", secSites: "сайтов нет: их список - sites в конфиге"}}
+	if servers.AllOff() {
+		off := "серверы отключены в tim"
+		out.Notes[""], out.Notes[secServers] = knownNote("сайты", web, true)+" \u00b7 "+off, off
+		out.Empty[secServers] = off + ": вернуть - tim servers logins"
+	}
 	out.Pages[""] = nowPage(list)
 	for _, key := range sectionKeys {
 		own := only(list, func(t trouble) bool { return t.section == key })

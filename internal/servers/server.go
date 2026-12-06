@@ -21,10 +21,10 @@ const serverTimeout = 15 * time.Second
 // printed: когда спросили сервер, чей отчет напечатан; окно узнает по нему ответ своего запуска.
 var printed time.Time
 
-// Silent: сервер не ответил. Why - та же причина, что в сводке.
+// Silent: сервер не ответил. Why - та же причина, что в сводке, Login - кому не ответил.
 type Silent struct {
 	error
-	Why string
+	Why, Login string
 }
 
 // Printed: время вопроса напечатанного отчета; пусто - обычного отчета не было.
@@ -32,15 +32,12 @@ func Printed() time.Time { return printed }
 
 // printServer: отчёт о сервере строками или JSON.
 func printServer(target string, asJSON bool) error {
-	asked := time.Now()
-	r, err := collectFull(target)
+	s, err := ask(target)
 	if err != nil {
-		return Silent{ui.Errorf("%s: %v; маршрут и вход проверит tim ssh %s", target, err, target), sshError(err)}
+		return Silent{ui.Errorf("%s: %v; маршрут и вход проверит tim ssh %s", target, err, target), sshError(err), s.Login}
 	}
-	findings := evaluate(target, r)
-	remembered := observe(target, r)
-	printed = asked
-	save(serverState{asked: asked, Target: target, Report: r, Findings: findings, Remembered: remembered})
+	r, findings, remembered := s.Report, s.Findings, s.Remembered
+	printed = s.asked
 	if asJSON {
 		return ui.JSON(struct {
 			Report   srvinfo.Report  `json:"report"`

@@ -4,31 +4,25 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/TimurTurdyev/tim/internal/baseline"
-	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/level"
-	"github.com/TimurTurdyev/tim/internal/paths"
-	"github.com/TimurTurdyev/tim/internal/runner"
 )
 
 // Обход по расписанию идёт через тот же сбор, что экран сервера: кэш, новое с прошлого раза, проверки
 // снаружи. Сервер, который не ответил, тревожит только со второго обхода подряд: одна сетевая заминка
 // не должна будить ночью.
 
-func missPath(target string) string { return cache.Path(paths.State("servers-miss"), hostKey(target)) }
-
 // misses: сколько обходов подряд сервер не отвечал; ok - ответил, счёт сбрасывается.
-func misses(target string, ok bool) int {
+func misses(login string, ok bool) int {
 	n := 0
 	if !ok {
-		e, _ := cache.Load[int](missPath(target))
-		n = e.Value + 1
+		n, _, _ = recall[int]("servers-miss", login)
+		n++
 	}
-	if !runner.DryRun {
-		_ = cache.Store(missPath(target), n, 0o644)
-	}
+	keep("servers-miss", login, n, time.Now())
 	return n
 }
 
@@ -38,12 +32,12 @@ func CheckServer(alias string) health.Check {
 	c := health.Check{Name: "сервер", Level: level.OK, Text: "ок"}
 	if s.Err != "" {
 		c.Level, c.Text, c.Detail = level.Warn, "не ответил", alias+": "+s.Err+"; маршрут и вход проверит tim ssh "+alias
-		if misses(alias, false) >= 2 {
+		if misses(s.Login, false) >= 2 {
 			c.Level = level.Bad
 		}
 		return c
 	}
-	misses(alias, true)
+	misses(s.Login, true)
 	fresh := unexplained(alias)
 	var worst *health.Check
 	for i := range s.Findings {
@@ -66,9 +60,8 @@ func CheckServer(alias string) health.Check {
 // RoundLines: строки уведомления по серверу - плохое и новое; недоступный - со второго обхода подряд.
 func RoundLines(alias string) []string {
 	s, _, ok := saved(alias)
-	e, _ := cache.Load[int](missPath(alias))
-	if e.Value >= 2 {
-		return []string{fmt.Sprintf("✕ %s: не отвечает %d обхода подряд", alias, e.Value)}
+	if n, _, _ := recall[int]("servers-miss", LoginOf(alias)); n >= 2 {
+		return []string{fmt.Sprintf("✕ %s: не отвечает %d обхода подряд", alias, n)}
 	}
 	if !ok {
 		return nil

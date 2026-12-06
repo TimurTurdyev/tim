@@ -2,7 +2,6 @@
 package sshx
 
 import (
-	"bufio"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,33 +9,13 @@ import (
 	"github.com/TimurTurdyev/tim/internal/netinfo"
 	"github.com/TimurTurdyev/tim/internal/paths"
 	"github.com/TimurTurdyev/tim/internal/runner"
+	"github.com/TimurTurdyev/tim/internal/sshconf"
 )
 
 var keepAlive = []string{"-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=15"}
 
 // Aliases перечисляет Host без масок из ~/.ssh/config.
-func Aliases() []string {
-	home := paths.Home()
-	f, err := os.Open(filepath.Join(home, ".ssh", "config"))
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	var out []string
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 2 || fields[0] != "Host" {
-			continue
-		}
-		for _, a := range fields[1:] {
-			if !strings.ContainsAny(a, "*?!") {
-				out = append(out, a)
-			}
-		}
-	}
-	return out
-}
+func Aliases() []string { return sshconf.Aliases() }
 
 func IsAlias(name string) bool {
 	for _, a := range Aliases() {
