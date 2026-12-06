@@ -18,14 +18,14 @@ import (
 // serverTimeout: сколько ждать ssh и скрипт отчёта.
 const serverTimeout = 15 * time.Second
 
+// printed: когда спросили сервер, чей отчет напечатан; окно узнает по нему ответ своего запуска.
+var printed time.Time
+
 // Silent: сервер не ответил. Why - та же причина, что в сводке.
 type Silent struct {
 	error
 	Why string
 }
-
-// printed: когда спросили сервер, чей отчет напечатан; окно узнает по нему ответ своего запуска.
-var printed time.Time
 
 // Printed: время вопроса напечатанного отчета; пусто - обычного отчета не было.
 func Printed() time.Time { return printed }
