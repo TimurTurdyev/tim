@@ -80,7 +80,7 @@ func TestList(t *testing.T) {
 	for _, e := range list {
 		got[e.Alias] = e
 	}
-	if e := got["shop"]; e.Address() != "203.0.113.10:22" || e.User != "deploy" || e.Line != 5 || e.Hand+e.HandDrop != "" {
+	if e := got["shop"]; e.Address() != "203.0.113.10:22" || e.User != "deploy" || e.Line != 5 || e.Unsure || e.Hand+e.HandDrop != "" {
 		t.Errorf("shop: %+v", e)
 	}
 	if e := got["shop-root"]; e.Address() != "203.0.113.10:2222" || e.User != "root" || e.Hand != "" || e.HandDrop == "" {
@@ -91,8 +91,8 @@ func TestList(t *testing.T) {
 			t.Errorf("%s должна правиться руками: %+v", a, e)
 		}
 	}
-	// После Match без all пользователя знает только ssh.
-	if e := got["late"]; e.User != "" || len(e.Notes) == 0 {
+	// Условие Match не выполняется, поэтому итог только вероятный.
+	if e := got["late"]; e.User != "common" || !e.Unsure || len(e.Notes) == 0 {
 		t.Errorf("late: %+v", e)
 	}
 	if _, ok := got["mask*"]; ok {
@@ -248,5 +248,40 @@ func TestLinksAndFailures(t *testing.T) {
 	_ = os.Chmod(filepath.Dir(path), 0o700)
 	if err == nil || text(t, path) != in {
 		t.Errorf("запись в закрытую папку: %v", err)
+	}
+}
+
+func TestStoreIsLink(t *testing.T) {
+	const in = "Host a\nHostName 192.0.2.1\n"
+	edit := func() (Plan, error) { return Edit("a", "192.0.2.9", "", "") }
+	path := home(t, in)
+	other := t.TempDir()
+	_ = os.Chmod(other, 0o755)
+	_ = os.MkdirAll(os.Getenv("TIM_STATE_DIR"), 0o755)
+	_ = os.Symlink(other, filepath.Join(os.Getenv("TIM_STATE_DIR"), storeName))
+	p, _ := edit()
+	_, err := Apply(p.Code, edit)
+	info, _ := os.Stat(other)
+	if left, _ := os.ReadDir(other); err == nil || text(t, path) != in || info.Mode().Perm() != 0o755 || len(left) != 0 {
+		t.Errorf("задета чужая папка: %v, права %v, файлов %d", err, info.Mode(), len(left))
+	}
+}
+
+// Занятое имя временного файла - чужое, его не трогают.
+func TestTwinKeepsForeign(t *testing.T) {
+	path := home(t, "Host a\nHostName 192.0.2.1\n")
+	p, err := Edit("a", "192.0.2.9", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := path + "-чужой"
+	put(t, foreign, "мое")
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dir.Close() }()
+	if err := p.twin(int(dir.Fd()), "config", filepath.Base(foreign)); err == nil || text(t, foreign) != "мое" {
+		t.Errorf("чужой файл: %v", err)
 	}
 }

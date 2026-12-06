@@ -7,15 +7,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
+	"strings"
 
 	"golang.org/x/sys/unix"
 
-	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/paths"
 	"github.com/TimurTurdyev/tim/internal/runner"
 	"github.com/TimurTurdyev/tim/internal/shellq"
 )
+
+// RestoreNote: что еще сделает команда возврата.
+const RestoreNote = "вернет весь ~/.ssh/config, каким он был до этой правки: более поздние правки тоже пропадут"
 
 // beforeSwap: место, где проверка подменяет файл под рукой.
 var beforeSwap = func() {}
@@ -28,25 +30,35 @@ type Done struct {
 
 // Apply записывает правку, если файл все еще тот, для которого показан code. again строит ее заново по файлу на диске.
 func Apply(code string, again func() (Plan, error)) (Done, error) {
-	dir := paths.State("ssh-backup")
 	if runner.DryRun {
 		_, err := confirm(code, again)
 		return Done{}, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, err := openStore()
+	if err != nil {
 		return Done{}, fmt.Errorf("копию положить некуда, файл не тронут: %w", err)
 	}
-	defer cache.Lock(dir)()
+	defer dir.close()
 	p, err := confirm(code, again)
 	if err != nil {
 		return Done{}, err
 	}
-	copied, err := backup(dir, p.old.data)
+	copied, err := dir.backup(p.old.data)
 	if err != nil {
 		return Done{}, fmt.Errorf("копия не записалась, файл не тронут: %w", err)
 	}
-	done := Done{Backup: copied, Restore: "cp " + shellq.Quote(copied) + " " + shellq.Quote(p.old.path)}
+	done := Done{Backup: copied, Restore: "cp " + short(copied) + " " + short(p.old.path)}
 	return done, p.write()
+}
+
+// short: путь для терминала через ~, если его не надо брать в кавычки.
+func short(path string) string {
+	if s := paths.Show(path); !strings.ContainsFunc(s, func(r rune) bool {
+		return r > 127 || !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("~/._-", r))
+	}) {
+		return s
+	}
+	return shellq.Quote(path)
 }
 
 func confirm(code string, again func() (Plan, error)) (Plan, error) {
@@ -55,24 +67,6 @@ func confirm(code string, again func() (Plan, error)) (Plan, error) {
 		err = ErrChanged
 	}
 	return p, err
-}
-
-func backup(dir string, data []byte) (string, error) {
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, "config-"+time.Now().Format("20060102-150405")+"-"+rand.Text()[:6])
-	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return "", err
-	}
-	if err = fill(out, data); err != nil {
-		return "", err
-	}
-	if back, err := os.ReadFile(path); err != nil || !bytes.Equal(back, data) {
-		return "", errors.New("копия читается не так, как записана")
-	}
-	return path, nil
 }
 
 func fill(out *os.File, data []byte) error {
@@ -101,7 +95,6 @@ func (p Plan) write() error {
 	}
 	tmp := ".config-tim-" + rand.Text()[:10]
 	if err := p.twin(dir, base, tmp); err != nil {
-		_ = unix.Unlinkat(dir, tmp, 0)
 		return fmt.Errorf("~/.ssh/config не тронут: %w", err)
 	}
 	beforeSwap()
@@ -124,8 +117,8 @@ func (p Plan) write() error {
 	return nil
 }
 
-// twin: рядом лежит новое содержимое с правами и атрибутами прежнего файла.
-func (p Plan) twin(dir int, base, tmp string) error {
+// twin: рядом лежит новое содержимое с правами и атрибутами прежнего файла. Не вышло - убирает только созданное собой.
+func (p Plan) twin(dir int, base, tmp string) (err error) {
 	src, err := unix.Openat(dir, base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -135,6 +128,11 @@ func (p Plan) twin(dir int, base, tmp string) error {
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			_ = unix.Unlinkat(dir, tmp, 0)
+		}
+	}()
 	if err := fill(os.NewFile(uintptr(out), tmp), p.next); err != nil {
 		return err
 	}

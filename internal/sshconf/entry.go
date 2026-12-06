@@ -21,14 +21,16 @@ var (
 	plainUser = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 )
 
-// Entry: одно имя из ~/.ssh/config. Host, User и Port - что подставит ssh, если это видно без него; пусто - решают
-// Match, Include или подстановка.
+// Entry: одно имя из ~/.ssh/config. Host, User и Port - что подставит ssh, насколько это видно без него; пусто - значение
+// записано не просто.
 type Entry struct {
 	Alias string `json:"alias"`
 	Line  int    `json:"line"`
 	Host  string `json:"host,omitempty"`
 	User  string `json:"user,omitempty"`
 	Port  string `json:"port,omitempty"`
+	// Unsure: на итог влияют Include или Match, которых tim не выполняет.
+	Unsure bool `json:"unsure,omitempty"`
 
 	// Own: значения, записанные прямо в этой записи, их и можно поправить.
 	Own map[string]string `json:"own,omitempty"`
@@ -122,33 +124,27 @@ func (f file) entries() []Entry {
 	return out
 }
 
-// resolve: для каждого параметра действует первое найденное значение. То, что без ssh не понять, остается
-// неизвестным.
+// resolve: для каждого параметра действует первое найденное значение. Include и условия Match пропускаются, и тогда
+// итог только вероятный.
 func resolve(blocks []block, alias, me string) Entry {
 	got := map[string]string{}
-	lost := func() {
-		for _, k := range fields {
-			if _, ok := got[k]; !ok {
-				got[k] = ""
-			}
-		}
-	}
+	e := Entry{Alias: alias}
 	for _, b := range blocks {
 		yes, sure := b.covers(alias)
 		if !yes {
 			continue
 		}
 		for _, l := range b.body {
-			switch _, ok := got[l.key]; {
+			_, ok := got[l.key]
+			mine := slices.Contains(fields, l.key)
+			switch {
 			case l.key == "include" || l.odd:
-				lost()
-			case l.key == "canonicalizehostname" && !(len(l.args) == 1 && strings.EqualFold(l.args[0].text, "no")):
-				got["hostname"] = ""
+				e.Unsure = e.Unsure || len(got) < len(fields)
+			case l.key == "canonicalizehostname":
+				e.Unsure = e.Unsure || len(l.args) != 1 || !strings.EqualFold(l.args[0].text, "no")
+			case ok || !mine:
 			case !sure:
-				if !ok && slices.Contains(fields, l.key) {
-					got[l.key] = ""
-				}
-			case ok || !slices.Contains(fields, l.key):
+				e.Unsure = true
 			case len(l.args) != 1:
 				got[l.key] = ""
 			case l.key == "hostname":
@@ -163,15 +159,10 @@ func resolve(blocks []block, alias, me string) Entry {
 			got[k] = v
 		}
 	}
-	e := Entry{Alias: alias, Host: got["hostname"], User: got["user"], Port: got["port"]}
-	if !plainHost.MatchString(e.Host) || strings.Contains(e.Host, "%") {
-		e.Host = ""
-	}
-	if !plainUser.MatchString(e.User) {
-		e.User = ""
-	}
-	if !validPort(e.Port) {
-		e.Port = ""
+	for k, to := range map[string]*string{"hostname": &e.Host, "user": &e.User, "port": &e.Port} {
+		if simple(k, got[k]) {
+			*to = got[k]
+		}
 	}
 	return e
 }

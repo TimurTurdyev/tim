@@ -7,7 +7,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// empty: пустой файл с правами, списками доступа и атрибутами исходного.
+// empty: пустой файл с правами, списками доступа и атрибутами исходного. Имя занято - ошибка, чужой файл не трогается.
 func empty(src, dir int, name string) (int, error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(src, &st); err != nil {
@@ -26,6 +26,7 @@ func empty(src, dir int, name string) (int, error) {
 	}
 	if err != nil {
 		_ = unix.Close(out)
+		_ = unix.Unlinkat(dir, name, 0)
 		return -1, err
 	}
 	return out, nil
