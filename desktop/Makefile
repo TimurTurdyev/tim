@@ -1,5 +1,7 @@
 # Окно tim. На Mac - приложение в ~/Applications, на Linux - программа в ~/.local/bin с ярлыком в меню.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# По номеру сборки macOS понимает, что значок пора перечитать.
+BUILD   := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
 TSC     := npx -y -p typescript@5.9 tsc
 # Папку .noindex не видит Spotlight: в поиске остается одна установленная программа.
 APP     := build/app.noindex/tim.app
@@ -20,7 +22,7 @@ ifeq ($(SYSTEM),Darwin)
 	rm -rf build/app.iconset
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources build/app.iconset
 	cp build/tim-desktop $(APP)/Contents/MacOS/
-	sed 's/@VERSION@/$(VERSION)/' Info.plist > $(APP)/Contents/Info.plist
+	sed -e 's/@VERSION@/$(VERSION)/' -e 's/@BUILD@/$(BUILD)/' Info.plist > $(APP)/Contents/Info.plist
 # Без размеров 16 и 32: такие картинки macOS кладет на серую подложку, а крупные уменьшает сама.
 	for s in 128 256 512; do \
 		sips -z $$s $$s icon/app.png --out build/app.iconset/icon_$${s}x$$s.png >/dev/null; \
