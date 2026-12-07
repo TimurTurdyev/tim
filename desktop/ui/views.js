@@ -375,5 +375,5 @@ export function trayMenu(v) {
     list.slice(0, shown).map((t) => `<div class="row" ${to("now", t.id)}><i class="dot ${t.level}"></i><span class="cut">${esc(t.title)}</span><span class="dim cut">${esc(t.text)}</span></div>`).join("") +
     (list.length > shown ? `<div class="row" ${to("now")}><i></i><span class="dim">и еще ${list.length - shown}</span></div>` : "") +
     (rest[0] ? `<div class="row one" ${to("now", rest[0].id)}><i></i><span class="dim">${count(rest.length, "замечание", "замечания", "замечаний")}</span></div>` : "") +
-    `<hr><div class="row" data-act="open" data-args="[]"><span>Открыть tim</span><i></i><span class="dim">${v.mac ? "\u2303\u2325T" : "Ctrl Alt T"}</span></div><div class="row" data-act="quit" data-args="[]"><span>Выйти</span></div>`;
+    `<hr><div class="row" data-act="open" data-args="[]"><span>Открыть tim</span><i></i><span class="dim">${v.mac ? "\u2303\u2325T" : "Ctrl Alt T"}</span></div>${v.mac ? '<div class="row" data-act="quick" data-args="[]"><span>Быстрые инструменты</span></div>' : ""}<div class="row" data-act="quit" data-args="[]"><span>Выйти</span></div>`;
 }

@@ -25,8 +25,9 @@ const maxBody = 2*kit.MaxText*6 + kit.MaxPhoto // текст в JSON бывае�
 
 // desktopTools: разделу "Инструменты" от окна нужны буфер и выбор места. Данные здесь не остаются.
 type desktopTools struct {
-	copy func(text string)
-	ask  func(name string) (string, error) // путь новой копии, пусто - передумали
+	copy  func(text string)
+	paste func() (string, bool)             // только по кнопке: сам tim буфер не читает
+	ask   func(name string) (string, error) // путь новой копии, пусто - передумали
 
 	mu   sync.Mutex
 	stop map[string]context.CancelFunc
@@ -48,6 +49,17 @@ func (t *desktopTools) api(mux *http.ServeMux) {
 		t.copy(string(text))
 		answer(w, saved{})
 	})
+	mux.HandleFunc("POST /api/tool/paste", func(w http.ResponseWriter, _ *http.Request) {
+		text, ok := t.paste()
+		switch {
+		case !ok || text == "":
+			answer(w, kit.Result{Fault: &kit.Fault{Text: "в буфере нет текста", Offset: -1}})
+		case len(text) > kit.MaxText:
+			answer(w, kit.Result{Fault: &kit.Fault{Text: "в буфере больше 2 МБ текста", Offset: -1}})
+		default:
+			answer(w, kit.Result{Text: text})
+		}
+	})
 	mux.HandleFunc("POST /api/tool/save", t.save)
 	mux.HandleFunc("POST /api/tool/sample", func(w http.ResponseWriter, r *http.Request) {
 		var q kit.Request
@@ -60,12 +72,14 @@ func (t *desktopTools) api(mux *http.ServeMux) {
 	})
 }
 
-// halt останавливает одну операцию, а с пустым id - все.
-func (t *desktopTools) halt(id string) {
+// halt останавливает одну операцию.
+func (t *desktopTools) halt(id string) { t.haltIf(func(k string) bool { return k == id }) }
+
+func (t *desktopTools) haltIf(mine func(id string) bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for k, stop := range t.stop {
-		if id == "" || k == id {
+		if mine(k) {
 			stop()
 		}
 	}

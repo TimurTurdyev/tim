@@ -2,6 +2,12 @@
 
 package main
 
+import (
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/TimurTurdyev/tim/internal/cache"
+)
+
 const appID = "dev.tim.desktop"
 
 const hidden = false
@@ -13,4 +19,15 @@ func (a *desk) newAlbum() *album {
 		reveal: func(path string) error { return a.app.Env.OpenFileManager(path, false) }}
 }
 
-func (a *desk) newTools() *desktopTools { return &desktopTools{copy: a.setClipboard, ask: a.askPlace} }
+func (a *desk) newQuickKey() *quickKey {
+	return &quickKey{set: loadQuick(), busy: func(letter string) error {
+		return application.InvokeSyncWithError(func() error { return keyBusy(letter) })
+	},
+		bind: func(letter string) error { return a.app.GlobalShortcut.Register(accelerator(letter), a.showQuick) },
+		free: func(letter string) error { return a.app.GlobalShortcut.Unregister(accelerator(letter)) },
+		save: func(s quickSetting) error { return cache.Store(quickPath(), s, 0o600) }}
+}
+
+func (a *desk) newTools() *desktopTools {
+	return &desktopTools{copy: a.setClipboard, paste: a.clipboard, ask: a.askPlace}
+}

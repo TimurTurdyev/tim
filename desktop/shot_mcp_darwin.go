@@ -60,6 +60,9 @@ func init() {
 		if strings.HasPrefix(what, "menu-") {
 			win = a.menu
 		}
+		if strings.HasPrefix(what, "quick-") {
+			win, what = a.quick, strings.TrimPrefix(what, "quick-")
+		}
 		if what == "press" { // код клавиши, символ, cmd, shift
 			part := strings.SplitN(arg, "|", 4)
 			code, err := strconv.Atoi(part[0])
@@ -72,8 +75,8 @@ func init() {
 			return
 		}
 		switch what {
-		case "close":
-			a.win.Close()
+		case "close", "system-close":
+			win.Close()
 			return
 		case "drop": // точка окна и пути: дальше тот же путь, что у брошенных из Finder
 			part := strings.Split(arg, "|")

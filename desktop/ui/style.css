@@ -89,7 +89,7 @@ dl { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; f
 .slash { width: 42px; height: 30px; stroke: none; fill: var(--dim); shape-rendering: crispEdges; } .slash.upset { fill: var(--danger); } .slash.worried { fill: light-dark(#d08700, #ebaf3c); } .slash.calm { fill: var(--accent); } .slash.happy { fill: var(--good); }
 .slash path + path, .slash.shut path { display: none; } .slash.shut path + path { display: inline; } .sum { min-width: 0; }
 #app.menu { display: block; height: auto; padding: 8px; overflow: hidden; } .menu .top { display: flex; align-items: center; gap: 12px; padding: 8px 12px; margin-bottom: 4px; border-radius: 6px; } .menu .top h1 { font-size: 13px; line-height: 18px; } .menu .top .cut { white-space: normal; } .menu .top:hover { background: var(--soft); }
-.menu .row { grid-template-columns: 8px minmax(0, 5fr) minmax(0, 6fr); height: 28px; } .menu .row.one { grid-template-columns: 8px 1fr; } .menu .row[data-act="open"], .menu .row[data-act="quit"] { grid-template-columns: minmax(0, 1fr) auto auto; } .menu hr { border: 0; border-top: 1px solid var(--line); margin: 8px 12px; }
+.menu .row { grid-template-columns: 8px minmax(0, 5fr) minmax(0, 6fr); height: 28px; } .menu .row.one { grid-template-columns: 8px 1fr; } .menu .row[data-act="open"], .menu .row[data-act="quick"], .menu .row[data-act="quit"] { grid-template-columns: minmax(0, 1fr) auto auto; } .menu hr { border: 0; border-top: 1px solid var(--line); margin: 8px 12px; }
 
 .pulse { animation: pulse 1s ease-in-out infinite alternate; }
 @keyframes pulse { to { opacity: .25; } } @keyframes appear { from { opacity: 0; } } @keyframes rise { from { opacity: 0; transform: translateY(-6px) scale(.985); } }
@@ -151,3 +151,8 @@ input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--accent); m
 .res.found { max-height: 45%; overflow-y: auto; } .make .res { font-size: 14px !important; line-height: 26px !important; }
 button.only { padding: 0 6px; flex: none; } .out { container-type: size; } .cap button { flex: none; }
 @container (max-width: 520px) { .cap .lbl { display: none; } .cap button:has(.lbl) { padding: 0 6px; } .cap h2:has(~ #t-in) { display: none; } .cap #t-in { width: 64px; } }
+
+/* Настройка быстрого окна и само окно: слева вверху кнопки системы */
+.t-key { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; } .t-key:empty { display: none; } .t-key .grow { flex: 1; } .t-key button { flex: none; } .t-key select { width: 76px; flex: none; }
+.quick main { display: block; } .quick header { height: 44px; padding: 0 12px 0 84px; } .quick .back .lbl { display: none; } .quick #t-paste { height: 96px; } .quick .t-home { padding: 12px; gap: 12px; } .quick #t-list { columns: 2 220px; } .quick .tools footer .local b { font-weight: 500; }
+.quick .work.edit { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); } .quick .work.edit .ins { border-right: 0; border-bottom: 1px solid var(--line); } .quick .work.edit .ins:has(.pane + .pane) { flex-direction: row; } .quick .work.edit .ins .pane + .pane { border-top: 0; border-left: 1px solid var(--line); }

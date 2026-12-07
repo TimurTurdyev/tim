@@ -272,20 +272,28 @@ func (b *album) show() string {
 
 // drop решает, что бросили в окно: одну картинку заберет страница, остальное - очередь.
 func (b *album) drop(paths []string) (single, trouble string) {
-	if len(paths) == 0 {
+	switch {
+	case len(paths) == 0:
 		return "", ""
+	case b.busy():
+		return "", "Сначала останови очередь"
 	}
-	st, err := os.Lstat(paths[0])
-	if len(paths) == 1 && err == nil && st.Mode().IsRegular() {
-		if b.busy() {
-			return "", "Сначала останови очередь"
-		}
-		b.mu.Lock()
-		b.dropped = paths[0]
-		b.mu.Unlock()
-		return filepath.Base(paths[0]), ""
+	if name := b.single(paths); name != "" {
+		return name, ""
 	}
 	return "", b.scan(context.Background(), paths, "", "")
+}
+
+// single запоминает один обычный файл, чтобы страница забрала его содержимое; иначе пусто.
+func (b *album) single(paths []string) string {
+	st, err := os.Lstat(paths[0])
+	if len(paths) != 1 || err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	b.mu.Lock()
+	b.dropped = paths[0]
+	b.mu.Unlock()
+	return filepath.Base(paths[0])
 }
 
 // give отдает странице ровно тот файл, что бросили, и только один раз.

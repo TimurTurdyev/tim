@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/TimurTurdyev/tim/cmd"
+	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/paths"
 )
 
@@ -26,6 +27,10 @@ const policyExtra = " http://127.0.0.1:*"
 func (a *desk) newTools() *desktopTools {
 	return &desktopTools{
 		copy: func(text string) { _ = os.WriteFile(paths.Home()+"/clipboard", []byte(text), 0o600) },
+		paste: func() (string, bool) {
+			text, err := os.ReadFile(paths.Home() + "/clipboard")
+			return string(text), err == nil
+		},
 		ask: func(name string) (string, error) {
 			dir, err := os.ReadFile(paths.Home() + "/save-to")
 			if err != nil {
@@ -48,6 +53,26 @@ func (a *desk) newAlbum() *album {
 		reveal: func(path string) error { return os.WriteFile(paths.Home()+"/revealed", []byte(path), 0o600) },
 		ended:  a.albumEnded,
 	}
+}
+
+// newQuickKey: настоящих клавиш проверка не занимает. Занятые буквы - в файле keys-busy, ход - в keys-log.
+func (a *desk) newQuickKey() *quickKey {
+	note := func(what, letter string) error {
+		f, err := os.OpenFile(paths.Home()+"/keys-log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(what + letter + "\n")
+		return errors.Join(err, f.Close())
+	}
+	return &quickKey{set: loadQuick(), save: func(s quickSetting) error { return cache.Store(quickPath(), s, 0o600) },
+		busy: func(letter string) error {
+			if text, _ := os.ReadFile(paths.Home() + "/keys-busy"); strings.Contains(string(text), letter) {
+				return errors.New("это сочетание уже заняла другая программа")
+			}
+			return nil
+		},
+		bind: func(letter string) error { return note("+", letter) }, free: func(letter string) error { return note("-", letter) }}
 }
 
 // Ответ команды лежит в answers/<команда>.json: сам Result и, если надо, fail - ошибка запуска. Пока рядом файл

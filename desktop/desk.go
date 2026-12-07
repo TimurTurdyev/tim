@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,6 +81,9 @@ type desk struct {
 	tray      *application.SystemTray
 	tools     *desktopTools
 	album     *album
+	quick     *application.WebviewWindow // только на Mac
+	key       *quickKey
+	active    atomic.Bool // tim - активная программа
 	leaving   atomic.Bool // человек подтвердил выход с работающей очередью
 }
 
@@ -112,10 +116,20 @@ func (a *desk) call(fn string, args ...string) {
 	a.win.ExecJS("window.tim?." + fn + "(..." + string(b) + ")")
 }
 
+func (a *desk) clipboard() (string, bool) { return a.app.Clipboard.Text() }
+
 func (a *desk) setClipboard(text string) { a.app.Clipboard.SetText(text) }
 
 func (a *desk) askPlace(name string) (string, error) {
-	return a.app.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(a.win).PromptForSingleSelection()
+	return a.app.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(a.asking()).PromptForSingleSelection()
+}
+
+// asking: окно, из которого спрашивают место.
+func (a *desk) asking() application.Window {
+	if a.quick != nil && a.quick.IsVisible() && a.quick.IsFocused() {
+		return a.quick
+	}
+	return a.win
 }
 
 // askPictures: файлы или папка из системного окна; ссылки не раскрываются.
@@ -158,7 +172,7 @@ func (a *desk) albumEnded(text string) { a.call("pictures", text) }
 func (a *desk) closeMain() {
 	a.album.clear()
 	a.win.ExecJS("window.tim?.wipe()")
-	a.tools.halt("")
+	a.tools.haltIf(func(id string) bool { return !strings.HasPrefix(id, quickMark) })
 	a.win.Hide()
 }
 
@@ -178,6 +192,9 @@ func (a *desk) say(text string)           { a.call("toast", text) }
 func (a *desk) result(title, text string) { a.call("result", title, text) }
 
 func (a *desk) start() {
+	if isMac {
+		go a.key.begin()
+	}
 	go a.follow()
 	go func() {
 		for {
@@ -329,6 +346,10 @@ func (a *desk) do(what string, args []string) {
 		a.show("go", arg, args[1])
 	case "open":
 		a.show("")
+	case "quick":
+		a.showQuick()
+	case "quick-close":
+		a.hideQuick()
 	case "close-sure":
 		a.closeMain()
 	case "quit-sure":

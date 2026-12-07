@@ -65,6 +65,8 @@ func main() {
 	a.tools.api(mux)
 	a.album = a.newAlbum()
 	a.album.api(mux)
+	a.key = a.newQuickKey()
+	a.key.api(mux)
 
 	a.app = application.New(application.Options{
 		Name:           "tim",
@@ -117,6 +119,7 @@ func (a *desk) windows() {
 			}
 		})
 	}
+	a.quickWindow()
 	a.win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 		if at := e.Context().DropTargetDetails(); at != nil {
 			go a.dropped(at.Attributes["data-file-drop-target"], e.Context().DroppedFiles())

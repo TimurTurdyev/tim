@@ -1,12 +1,13 @@
 // Раздел "Инструменты". Данные живут в полях на экране: их не видят общий поиск, команды и адреса запросов.
 import * as album from "./album.js";
+import * as hotkey from "./hotkey.js";
 import { bytes, count, esc, icon } from "./html.js";
 import { fits, groups, guess, tools } from "./toolspec.js";
 import { outcome, paintWarn } from "./toolview.js";
 
 /** @import { Tool, Knob } from "./toolspec.js" */
 /** @import { ToolResult } from "./types.js" */
-/** Что разделу нужно от окна. @typedef {{ open: (id: string) => void, home: () => void, ask: (title: string, text: string, yes: string, run: () => void) => void, toast: (text: string) => void }} Host */
+/** Что разделу нужно от окна. @typedef {{ alone?: boolean, open: (id: string) => void, home: () => void, ask: (title: string, text: string, yes: string, run: () => void) => void, toast: (text: string) => void }} Host */
 /** Открытый инструмент: после ухода или очистки он заменяется новым, и запоздалый ответ узнает об этом. @typedef {{ tool: Tool, opts: Record<string, string>, file: File | null, busy: string, again: boolean, result: ToolResult | null, urls: string[], took: number, chosen?: boolean }} Open */
 
 const wait = 200;
@@ -20,6 +21,8 @@ let root = null;
 let pending = null;
 let timer = 0, slow = 0, last = 0;
 let shown = "";
+/** Результат унесли: после этого закрыть быстрое окно можно без вопроса. */
+let kept = false;
 
 /** @template {HTMLElement} T @param {string} q @returns {T | null} */
 const $ = (q) => root?.querySelector(q) ?? null;
@@ -27,8 +30,11 @@ const $ = (q) => root?.querySelector(q) ?? null;
 const field = (q) => /** @type {HTMLTextAreaElement | HTMLInputElement | null} */ ($(q));
 const text = () => field("#t-text")?.value ?? "";
 const more = () => field("#t-more")?.value ?? "";
-export const filled = () => !!root && (picture() && album.on() || !!text() || !!more() || !!open?.file || !!field("#t-paste")?.value);
+export const filled = () => !!root && (many() && album.on() || !!text() || !!more() || !!open?.file || !!field("#t-paste")?.value);
+export const taken = () => kept;
 const picture = () => open?.tool.id === "image";
+/** Очередь одна на программу и живет в основном окне. */
+const many = () => picture() && !host.alone;
 export const has = (/** @type {string | undefined} */ id) => tools.some((t) => t.id === id);
 export const name = (/** @type {string | undefined} */ id) => tools.find((t) => t.id === id)?.title ?? "Инструменты";
 /** Находки для Cmd+K. @param {string[]} words */
@@ -66,7 +72,8 @@ function drop() {
   clearTimeout(timer);
   clearTimeout(slow);
   if (open?.busy) halt(open.busy);
-  if (picture()) album.leave();
+  kept = false;
+  if (many()) album.leave();
   for (const u of open?.urls ?? []) URL.revokeObjectURL(u);
   open = null;
 }
@@ -98,9 +105,11 @@ const promise = (/** @type {string} */ when) => `<span class="local">${icon("loc
 function catalogue(back) {
   if (!root) return;
   root.innerHTML = `<header><span id="t-back">${back}</span><h1>Инструменты</h1><span class="grow"></span><input id="t-find" placeholder="Найти инструмент" spellcheck="false" autocomplete="off"></header>
-    <div class="t-home"><label class="t-drop"><textarea id="t-paste" class="mono" placeholder="Вставь данные, подскажу подходящий инструмент" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea><div id="t-guess"></div></label><div id="t-list"></div></div>
+    <div class="t-home"><label class="t-drop"><textarea id="t-paste" class="mono" placeholder="Вставь данные, подскажу подходящий инструмент" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea><div id="t-guess"></div></label><div id="t-list"></div><div class="t-key" id="t-key"></div></div>
     <footer>${promise("Вставка сотрется, когда уйдешь отсюда или закроешь окно")}</footer>`;
   list();
+  hint("");
+  hotkey.mount($("#t-key"), !!host.alone);
 }
 
 function list() {
@@ -155,7 +164,7 @@ function mount(tool) {
   if (tool.id === "yaml" && got && /^\s*[{[]/.test(got.text)) set("mode", "yaml");
   input?.focus();
   input?.setSelectionRange(0, 0);
-  if (picture()) queue();
+  if (many()) queue();
   run(0);
 }
 
@@ -241,7 +250,7 @@ function run(after = wait) {
 async function work() {
   const now = open;
   if (!now) return;
-  if (picture() && album.on()) return album.draw();
+  if (many() && album.on()) return album.draw();
   const { tool } = now, need = tool.needs?.[now.opts.mode ?? ""] ?? (tool.view === "image" ? "file" : "text");
   if (now.busy) {
     now.again = true;
@@ -250,7 +259,7 @@ async function work() {
   }
   const empty = tool.view !== "make" && (need === "file" ? !now.file : need === "both" ? !now.file && !text() : !text() && !(tool.view === "diff" && more()));
   if (empty) return render(null);
-  const id = String(++last), began = performance.now(), withFile = need !== "text" && now.file;
+  const id = (host.alone ? "q" : "") + ++last, began = performance.now(), withFile = need !== "text" && now.file;
   now.busy = id;
   slow = setTimeout(() => open === now && status('Считаю... <button class="quiet" data-t="stop">Остановить</button>'), 400);
   /** @type {ToolResult} */
@@ -293,7 +302,7 @@ function render(r) {
   cap.innerHTML = `<h2>${tool.view === "diff" ? "Изменения" : "Результат"}</h2>${tool.view === "image" && open.file ? `<span class="dim cut">${esc(open.file.name)}</span><button data-t="pick">Другой файл</button>` : ""}${tool.view === "diff" && body ? (r.facts ?? []).map((f) => `<span class="dim">${f.key.toLowerCase()} <b>${f.value}</b></span>`).join("") : ""}<span class="grow"></span>` + (body ? `${plain && text.split("\n", 13).length > 12 ? '<input id="t-in" placeholder="Найти" aria-label="Найти в результате" spellcheck="false" autocomplete="off"><span id="t-hits" class="dim"></span>' : ""}
     ${tool.view === "make" ? '<button data-t="again">Другие</button>' : ""}${tool.swap && text && open.opts.mode !== "parse" ? `<button data-t="swap" class="only" title="Обратно: результат станет вводом" aria-label="Обратно: результат станет вводом">${icon("swap")}</button>` : ""}${next.length ? `<select data-next title="Открыть результат в другом инструменте" aria-label="Открыть результат в другом инструменте"><option value="">Дальше</option>${next.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join("")}</select>` : ""}
     ${r.file ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}<span class="lbl">Сохранить</span></button>` : ""}${text && whole ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
-  if (picture() && !r) out.innerHTML = album.scanning() || album.invite();
+  if (picture() && !r) out.innerHTML = many() && album.scanning() || album.invite(!!host.alone);
   else out.replaceChildren(outcome(tool, open.opts, r, open.urls));
   paintWarn(root);
   const find = field("#t-in");
@@ -347,8 +356,9 @@ function take(f) {
   if (!open || !f) return;
   const most = open?.tool.id === "image" ? 32 : 16;
   if (f.size > most << 20) return host.toast(`Файл больше ${most} МБ: столько окно не обрабатывает`);
-  if (picture() && album.on()) return album.drop(() => take(f));
+  if (many() && album.on()) return album.drop(() => take(f));
   open.file = f;
+  kept = false;
   // Формат, выбранный руками, при новом файле остается.
   if (open.tool.id === "image" && !open.chosen) set("to", f.type === "image/jpeg" ? "jpeg" : start(open.tool).to ?? "");
   adapt();
@@ -410,20 +420,38 @@ async function save() {
   const data = r.file.data ? unpack(r.file.data) : new TextEncoder().encode(r.text ?? "");
   /** @type {{ path?: string, error?: string }} */
   const done = await send("/api/tool/save", { name: r.file.name }, data);
+  if (done.path) kept = true;
   if (done.error || done.path) host.toast(done.error ?? `Сохранено: ${done.path?.split("/").at(-1)}`);
 }
 
 /** @param {string} text */
 async function copy(text) {
   const done = await (await fetch("/api/tool/copy", { method: "POST", body: text, cache: "no-store" })).json();
+  if (!done.error) kept = true;
   host.toast(done.error ?? "Скопировано");
+}
+
+/** Дальше по делу: из вставки в первый подходящий инструмент, из инструмента - скопировать результат. */
+export function forward() {
+  if (!open) return $("#t-guess [data-open]")?.click();
+  if (open.result && !open.busy && open.result.text && !open.result.partial) return copy(open.result.text);
+}
+
+/** Буфер читается только по этой кнопке. */
+async function paste() {
+  const to = field("#t-paste"), got = await (await fetch("/api/tool/paste", { method: "POST", cache: "no-store" })).json();
+  if (!to?.isConnected) return;
+  if (got.fault) return host.toast(got.fault.text.charAt(0).toUpperCase() + got.fault.text.slice(1));
+  to.value = got.text;
+  hint(to.value);
+  to.focus();
 }
 
 /** @type {Record<string, (el: HTMLElement) => unknown>} */
 const does = {
   sample: () => filled() ? host.ask("Заменить данные примером?", "Введенное в этот инструмент сотрется.", "Заменить", sample) : sample(),
   home: () => host.home(),
-  wipe: () => picture() && album.busy() ? album.drop(wipe) : wipe(),
+  wipe: () => many() && album.busy() ? album.drop(wipe) : wipe(),
   pick: () => $("#t-file")?.click(),
   unpick: () => { if (open) open.file = null; adapt(); run(0); },
   stop: () => open?.busy && halt(open.busy),
@@ -431,6 +459,7 @@ const does = {
   copy: () => copy(open?.result?.text ?? ""),
   value: (el) => copy(el.dataset.value ?? ""),
   save,
+  paste,
   ...album.does,
   swap: () => {
     const input = field("#t-text"), way = open?.tool.swap, r = open?.result?.text;
@@ -485,6 +514,7 @@ export function listen(main) {
   });
   main.addEventListener("input", (e) => {
     e.stopPropagation();
+    kept = false;
     const el = e.target;
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return;
     if (el.id === "t-find") return list();
@@ -496,14 +526,14 @@ export function listen(main) {
       const own = el.value === "own";
       if (!own) set("side", el.value); else adapt();
       if (own) { field("[data-knob=side]")?.focus(); return; }
-      return picture() && album.on() ? album.tuned() : run(0);
+      return many() && album.on() ? album.tuned() : run(0);
     }
     if (el.dataset.knob) {
       if (el.dataset.knob === "to") open.chosen = true;
       open.opts[el.dataset.knob] = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked ? "on" : "" : el.value;
       if (el.nextElementSibling instanceof HTMLOutputElement) el.nextElementSibling.value = el.value;
       adapt();
-      if (picture() && album.on()) return album.tuned();
+      if (many() && album.on()) return album.tuned();
     }
     run();
   });
@@ -530,7 +560,7 @@ export function listen(main) {
 /** @param {string} value */
 function hint(value) {
   const box = $("#t-guess");
-  if (box) box.innerHTML = guess(value).map((id, i) => `<button class="${i ? "" : "main"}" data-open="${id}">${esc(name(id))}</button>`).join("");
+  if (box) box.innerHTML = (host.alone && !value ? '<button data-t="paste">Вставить из буфера</button>' : "") + guess(value).map((id, i) => `<button class="${i ? "" : "main"}" data-open="${id}">${esc(name(id))}</button>`).join("");
 }
 
 /** Клавиши, которые в инструментах значат свое. Вернет true, если общее действие окна не нужно. @param {KeyboardEvent} e @param {boolean} command */

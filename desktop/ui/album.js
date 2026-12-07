@@ -152,5 +152,6 @@ export function draw() {
 }
 
 /** Начало инструмента: одна картинка или сразу много. */
-export const invite = () => `<div class="invite"><div class="steps"><button class="main" data-t="pick">Выбрать картинку</button>${button("q-files", "Несколько")}${button("q-folder", `${icon("folder")}Папка`)}</div><span class="dim">или перетащи сюда. Исходные файлы не изменятся</span><span class="small dim">JPEG до 64 мегапикселей и 32 МБ, PNG, WebP, GIF, BMP, TIFF до 20 мегапикселей и 16 МБ. В очереди до 500 картинок</span></div>`;
+/** @param {boolean} one в быстром окне - только одна картинка */
+export const invite = (one) => `<div class="invite"><div class="steps"><button class="main" data-t="pick">Выбрать картинку</button>${one ? "" : button("q-files", "Несколько") + button("q-folder", `${icon("folder")}Папка`)}</div><span class="dim">или перетащи сюда. Исходные файлы не изменятся</span><span class="small dim">JPEG до 64 мегапикселей и 32 МБ, PNG, WebP, GIF, BMP, TIFF до 20 мегапикселей и 16 МБ.${one ? " Много картинок сразу - в основном окне" : " В очереди до 500 картинок"}</span></div>`;
 export const scanning = () => now?.scan ? `<div class="invite"><span class="dim pulse">Смотрю, что в папке</span>${button("q-stop", "Остановить")}</div>` : "";
