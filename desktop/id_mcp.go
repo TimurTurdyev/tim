@@ -36,6 +36,20 @@ func (a *desk) newTools() *desktopTools {
 	}
 }
 
+// newAlbum: выбор - строки файла в домашней папке проверки, открытая папка записывается туда же.
+func (a *desk) newAlbum() *album {
+	lines := func(name string) []string {
+		text, _ := os.ReadFile(paths.Home() + "/" + name)
+		return strings.Fields(string(text))
+	}
+	return &album{
+		pick:   func(bool) ([]string, error) { return lines("pick"), nil },
+		place:  func() (string, error) { return strings.Join(lines("place"), ""), nil },
+		reveal: func(path string) error { return os.WriteFile(paths.Home()+"/revealed", []byte(path), 0o600) },
+		ended:  a.albumEnded,
+	}
+}
+
 // Ответ команды лежит в answers/<команда>.json: сам Result и, если надо, fail - ошибка запуска. Пока рядом файл
 // .hold, команда идет.
 func init() {

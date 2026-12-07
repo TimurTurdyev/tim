@@ -71,6 +71,17 @@ func init() {
 			C.press(win.NativeWindow(), C.int(code), chars, C.int(len(part[2])), C.int(len(part[3])))
 			return
 		}
+		switch what {
+		case "close":
+			a.win.Close()
+			return
+		case "drop": // точка окна и пути: дальше тот же путь, что у брошенных из Finder
+			part := strings.Split(arg, "|")
+			x, _ := strconv.Atoi(part[0])
+			y, _ := strconv.Atoi(part[1])
+			a.win.InitiateFrontendDropProcessing(part[2:], x, y)
+			return
+		}
 		p := C.CString(arg)
 		defer C.free(unsafe.Pointer(p))
 		dark := C.int(1)

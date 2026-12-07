@@ -63,13 +63,16 @@ func main() {
 	a.api(mux)
 	a.tools = a.newTools()
 	a.tools.api(mux)
+	a.album = a.newAlbum()
+	a.album.api(mux)
 
 	a.app = application.New(application.Options{
 		Name:           "tim",
 		Description:    "Что не так на Mac, сайтах и серверах",
 		Icon:           appIcon,
 		Assets:         application.AssetOptions{Handler: guard(mux), DisableLogging: true},
-		OnShutdown:     runner.StopCaptures,
+		OnShutdown:     func() { a.album.halt(); runner.StopCaptures() },
+		ShouldQuit:     a.mayQuit,
 		Linux:          application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "tim-desktop"},
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: appID, OnSecondInstanceLaunch: func(application.SecondInstanceData) { a.show("") }},
 	})
@@ -93,7 +96,7 @@ func (a *desk) windows() {
 	// WebKitGTK не считает раскладку невидимого окна, поэтому на Linux проверочное окно показывается.
 	a.win = a.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "main", Title: "tim", URL: "/", Width: 1080, Height: 680, MinWidth: 980, MinHeight: 480,
-		Hidden: hidden && isMac, DefaultContextMenuDisabled: true, BackgroundColour: back,
+		Hidden: hidden && isMac, DefaultContextMenuDisabled: true, BackgroundColour: back, EnableFileDrop: true,
 		Mac: application.MacWindow{TitleBar: application.MacTitleBarHidden},
 	})
 	a.menu = a.app.Window.NewWithOptions(application.WebviewWindowOptions{
@@ -103,14 +106,22 @@ func (a *desk) windows() {
 	// Закрытое окно прячется: значок в строке меню и общая клавиша открывают его сразу.
 	for _, w := range []*application.WebviewWindow{a.win, a.menu} {
 		w.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-			if w == a.win {
-				w.ExecJS("window.tim?.wipe()")
-				a.tools.halt("")
-			}
-			w.Hide()
 			e.Cancel()
+			switch {
+			case w != a.win:
+				w.Hide()
+			case a.album.busy():
+				a.call("askStop", "close")
+			default:
+				a.closeMain()
+			}
 		})
 	}
+	a.win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		if at := e.Context().DropTargetDetails(); at != nil {
+			go a.dropped(at.Attributes["data-file-drop-target"], e.Context().DroppedFiles())
+		}
+	})
 	if isMac {
 		a.app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { a.show("") })
 	}

@@ -67,11 +67,17 @@ export interface ToolResult {
   notes?: { level: Level; text: string }[]; file?: { name: string; data?: string }; partial?: boolean; fault?: { text: string; line?: number; col?: number; offset: number; more?: boolean; large?: boolean };
 }
 
+export interface AlbumPicture { show: string; name: string; before: number; after?: number; width?: number; height?: number; state: "wait" | "work" | "done" | "failed"; error?: string; notes?: string[] }
+export interface Album {
+  known: boolean; scan: boolean; busy: boolean; stopped: boolean; ended: boolean; error?: string; out: string; folder: string; links: number; closed: number; old: string[] | null;
+  pictures: AlbumPicture[] | null; total: { done: number; failed: number; left: number; before: number; after: number };
+}
+
 declare global {
   interface Window {
     tim?: {
       pull(): Promise<void>; open(section: string): Promise<void>; askRun(line: string): void; find(): void; go(section: string, id?: string): void;
-      toast(text: string): void; wipe(): void; result(title: string, text: string): void;
+      toast(text: string): void; wipe(): void; pictures(text?: string): void; dropped(name: string): void; askStop(how: string): void; result(title: string, text: string): void;
     };
   }
 }

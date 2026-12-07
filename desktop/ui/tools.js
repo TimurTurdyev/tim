@@ -1,4 +1,5 @@
 // Раздел "Инструменты". Данные живут в полях на экране: их не видят общий поиск, команды и адреса запросов.
+import * as album from "./album.js";
 import { bytes, count, esc, icon } from "./html.js";
 import { fits, groups, guess, tools } from "./toolspec.js";
 import { outcome, paintWarn } from "./toolview.js";
@@ -26,7 +27,8 @@ const $ = (q) => root?.querySelector(q) ?? null;
 const field = (q) => /** @type {HTMLTextAreaElement | HTMLInputElement | null} */ ($(q));
 const text = () => field("#t-text")?.value ?? "";
 const more = () => field("#t-more")?.value ?? "";
-export const filled = () => !!root && (!!text() || !!more() || !!open?.file || !!field("#t-paste")?.value);
+export const filled = () => !!root && (picture() && album.on() || !!text() || !!more() || !!open?.file || !!field("#t-paste")?.value);
+const picture = () => open?.tool.id === "image";
 export const has = (/** @type {string | undefined} */ id) => tools.some((t) => t.id === id);
 export const name = (/** @type {string | undefined} */ id) => tools.find((t) => t.id === id)?.title ?? "Инструменты";
 /** Находки для Cmd+K. @param {string[]} words */
@@ -64,6 +66,7 @@ function drop() {
   clearTimeout(timer);
   clearTimeout(slow);
   if (open?.busy) halt(open.busy);
+  if (picture()) album.leave();
   for (const u of open?.urls ?? []) URL.revokeObjectURL(u);
   open = null;
 }
@@ -112,8 +115,14 @@ function list() {
 /** Ключ прикрыт точками, а не type=password: так работает многострочный PEM и не приходит автозаполнение. */
 const peek = `<button class="quiet peek" data-t="peek" title="Показать ключ" aria-label="Показать ключ" aria-pressed="false">${icon("eye")}</button>`;
 
+/** Размеры, которых обычно хватает на сайте; свой пишется рядом. */
+const usual = [["", "Как есть"], ["1920", "1920 - во всю ширину"], ["1280", "1280 - в статье"], ["800", "800 - карточка"], ["400", "400 - превью"], ["own", "Свой размер"]];
+/** @param {Knob} k */
+const sizes = (k) => `<label data-for="side"><span>${k.label}</span><select data-size aria-label="Размер для сайта">${usual.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select></label><label data-own hidden><input type="number" data-knob="side" min="1" max="20000" placeholder="точек" aria-label="${k.label}, точек"></label>`;
+
 /** @param {Knob} k */
 function knob(k) {
+  if (k.id === "side") return sizes(k);
   const id = `data-knob="${k.id}"`, was = open?.opts[k.id] ?? "";
   if (k.of) return `<label data-for="${k.id}"><span>${k.label}</span><select ${id}>${k.of.map(([v, t]) => `<option value="${esc(v)}" ${v === was ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
   if (k.range) return `<label data-for="${k.id}"><span>${k.label}</span><input type="range" ${id} min="${k.min}" max="${k.max}" value="${was}"><output>${was}</output></label>`;
@@ -136,7 +145,7 @@ function mount(tool) {
   const second = tool.more ? box("t-more", tool.more, tool.moreHold ?? "", tool.line) : "", first = tool.input ? box("t-text", tool.input, tool.hold ?? "") : "";
   root.innerHTML = `<header><button class="back" data-t="home" title="Все инструменты" aria-label="Все инструменты">${icon("back")}<span class="lbl">Инструменты</span></button><h1 class="cut">${esc(tool.title)}</h1><span class="grow dim cut">${esc(tool.hint)}</span>${tool.view === "make" ? "" : '<button data-t="sample">Пример</button><button data-t="wipe">Очистить</button>'}</header>
     ${tool.knobs.length ? `<div class="knobs">${tool.knobs.map(knob).join("")}</div>` : ""}
-    <div class="work ${tool.view} ${tool.line ? "lined" : ""}">${tool.input ? `<div class="ins">${tool.line ? second + first : first + second}</div>` : ""}<div class="pane out"><div class="cap" id="t-cap"></div><div id="t-out"></div></div></div>
+    <div ${tool.file ? `data-file-drop-target="${tool.id}"` : ""} class="work ${tool.view} ${tool.line ? "lined" : ""}">${tool.input ? `<div class="ins">${tool.line ? second + first : first + second}</div>` : ""}<div class="pane out"><div class="cap" id="t-cap"></div><div id="t-out"></div></div></div>
     <footer>${promise("Сотрется при закрытии инструмента или окна, кроме скопированного")}<span class="grow"></span><span id="t-state"></span></footer>${tool.file ? `<input type="file" id="t-file" accept="${tool.file}" hidden>` : ""}`;
   adapt();
   const got = pending, input = field("#t-text");
@@ -146,7 +155,32 @@ function mount(tool) {
   if (tool.id === "yaml" && got && /^\s*[{[]/.test(got.text)) set("mode", "yaml");
   input?.focus();
   input?.setSelectionRange(0, 0);
+  if (picture()) queue();
   run(0);
+}
+
+/** Очередь картинок живет на месте результата. */
+function queue() {
+  const mine = open;
+  album.enter({ cap: () => $("#t-cap"), out: () => $("#t-out"), opts: () => mine?.opts ?? {}, toast: host.toast, ask: host.ask, changed: () => {
+    if (open !== mine) return;
+    $(".knobs")?.toggleAttribute("inert", album.busy());
+    if (!album.on()) return run(0);
+    if (mine) mine.file = null;
+    status("Готовые картинки остаются в папке");
+    album.draw();
+  } });
+}
+
+/** Программа сообщила об очереди. @param {string} [text] */
+export const pictures = async (text) => { const left = await album.told(text); if (left) host?.toast(left); };
+
+/** На инструмент бросили файл: содержимое отдает программа. @param {string} name */
+export async function dropped(name) {
+  const now = open, got = await fetch("/api/pics/dropped", { method: "POST", cache: "no-store" });
+  if (!got.ok) return host.toast(await got.text());
+  const data = await got.arrayBuffer(), ext = name.toLowerCase().split(".").at(-1) ?? "";
+  if (open === now && now?.tool.file) take(new File([data], name, { type: ["jpg", "jpeg"].includes(ext) ? "image/jpeg" : "" }));
 }
 
 /** Настройки и поля, лишние для выбранного действия, скрыты. */
@@ -170,6 +204,12 @@ function adapt() {
   if (tool.id === "b64image") {
     const cap = root.querySelector(".ins h2");
     if (cap) cap.textContent = opts.mode === "off" ? "Base64 или data:" : "Картинка";
+  }
+  if (picture()) {
+    const pick = /** @type {HTMLSelectElement | null} */ ($("[data-size]")), side = opts.side ?? "";
+    const known = pick?.value !== "own" && usual.some(([v]) => v === side);
+    if (pick) pick.value = known ? side : "own";
+    $("[data-own]")?.toggleAttribute("hidden", known);
   }
   chosen();
 }
@@ -201,6 +241,7 @@ function run(after = wait) {
 async function work() {
   const now = open;
   if (!now) return;
+  if (picture() && album.on()) return album.draw();
   const { tool } = now, need = tool.needs?.[now.opts.mode ?? ""] ?? (tool.view === "image" ? "file" : "text");
   if (now.busy) {
     now.again = true;
@@ -252,7 +293,8 @@ function render(r) {
   cap.innerHTML = `<h2>${tool.view === "diff" ? "Изменения" : "Результат"}</h2>${tool.view === "image" && open.file ? `<span class="dim cut">${esc(open.file.name)}</span><button data-t="pick">Другой файл</button>` : ""}${tool.view === "diff" && body ? (r.facts ?? []).map((f) => `<span class="dim">${f.key.toLowerCase()} <b>${f.value}</b></span>`).join("") : ""}<span class="grow"></span>` + (body ? `${plain && text.split("\n", 13).length > 12 ? '<input id="t-in" placeholder="Найти" aria-label="Найти в результате" spellcheck="false" autocomplete="off"><span id="t-hits" class="dim"></span>' : ""}
     ${tool.view === "make" ? '<button data-t="again">Другие</button>' : ""}${tool.swap && text && open.opts.mode !== "parse" ? `<button data-t="swap" class="only" title="Обратно: результат станет вводом" aria-label="Обратно: результат станет вводом">${icon("swap")}</button>` : ""}${next.length ? `<select data-next title="Открыть результат в другом инструменте" aria-label="Открыть результат в другом инструменте"><option value="">Дальше</option>${next.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join("")}</select>` : ""}
     ${r.file ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}<span class="lbl">Сохранить</span></button>` : ""}${text && whole ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
-  out.replaceChildren(outcome(tool, open.opts, r, open.urls));
+  if (picture() && !r) out.innerHTML = album.scanning() || album.invite();
+  else out.replaceChildren(outcome(tool, open.opts, r, open.urls));
   paintWarn(root);
   const find = field("#t-in");
   if (find && query) { find.value = query; seek(0); }
@@ -305,6 +347,7 @@ function take(f) {
   if (!open || !f) return;
   const most = open?.tool.id === "image" ? 32 : 16;
   if (f.size > most << 20) return host.toast(`Файл больше ${most} МБ: столько окно не обрабатывает`);
+  if (picture() && album.on()) return album.drop(() => take(f));
   open.file = f;
   // Формат, выбранный руками, при новом файле остается.
   if (open.tool.id === "image" && !open.chosen) set("to", f.type === "image/jpeg" ? "jpeg" : start(open.tool).to ?? "");
@@ -380,7 +423,7 @@ async function copy(text) {
 const does = {
   sample: () => filled() ? host.ask("Заменить данные примером?", "Введенное в этот инструмент сотрется.", "Заменить", sample) : sample(),
   home: () => host.home(),
-  wipe: () => wipe(),
+  wipe: () => picture() && album.busy() ? album.drop(wipe) : wipe(),
   pick: () => $("#t-file")?.click(),
   unpick: () => { if (open) open.file = null; adapt(); run(0); },
   stop: () => open?.busy && halt(open.busy),
@@ -388,6 +431,7 @@ const does = {
   copy: () => copy(open?.result?.text ?? ""),
   value: (el) => copy(el.dataset.value ?? ""),
   save,
+  ...album.does,
   swap: () => {
     const input = field("#t-text"), way = open?.tool.swap, r = open?.result?.text;
     if (!input || !way || !open || r === undefined) return;
@@ -448,11 +492,18 @@ export function listen(main) {
     if (el.id === "t-in") { $("#t-out .res")?.removeAttribute("data-at"); return seek(0); }
     if (el.classList.contains("cut-at")) return el.closest(".stage")?.setAttribute("style", `--cut: ${el.value}%`);
     if (el.type === "file" || !open) return;
+    if ("size" in el.dataset) {
+      const own = el.value === "own";
+      if (!own) set("side", el.value); else adapt();
+      if (own) { field("[data-knob=side]")?.focus(); return; }
+      return picture() && album.on() ? album.tuned() : run(0);
+    }
     if (el.dataset.knob) {
       if (el.dataset.knob === "to") open.chosen = true;
       open.opts[el.dataset.knob] = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked ? "on" : "" : el.value;
       if (el.nextElementSibling instanceof HTMLOutputElement) el.nextElementSibling.value = el.value;
       adapt();
+      if (picture() && album.on()) return album.tuned();
     }
     run();
   });
@@ -473,7 +524,6 @@ export function listen(main) {
   for (const type of ["dragover", "drop"]) main.addEventListener(type, (e) => {
     if (!(e instanceof DragEvent) || !e.dataTransfer?.types.includes("Files")) return;
     e.preventDefault();
-    if (type === "drop" && open?.tool.file) take(e.dataTransfer.files[0]);
   });
 }
 

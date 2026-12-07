@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
-модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools или --results."""
+модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools --logins, --album или --results."""
+import check_album
 import check_logins
 import check_results
 import check_tools
@@ -443,6 +444,10 @@ def disk_section(home):
 def scenario(home, probe, twin, mark):
     if "--tools" in sys.argv:
         return check_tools.run(sys.modules[__name__], home)
+    if "--album" in sys.argv:
+        wait("!!$('nav')")
+        js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
+        return check_album.run(sys.modules[__name__], home)
     if "--logins" in sys.argv:
         wait("!!$('nav')")
         js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
@@ -513,6 +518,7 @@ def scenario(home, probe, twin, mark):
     header_section()
     disk_section(home)
     check_tools.run(sys.modules[__name__], home)
+    check_album.run(sys.modules[__name__], home)
     ok("моды в меню", wait("document.querySelectorAll('[data-go^=mod]').length === 3"))
     click("[data-go='mod:good']")
     ok("отчет мода", wait("text('.mod').includes('5.0 GB') && text('.mod').includes('<b>второй</b>')"), js("text('.mod')"))

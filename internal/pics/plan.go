@@ -261,7 +261,7 @@ func (p *Plan) add(path, show string, st fs.FileInfo) error {
 func (one *Picture) look() error {
 	ext := strings.ToLower(filepath.Ext(one.path))
 	if slices.Contains(unread, ext) {
-		return errors.New("формат " + strings.ToUpper(ext[1:]) + " не читается: сначала сохрани ее как JPEG или PNG")
+		return errors.New(strings.ToUpper(ext[1:]) + " не читается, нужен JPEG или PNG")
 	}
 	f, err := one.open()
 	if err != nil {

@@ -79,6 +79,8 @@ type desk struct {
 	win, menu *application.WebviewWindow
 	tray      *application.SystemTray
 	tools     *desktopTools
+	album     *album
+	leaving   atomic.Bool // человек подтвердил выход с работающей очередью
 }
 
 func now() int64 { return time.Now().UnixMilli() }
@@ -106,7 +108,7 @@ func (a *desk) badge(s summary) {
 }
 
 func (a *desk) call(fn string, args ...string) {
-	b, _ := json.Marshal(args)
+	b, _ := json.Marshal(append([]string{}, args...))
 	a.win.ExecJS("window.tim?." + fn + "(..." + string(b) + ")")
 }
 
@@ -114,6 +116,62 @@ func (a *desk) setClipboard(text string) { a.app.Clipboard.SetText(text) }
 
 func (a *desk) askPlace(name string) (string, error) {
 	return a.app.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(a.win).PromptForSingleSelection()
+}
+
+// askPictures: файлы или папка из системного окна; ссылки не раскрываются.
+func (a *desk) askPictures(folder bool) ([]string, error) {
+	d := a.app.Dialog.OpenFile().CanChooseDirectories(folder).CanChooseFiles(!folder).ResolvesAliases(false).AttachToWindow(a.win)
+	if folder {
+		one, err := d.SetTitle("Папка с картинками").PromptForSingleSelection()
+		if one == "" {
+			return nil, err
+		}
+		return []string{one}, err
+	}
+	return d.SetTitle("Картинки").AddFilter("Картинки", "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.tif;*.tiff").PromptForMultipleSelection()
+}
+
+func (a *desk) askFolder() (string, error) {
+	return a.app.Dialog.OpenFile().CanChooseDirectories(true).CanChooseFiles(false).CanCreateDirectories(true).ResolvesAliases(false).
+		SetTitle("Куда сложить результат").AttachToWindow(a.win).PromptForSingleSelection()
+}
+
+// dropped: файлы бросили на открытый инструмент.
+func (a *desk) dropped(tool string, paths []string) {
+	if tool != "image" && len(paths) > 1 {
+		paths = paths[:1]
+	}
+	name, trouble := a.album.drop(paths)
+	switch {
+	case trouble != "":
+		a.say(trouble)
+	case name != "":
+		a.call("dropped", name)
+	}
+	a.call("pictures")
+}
+
+// albumEnded: очередь видна в своем разделе, в остальных о конце говорит строка внизу.
+func (a *desk) albumEnded(text string) { a.call("pictures", text) }
+
+// closeMain прячет окно и стирает все, что в нем было. Готовые картинки остаются на диске.
+func (a *desk) closeMain() {
+	a.album.clear()
+	a.win.ExecJS("window.tim?.wipe()")
+	a.tools.halt("")
+	a.win.Hide()
+}
+
+// mayQuit: с работающей очередью программа сначала спрашивает.
+func (a *desk) mayQuit() bool {
+	if a.leaving.Load() || !a.album.busy() {
+		return true
+	}
+	go func() {
+		a.show("")
+		a.call("askStop", "quit")
+	}()
+	return false
 }
 
 func (a *desk) say(text string)           { a.call("toast", text) }
@@ -153,8 +211,10 @@ func (a *desk) pause(shown, hidden time.Duration) {
 
 func (a *desk) show(fn string, args ...string) {
 	a.menu.Hide()
-	a.win.Show()
-	a.win.Focus()
+	if !hidden { // проверочное окно не показывается и фокус не забирает
+		a.win.Show()
+		a.win.Focus()
+	}
 	if fn != "" {
 		a.call(fn, args...)
 	}
@@ -269,8 +329,16 @@ func (a *desk) do(what string, args []string) {
 		a.show("go", arg, args[1])
 	case "open":
 		a.show("")
-	case "quit":
+	case "close-sure":
+		a.closeMain()
+	case "quit-sure":
+		a.leaving.Store(true)
+		a.album.clear()
 		a.app.Quit()
+	case "quit":
+		if a.mayQuit() {
+			a.app.Quit()
+		}
 	default:
 		if extra != nil {
 			extra(a, what, arg)

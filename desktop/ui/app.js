@@ -592,5 +592,7 @@ setInterval(() => { if (at === "disk" && data.disk.busy || data.runs?.some((r) =
 // Файл, брошенный мимо инструмента, не должен открыться вместо страницы.
 for (const type of ["dragover", "drop"]) document.addEventListener(type, (e) => { if (e instanceof DragEvent && e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
 
-window.tim = { wipe: tools.wipe, pull, open, askRun, find: () => find(), go: jump, toast, result };
+/** Закрывают окно или программу, а очередь картинок еще идет. @param {string} how */
+const askLeave = (how) => ask("Остановить очередь картинок?", "Картинки еще сжимаются. Готовые останутся в папке, остальные сжаты не будут.", how === "quit" ? "Остановить и выйти" : "Остановить и закрыть", "danger", () => act(`${how}-sure`));
+window.tim = { wipe: tools.wipe, pictures: tools.pictures, dropped: tools.dropped, askStop: askLeave, pull, open, askRun, find: () => find(), go: jump, toast, result };
 pull();
