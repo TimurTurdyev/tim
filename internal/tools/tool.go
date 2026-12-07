@@ -42,6 +42,7 @@ type job struct {
 	first, second     string // пути; "-" - stdin
 	expr, exprFile    string
 	keyFile, out      string
+	outDir            string // только image: папка для многих картинок
 	askKey, exitCode  bool
 	input, other, key []byte
 	given             bool // данные уже в памяти: пример или строка из экрана

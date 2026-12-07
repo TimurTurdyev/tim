@@ -295,3 +295,22 @@ func decodeStream(ctx context.Context, data []byte) (image.Image, error) {
 	}
 	return img, err
 }
+
+// Look читает только заголовок картинки: какой это формат и войдет ли она в пределы.
+func Look(r io.Reader, size int64) (string, error) {
+	conf, kind, err := image.DecodeConfig(r)
+	switch {
+	case err != nil:
+		return "", errors.New("это не картинка или она повреждена")
+	case size > MaxPhoto:
+		return kind, errors.New("файл больше 32 МБ")
+	case kind != "jpeg" && size > MaxFile:
+		return kind, errors.New("файл больше 16 МБ: до 32 МБ бывает только JPEG")
+	case kind == "jpeg" && conf.Width > 0 && conf.Height > 0 && conf.Width <= maxJPEG/conf.Height:
+		return kind, nil
+	}
+	return kind, roomFor(nil, kind, conf.Width, conf.Height, true)
+}
+
+// Ext: расширение файла для формата, без точки.
+func Ext(kind string) string { return extOf(kind) }

@@ -81,6 +81,10 @@ func oneTool(e kit.Entry, s toolSpec) *cobra.Command {
 	if e.ID == "xsd" {
 		f.StringVar(&set.second, "schema", "", "файл со схемой XSD")
 	}
+	if e.ID == "image" {
+		f.StringVar(&set.outDir, "out-dir", "", "папка для результатов; без нее - новая рядом с исходными")
+		c.Use = "image [файл | папка | файлы...]"
+	}
 	if e.ID == "diff" {
 		f.BoolVar(&set.exitCode, "exit-code", false, "код 1, если тексты отличаются")
 	}
@@ -97,6 +101,9 @@ func oneTool(e kit.Entry, s toolSpec) *cobra.Command {
 			if err := f.apply(j.opt, values[f.name](), cmd.Flags().Changed(f.name)); err != nil {
 				return err
 			}
+		}
+		if j.many(args) {
+			return j.runMany(cmd.Context(), args)
 		}
 		if err := j.takeArgs(args); err != nil {
 			return err
