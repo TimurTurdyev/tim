@@ -1,0 +1,124 @@
+"""Входы SSH в окне: опрос без отключенного входа, точная правка и удаление. Конфиг и ssh подставные."""
+import json
+import time
+
+CONFIG = """Host alpha
+    User deploy
+Host beta
+    User deploy
+Host gamma
+    User deploy
+
+# магазин
+Host shop
+    HostName shop.invalid
+    User deploy
+
+# старый вход
+Host shop-root
+    HostName shop.invalid
+    User root # тут был секрет hunter2
+
+Host key
+    HostName key.invalid
+    User deploy
+    IdentityFile ~/.ssh/id_x
+"""
+
+
+def run(c, home):
+    conf, log = home / ".ssh/config", home / "ssh.log"
+    before = conf.read_text()
+
+    def text(value):
+        conf.write_text(value)
+
+    def fill(field, value):
+        c.js(f"($('#l-{field}').value = {json.dumps(value)}, $('#l-{field}').dispatchEvent(new Event('input', {{bubbles: true}})))")
+
+    def names():
+        return c.view("v.servers.map(s => s.name).join(' ')")
+
+    c.key("Digit4", meta=True)
+    text(CONFIG)
+    c.ok("правка файла подхвачена, под root один сервер", c.wait("v.servers.map(s => s.name).join(' ') === 'alpha beta gamma key shop-root'", 10, c.view), names())
+    c.js("window.tim.go('servers', 'shop-root')")
+    c.ok("в карточке сервера видно оба входа", c.wait("text('aside').includes('Входы на этот сервер: 2')"), c.js("text('aside')"))
+    c.shot("logins-server")
+    c.click("aside [data-go=logins]")
+    c.ok("переход к этому входу", c.wait("$('.row.on')?.dataset.row === 'shop-root' && $('h1').innerText === 'Входы SSH'"), c.js("text('header')"))
+    c.ok("в меню остались Серверы", c.js("$('nav .on').dataset.go") == "servers")
+    c.shot("logins-dark")
+    c.shot("logins-light", light=True)
+
+    c.click("aside [data-act=login-off]")
+    c.ok("опрос перешел на второй вход", c.wait("v.servers.map(s => s.name).join(' ') === 'alpha beta gamma key shop'", 10, c.view), names())
+    c.ok("карточка объясняет", c.wait("text('aside').includes('опрашивается через shop')"), c.js("text('aside')"))
+    c.ok("файл не тронут", conf.read_text() == CONFIG)
+    log.write_text("")
+    c.js("window.tim.go('servers', 'shop')")
+    c.ok("о втором входе честно: еще не опрашивали", c.js("text('aside').includes('еще не опрашивали')"))
+    c.click("[data-refresh]")
+    c.ok("второй вход ответил", c.wait("v.servers.find(s => s.name === 'shop').at > 0 && !v.servers.some(s => s.busy)", 25, c.view))
+    c.ok("к отключенному не заходили", "shop\n" in log.read_text() and "shop-root" not in log.read_text(), log.read_text())
+    (home / "down-shop").touch()
+    c.key("Escape")
+
+    c.js("window.tim.go('logins', 'shop')")
+    c.key("Escape")
+    c.click("[data-login=edit]")
+    c.ok("пока ничего не поменяли, записать нельзя", c.wait("$('#l-yes')?.disabled === true && $('.lines').hidden"))
+    c.ok("курсор в адресе", c.js("document.activeElement.id") == "l-host")
+    fill("host", "new.invalid")
+    c.ok("разница видна до записи", c.wait("text('.lines').includes('+ 10') && text('.lines').includes('new.invalid') && !$('#l-yes').disabled"), c.js("text('.login-box')"))
+    c.shot("logins-edit-light", light=True)
+    fill("host", "x; rm -rf")
+    c.ok("непохожее на адрес не пройдет", c.wait("$('#l-yes').disabled && $('#l-note').classList.contains('bad')"), c.js("text('#l-note')"))
+    fill("host", "new.invalid")
+    c.wait("!$('#l-yes').disabled")
+    changed = CONFIG.replace("# магазин", "# МАГАЗИН")
+    text(changed)
+    c.click("#l-yes")
+    c.ok("смена файла после показа останавливает запись", c.wait("text('#l-note').includes('изменился после показа') && !$('#l-yes').disabled"), c.js("text('.login-box')"))
+    c.ok("чужая правка цела", conf.read_text() == changed)
+    c.click("#l-yes")
+    c.ok("записано", c.wait("text('.box').includes('изменена') && text('.box').includes('cp ')"), c.js("text('.box')"))
+    c.shot("logins-done")
+    c.ok("поменялось только значение", conf.read_text() == changed.replace("HostName shop.invalid", "HostName new.invalid", 1))
+    c.key("Escape")
+    c.ok("прежний ответ не выдан за новый вход", c.wait("v.servers.find(s => s.name === 'shop')?.at === 0", 10, c.view), str(c.view("v.servers.find(s => s.name === 'shop')")))
+
+    c.js("window.tim.go('logins', 'key')")
+    c.ok("сложная запись - руками", c.wait("text('aside').includes('IdentityFile') && !$('[data-login]')"), c.js("text('aside')"))
+    c.shot("logins-hand")
+    c.click("[data-act=login-open]")
+    for _ in range(30):
+        if (home / "open.log").exists():
+            break
+        time.sleep(.1)
+    c.ok("редактор открыт с этим файлом", (home / "open.log").exists() and str(conf) in (home / "open.log").read_text())
+    c.js("window.tim.go('logins', 'shop-root')")
+    c.ok("секрет из комментария не вышел", "hunter2" not in json.dumps(c.view("v.logins")))
+    c.js("window.tim.go('logins', 'alpha')")
+    c.click("[data-login=drop]")
+    c.ok("перед удалением видны строки", c.wait("text('.lines').includes('- 1  Host alpha') && !$('#l-yes').disabled"), c.js("text('.login-box')"))
+    c.ok("случайный Enter отменяет", c.js("document.activeElement.hasAttribute('data-close')"))
+    c.key("Escape")
+    c.ok("отмена ничего не удалила", "Host alpha" in conf.read_text())
+    c.js("window.tim.go('logins', 'shop')")
+    c.click("[data-login=drop]")
+    c.wait("!$('#l-yes').disabled")
+    c.shot("logins-drop")
+    c.click("#l-yes")
+    c.ok("удалено, видно как вернуть", c.wait("text('.box').includes('удалена') && text('.box').includes('cp ')"))
+    c.ok("комментарии соседей на месте", "# МАГАЗИН" in conf.read_text() and "# старый вход" in conf.read_text() and "Host shop\n" not in conf.read_text())
+    c.key("Escape")
+    c.ok("на сервер больше нет включенных входов", c.wait("v.servers.map(s => s.name).join(' ') === 'alpha beta gamma key'", 10, c.view), names())
+    c.tool("window_control", action="set_size", width=980, height=560)
+    time.sleep(.3)
+    c.ok("980x560 без прокрутки вбок", c.js("document.documentElement.scrollWidth <= innerWidth") is True)
+    c.shot("logins-980")
+
+    text(before)
+    (home / "down-shop").unlink()
+    c.ok("все вернулось", c.wait("v.servers.length === 3", 10, c.view), names())

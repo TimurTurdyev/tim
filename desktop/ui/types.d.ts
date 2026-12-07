@@ -12,6 +12,13 @@ export interface Server {
   disk: number; memory: number; load: number; loads: number[]; memUsed: number; memTotal: number;
   disks: { mount: string; used: number; size: number }[] | null; findings: Finding[] | null; news: string[] | null;
 }
+/** Запись ~/.ssh/config. hand и handDrop - почему ее правят и убирают руками. */
+export interface Login {
+  alias: string; line: number; host?: string; user?: string; port?: string; unsure?: boolean; own?: Record<string, string>;
+  hand?: string; handDrop?: string; notes?: string[]; off: boolean; git: boolean; polled: boolean;
+}
+export interface LoginPlan { diff: { line: number; sign: string; text: string }[]; code: string; notes?: string[] }
+export interface LoginAnswer { plan?: LoginPlan; done?: { backup: string; restore: string }; note?: string; error?: string; changed?: boolean }
 export interface Check { name: string; level: Level; text: string; why?: string; fix?: string; at?: number; retry?: { unread: string; since: number }; part?: boolean; unread?: string }
 export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null }
 export interface Trouble {
@@ -44,7 +51,7 @@ export interface Disk {
 export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "calm" | "happy"; text: string; note: string; slash: string; blink: string }
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
-  servers: Server[] | null; serversKnown: boolean; mods: Mod[] | null;
+  servers: Server[] | null; serversKnown: boolean; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;
   sites: Site[] | null; sitesKnown: boolean; troubles: Trouble[] | null; summary: Summary;
   runs: Run[] | null; commands: Command[] | null;
   disk: Disk;

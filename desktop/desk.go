@@ -37,6 +37,9 @@ type view struct {
 	PortsError   string    `json:"portsError"`
 	Servers      []server  `json:"servers"`
 	ServersKnown bool      `json:"serversKnown"` // список из ~/.ssh/config прочитан
+	Logins       []login   `json:"logins"`
+	LoginsKnown  bool      `json:"loginsKnown"`
+	LoginsError  string    `json:"loginsError"`
 	Mods         []*mod    `json:"mods"`
 	Sites        []site    `json:"sites"`
 	SitesKnown   bool      `json:"sitesKnown"` // список из конфига прочитан
@@ -62,6 +65,10 @@ type desk struct {
 	mutedDirty bool
 
 	sitesMu sync.Mutex // сайты читаются из кэша и показываются по очереди: старое чтение не ляжет поверх нового
+
+	serversMu   sync.Mutex // то же для серверов и входов: отключенный вход не вернется из старого чтения
+	loginsMu    sync.Mutex
+	loginsStamp string // с какими файлами прочитаны входы
 
 	diskMu    sync.Mutex
 	diskSaved time.Time // когда записан показанный замер
@@ -128,6 +135,7 @@ func (a *desk) start() {
 	}()
 	go func() {
 		for {
+			a.watchLogins()
 			a.tickMods(a.win.IsVisible())
 			time.Sleep(modsTick)
 		}
@@ -169,6 +177,7 @@ func (a *desk) api(mux *http.ServeMux) {
 		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("GET /api/run", a.runResult)
+	mux.HandleFunc("POST /api/login", a.loginEdit)
 	mux.HandleFunc("POST /api/do", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		go a.do(q.Get("what"), q["arg"])
@@ -215,6 +224,14 @@ func (a *desk) do(what string, args []string) {
 		a.loadPorts()
 	case "servers":
 		a.loadServers()
+	case "logins":
+		a.listLogins()
+	case "login-off":
+		a.setLogin(arg, true)
+	case "login-on":
+		a.setLogin(arg, false)
+	case "login-open":
+		a.openLogin(arg)
 	case "mod":
 		if m := a.mod(arg); m != nil {
 			a.loadMod(m)

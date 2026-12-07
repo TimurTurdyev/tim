@@ -29,7 +29,10 @@ func News(alias string) []string { return pendingWords(alias) }
 // из разных горутин.
 func Each(targets []Server, fn func(State)) {
 	par.Map(targets, serversLimit, func(s Server) struct{} {
-		fn(collect(s))
+		// Пока очередь дошла, вход могли отключить.
+		if !Off(s.Alias) {
+			fn(collect(s))
+		}
 		return struct{}{}
 	})
 }

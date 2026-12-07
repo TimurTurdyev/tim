@@ -79,7 +79,7 @@ func (a *desk) keep(args []string, asked time.Time, res cmd.Result, err error) [
 		if res.Silent != "" {
 			why = res.Silent
 		}
-		return a.keepServer(alias, asked, res.Asked, state, why)
+		return a.keepServer(alias, res.Login, asked, res.Asked, state, why)
 	}
 	hosts := a.siteNames()
 	if err != nil || len(res.Answers) == 0 {
@@ -107,14 +107,14 @@ func (a *desk) siteNames() []string {
 
 // keepServer обновляет карточку сервера, до которого дошла или не дошла команда server. taken - время ее ответа: в кэше
 // уже может лежать чужой, более новый.
-func (a *desk) keepServer(alias string, asked, taken time.Time, state, why string) []told {
+func (a *desk) keepServer(alias, login string, asked, taken time.Time, state, why string) []told {
 	for _, t := range servers.Targets(a.env, nil) {
 		if !servers.Same(t.Alias, alias) {
 			continue
 		}
 		out := told{From: fromServer, Ref: t.Alias, State: state, Text: why}
 		if state != toldStopped {
-			at := a.putServer(t.Alias, asked, why, false)
+			at := a.putServer(t.Alias, login, asked, why, false)
 			if state == "" && !taken.IsZero() && at == taken.UnixMilli() {
 				out.State, out.At = sites.Taken, at
 			}

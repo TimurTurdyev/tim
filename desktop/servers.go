@@ -37,7 +37,8 @@ type server struct {
 	Findings []report.Finding `json:"findings"`
 	News     []string         `json:"news"` // новое с прошлого раза, еще не отмеченное своим
 
-	tried int64 // когда не ответил
+	tried int64  // когда не ответил
+	login string // чьи это данные
 }
 
 type volume struct {
@@ -77,9 +78,13 @@ func serverOf(s servers.State, at time.Time) server {
 
 // listServers: серверы из ~/.ssh/config с последними известными данными, на сами серверы не заходит.
 func (a *desk) listServers() []servers.Server {
+	a.serversMu.Lock()
+	defer a.serversMu.Unlock()
 	targets := servers.Targets(a.env, nil)
 	list := make([]server, 0, len(targets))
+	logins := map[string]string{}
 	for _, t := range targets {
+		logins[t.Alias] = servers.LoginOf(t.Alias)
 		if s, at, ok := servers.Last(t); ok {
 			s.Target = t.Alias
 			list = append(list, serverOf(s, at))
@@ -87,10 +92,13 @@ func (a *desk) listServers() []servers.Server {
 		}
 		list = append(list, server{Name: t.Alias, Group: serverUnknown, Disk: -1, Memory: -1, Load: -1})
 	}
+	for i := range list {
+		list[i].login = logins[list[i].Name]
+	}
 	slices.SortFunc(list, func(x, y server) int { return strings.Compare(x.Name, y.Name) })
 	a.change(func(v *view) {
 		for i, s := range list {
-			j := slices.IndexFunc(v.Servers, func(o server) bool { return o.Name == s.Name })
+			j := slices.IndexFunc(v.Servers, func(o server) bool { return o.Name == s.Name && o.login == s.login })
 			if j < 0 {
 				continue
 			}
@@ -122,18 +130,20 @@ func (a *desk) loadServers() {
 		}
 	})
 	servers.Each(targets, func(s servers.State) {
-		a.putServer(s.Target, s.Asked(), s.Err, true)
+		a.putServer(s.Target, s.Login, s.Asked(), s.Err, true)
 	})
 }
 
 // putServer показывает, чем ответил сервер: самое новое из кэша. Отказ оставляет прошлые данные со своим временем, а
-// данные, снятые после вопроса, его отменяют. round - это ответ общего обхода. Возвращает время данных.
-func (a *desk) putServer(alias string, asked time.Time, why string, round bool) int64 {
+// данные, снятые после вопроса, его отменяют. Ответ другого входа под тем же именем не показывается, login пуст - вход тот
+// же, что в строке. round - это ответ общего обхода. Возвращает время данных.
+func (a *desk) putServer(alias, login string, asked time.Time, why string, round bool) int64 {
 	s, at, ok := servers.Last(servers.Server{Alias: alias})
 	fresh := server{}
 	if ok {
 		s.Target = alias
 		fresh = serverOf(s, at)
+		fresh.login = s.Login
 	}
 	tried := asked.UnixMilli()
 	a.change(func(v *view) {
@@ -143,9 +153,9 @@ func (a *desk) putServer(alias string, asked time.Time, why string, round bool) 
 		}
 		one := &v.Servers[i]
 		busy := one.Busy && !round
-		if ok && fresh.At >= one.At && (why == "" || fresh.At > tried) && fresh.At > one.tried {
+		if ok && fresh.login == one.login && fresh.At >= one.At && (why == "" || fresh.At > tried) && fresh.At > one.tried {
 			*one = fresh
-		} else if why != "" && one.At <= tried {
+		} else if why != "" && (login == "" || login == one.login) && one.At <= tried {
 			one.Group, one.Error, one.tried = serverSilent, why, max(tried, one.tried)
 		}
 		one.Busy = busy

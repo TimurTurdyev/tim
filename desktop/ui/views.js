@@ -1,7 +1,7 @@
 // Разделы окна: данные на входе, разметка на выходе. Состояния здесь нет.
 import { ago, bytes, count, esc, icon, span } from "./html.js";
 
-/** @import { Block, Cell, Column, Disk, Finding, Mod, Place, Port, Result, Run, Server, Site, Trouble, View } from "./types.js" */
+/** @import { Block, Cell, Column, Disk, Finding, Login, Mod, Place, Port, Result, Run, Server, Site, Trouble, View } from "./types.js" */
 /** @import { Ghost, Note } from "./told.js" */
 
 export const portGroups = ["Забытые", "Проекты и программы", "Контейнеры", "Службы системы"];
@@ -137,7 +137,7 @@ export const ghostRow = (g, on) => `<div class="row trouble gone ${on ? "on" : "
 export function ghostCard(v, g, n) {
   const site = v.sites?.find((x) => x.name === g.ref), server = v.servers?.find((x) => x.name === g.ref);
   if (g.from === "sites" && site) return siteCard(site, "", n);
-  if (g.from === "servers" && server) return serverCard(server, "", n);
+  if (g.from === "servers" && server) return serverCard(server, v.logins, "", n);
   return card({ title: g.title, sub: "", cause: `<div class="wrap">Было: ${esc(g.was)}</div><div class="dim">${esc(g.text)}</div>`, main: "", more: [] });
 }
 
@@ -147,7 +147,7 @@ export function troubleCard(v, t, n) {
   const hide = t.group === 2 ? '<div class="dim small">Скрыто, пока не изменится</div>' + button("Больше не скрывать", "eye", "unmute", [t.id]) : button("Скрыть, пока не изменится", "hide", "mute", [t.id]);
   if (t.from === "ports" && port) return portCard(port, hide);
   if (t.from === "sites" && site) return siteCard(site, hide, n);
-  if (t.from === "servers" && server) return serverCard(server, hide, n);
+  if (t.from === "servers" && server) return serverCard(server, v.logins, hide, n);
   const line = t.command?.replace(/^tim /, "") ?? "";
   const main = t.from === "mod" ? `<button class="main" data-go="mod:${esc(t.ref)}">${icon("mod")}Открыть отчет</button>` : line && runButton("Разобрать", line, "main");
   return card({ title: t.title, sub: t.from === "mac" ? "эта машина" : t.from === "mod" ? "мод" : t.from === "domain" ? "домен" : "", cause: causes([{ level: t.level, text: t.text, why: t.why, fix: t.fix }]) + seen(t.from === "mac" ? v.machine.at : t.from === "mod" ? v.mods?.find((m) => m.name === t.ref)?.at ?? 0 : 0),
@@ -249,17 +249,58 @@ export function diskCard(d, mac) {
     (mac && !d.at ? '<div class="dim small">Во время замера macOS спросит доступ к папкам: без него их размер не узнать.</div>' : "");
 }
 
-/** @param {Server} s @param {string} [hide] @param {Note | null} [n] */
-export function serverCard(s, hide = "", n = null) {
+/** @param {Server} s @param {Login[] | null} logins @param {string} [hide] @param {Note | null} [n] */
+export function serverCard(s, logins, hide = "", n = null) {
+  const mine = logins?.find((l) => l.alias === s.name), ways = mine ? beside(mine, logins ?? []).length + 1 : 0;
   const list = worst(s.findings), line = `server ${s.name}`, attacks = `${line} --attacks`;
   const cause = (s.error && !n?.failed ? causes([{ level: "warn", text: "Не ответил", why: s.error }]) : "") +
     (s.error && s.at ? `<div class="${Date.now() - s.at > day ? "warn" : "dim"}">Прошлые данные, сняты ${ago(s.at)}</div>` : "") +
     (s.news?.length ? `<div class="warn sel">Новое: ${esc(s.news.join(", "))}</div>` : "") + (list.length ? causes(list) : "");
-  return card({ title: s.name, sub: s.at || s.error ? "сервер" : "сервер, еще не опрашивали", told: told(n), cause: (cause || (s.at ? clean : unknown)) + (s.error ? "" : seen(s.at)),
+  return card({ title: s.name, sub: `сервер${mine?.user ? `, вход ${mine.user}` : ""}${s.at || s.error ? "" : ", еще не опрашивали"}`, told: told(n), cause: (cause || (s.at ? clean : unknown)) + (s.error ? "" : seen(s.at)),
     main: s.busy ? `<button class="main" disabled>${icon("refresh")}Опрашиваю...</button>` : runButton(s.at && !s.error ? "Разобрать по ssh" : "Опросить по ssh", line, "main"),
-    more: [runButton("Кто ломится", attacks), ...fixes(list, [line, attacks]), button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`]), hide],
+    more: [runButton("Кто ломится", attacks), ...fixes(list, [line, attacks]), ways ? `<button data-go="logins" data-id="${esc(s.name)}">${icon("lock")}${ways > 1 ? `Входы на этот сервер: ${ways}` : "Вход SSH и опрос"}</button>` : "", button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`]), hide],
     tail: s.at ? facts([["система", s.os], ["работает", span(s.uptime)], ["память", `${bytes(s.memUsed)} из ${bytes(s.memTotal)}`], ["нагрузка", s.loads.map((l) => l.toFixed(2)).join("  ")],
       ...(s.disks ?? []).map((d) => /** @type {[string, string]} */ ([d.mount, `${bytes(d.used)} из ${bytes(d.size)}`]))]) : "" });
+}
+
+/** Адрес машины: по нему видно, что два входа ведут на один сервер. @param {Login} l */
+const machine = (l) => l.host && l.port ? `${l.host.toLowerCase()}:${l.port}` : "";
+/** Другие входы на ту же машину. @param {Login} l @param {Login[]} all */
+const beside = (l, all) => all.filter((x) => x.alias !== l.alias && machine(l) && machine(x) === machine(l) && !x.git);
+
+/** Группы списка входов: по машинам, git последним. @param {Login[]} list */
+export function loginGroups(list) {
+  /** @type {Map<string, string>} */
+  const titles = new Map();
+  const rows = list.map((l) => {
+    const id = l.git ? "git" : machine(l) || "?";
+    titles.set(id, l.git ? "Доступ к git" : !machine(l) ? "Адрес записан не просто" : `${l.host}${l.port === "22" ? "" : `, порт ${l.port}`}`);
+    return { ...l, id };
+  });
+  const order = [...titles.keys()].sort((a, b) => Number(a === "git") - Number(b === "git"));
+  return { titles: order.map((id) => titles.get(id) ?? ""), rows: rows.map((l) => ({ ...l, group: order.indexOf(l.id) })) };
+}
+
+/** @param {Login} l */
+const role = (l) => l.git ? "не опрашивается" : l.off ? "отключен" : l.polled ? "опрашивается" : "запасной";
+/** @param {Login} l @param {boolean} on */
+export const loginRow = (l, on) => `<div class="row login ${on ? "on" : ""} ${l.off || l.git ? "down" : ""}" data-row="${esc(l.alias)}"><i class="dot ${l.polled ? "ok" : "skip"}"></i><span class="cut">${
+  esc(l.alias)}</span><span class="dim cut">${esc(l.user || "?")}</span><span class="dim cut">${role(l)}</span></div>`;
+
+/** Что меняет только tim, отдельно от того, что записано в самом ssh. @param {Login} l @param {Login[]} all */
+export function loginCard(l, all) {
+  const via = beside(l, all).find((x) => x.polled), rest = beside(l, all).filter((x) => !x.off);
+  const state = l.git ? "Это доступ к git, а не сервер: tim его не опрашивает."
+    : l.off ? via ? `Отключен. Сервер опрашивается через ${via.alias}.` : "Отключен. Других включенных входов на этот сервер нет, в опросе его нет."
+    : l.polled ? `Сервер опрашивается через этот вход.${rest.length ? ` Если отключить, опрос пойдет через ${rest.find((x) => x.user === "root")?.alias ?? rest[0]?.alias}.` : ""}`
+    : `Запасной: сервер опрашивается через ${via?.alias ?? "другой вход"}.`;
+  const why = l.hand || l.handDrop, open = button("Открыть в редакторе", "open", "login-open", [l.alias]);
+  return `<div><h1 class="sel wrap">${esc(l.alias)}</h1><div class="dim small">вход SSH</div></div><div class="part"><h2>Опрос в tim</h2><div class="wrap">${esc(state)}</div>${
+    l.git ? "" : `<div>${l.off ? button("Опрашивать снова", "refresh", "login-on", [l.alias], "main") : button("Не опрашивать", "hide", "login-off", [l.alias])}</div><div class="dim small">Меняется только tim. Запись в SSH и tim ssh ${esc(l.alias)} остаются как есть.</div>`}</div>` +
+    `<div class="part"><h2>Запись в SSH</h2>${facts([["адрес", l.host || "записан не просто"], ["пользователь", l.user || "записан не просто"], ["порт", l.port || "записан не просто"], ["где", `~/.ssh/config, строка ${l.line}`]])}${
+    (l.notes ?? []).map((n) => `<div class="warn small wrap">${esc(n)}</div>`).join("")}${why ? `<div class="dim small wrap">${l.hand ? "Правится" : "Удаляется"} руками: ${esc(why)}.</div>` : ""}<div class="more">${
+    l.hand ? "" : `<button data-login="edit" data-id="${esc(l.alias)}">${icon("code")}Поправить...</button>`}${open}${button("Скопировать путь и строку", "copy", "copy", [`~/.ssh/config:${l.line}`])}${
+    l.handDrop ? "" : `<button class="danger" data-login="drop" data-id="${esc(l.alias)}">${icon("stop")}Удалить запись...</button>`}</div></div>`;
 }
 
 /** @param {any} f */

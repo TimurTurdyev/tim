@@ -1,5 +1,6 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
 import { age, ago, bytes, esc, icon, put, span } from "./html.js";
+import * as logins from "./logins.js";
 import * as tools from "./tools.js";
 import { ghosts, noteOf, noteOfRun } from "./told.js";
 import * as views from "./views.js";
@@ -16,12 +17,15 @@ const ghostKept = 2 * 60e3, ghostHeld = 10 * 60e3;
 const inMenu = location.search === "?menu";
 
 /** @type {View} */
-let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, mods: null,
+let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, logins: null, loginsKnown: false, loginsError: "", mods: null,
   sites: null, sitesKnown: false, troubles: null, summary: { mood: "asleep", text: "Собираю данные", note: "", slash: "", blink: "" }, runs: null, commands: null,
   disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
   machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
   { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }, { id: "disk", title: "Диск", icon: "disk" }, { id: "tools", title: "Инструменты", icon: "tools" }];
+/** Места внутри раздела: в меню слева их нет, выделен сам раздел. */
+const inner = [{ id: "logins", title: "Входы SSH", icon: "lock", of: "servers" }];
+const places = [...sections, ...inner];
 let at = "now";
 let filter = "";
 /** @type {Record<string, string | undefined>} */
@@ -47,7 +51,7 @@ const root = document.documentElement;
 const $ = (q) => document.querySelector(q);
 /** @param {string} what @param {...string} args */
 const act = (what, ...args) => fetch(`/api/do?${new URLSearchParams([["what", what], ...args.map((a) => ["arg", a])])}`, { method: "POST" });
-const isList = () => at !== "tools" && sections.some((s) => s.id === at);
+const isList = () => at !== "tools" && places.some((s) => s.id === at);
 const openMod = () => data.mods?.find((m) => `mod:${m.name}` === at);
 const covered = () => !!$("#over")?.childElementCount;
 
@@ -86,6 +90,10 @@ function groups() {
     const list = data.disk.places ?? [], top = Math.max(...list.map((p) => p.size));
     return split((data.disk.groups ?? []).map((g) => `${g.title}, ${bytes(g.total)}`), list.filter((p) => `${p.name} ${p.show ?? ""}`.toLowerCase().includes(q)), (p) => p.id, (p, on) => views.placeRow(p, on, top));
   }
+  if (at === "logins") {
+    const { titles, rows } = views.loginGroups(data.logins ?? []);
+    return split(titles, rows.filter((l) => `${l.alias} ${l.user ?? ""} ${l.host ?? ""}`.toLowerCase().includes(q)), (l) => l.alias, views.loginRow).map((g) => ({ ...g, count: g.ids.length > 1 ? g.ids.length : 0 }));
+  }
   return at === "ports"
     ? split(views.portGroups, (data.ports ?? []).filter((p) => views.portText(p).includes(q)), (p) => p.id, views.portRow)
     : split(views.serverGroups, (data.servers ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, views.serverRow);
@@ -104,7 +112,7 @@ function draw() {
     app.dataset.kind = kind;
     app.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${kind === "mod" ? "" : "<aside></aside>"}</main>`;
   }
-  put($("nav"), views.nav(data, at, data.mac ? "\u2318K" : "Ctrl K"));
+  put($("nav"), views.nav(data, inner.find((x) => x.id === at)?.of ?? at, data.mac ? "\u2318K" : "Ctrl K"));
   if (mod) drawMod(mod);
   else if (run) drawRun(at.slice(4));
   else drawList();
@@ -119,7 +127,7 @@ function drawTools() {
     const section = $(".tools");
     if (section) tools.listen(section);
   }
-  put($("nav"), views.nav(data, at, data.mac ? "\u2318K" : "Ctrl K"));
+  put($("nav"), views.nav(data, inner.find((x) => x.id === at)?.of ?? at, data.mac ? "\u2318K" : "Ctrl K"));
   const section = $(".tools"), id = tools.has(chosen.tools) ? chosen.tools : undefined;
   if (section) tools.show(section, id, backLink(), { open: openTool, home: () => jump("tools"), toast, ask: (title, text, yes, run) => ask(title, text, yes, "danger", run) });
 }
@@ -202,15 +210,21 @@ function section() {
       card: p ? views.placeCard(p) : views.diskCard(d, data.mac), hint: "", foot: d.busy ? d.at ? `прошлый замер ${ago(d.at)}` : "замера еще нет" : d.at ? `замер ${ago(d.at)}` : "нажми, чтобы померить", error: d.error,
       tool: d.busy ? views.button("Остановить", "stop", "disk-stop") : views.button(d.at ? "Померить заново" : "Померить", "refresh", "disk") };
   }
-  const s = servers.find((x) => x.name === id);
-  return { note: [`в порядке ${servers.filter((x) => x.group === 2).length} из ${servers.length}`, ...views.serverGaps(servers)].join(", "), cols: "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>",
-    empty: data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: s ? views.serverCard(s, "", note("servers", s.name)) : "", hint: "Выбери сервер слева", foot: state(servers, "нажми, чтобы опросить") };
+  if (at === "logins") {
+    const l = data.logins?.find((x) => x.alias === id);
+    return { note: "", cols: data.logins?.length ? "<i></i><span>вход</span><span>пользователь</span><span>опрос в tim</span>" : "", empty: data.loginsError ? "~/.ssh/config не прочитан" : data.loginsKnown ? "В ~/.ssh/config нет записей Host" : "Читаю ~/.ssh/config...",
+      card: l ? views.loginCard(l, data.logins ?? []) : "", hint: "Выбери вход слева", foot: "~/.ssh/config", error: data.loginsError };
+  }
+  const s = servers.find((x) => x.name === id), off = !servers.length && data.logins?.some((l) => l.off);
+  const fine = servers.length ? `${[`в порядке ${servers.filter((x) => x.group === 2).length} из ${servers.length}`, ...views.serverGaps(servers)].join(", ")}; ` : "";
+  return { note: "", tool: `<button data-go="logins">${icon("lock")}Входы SSH</button>`, cols: "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>",
+    empty: off ? "Все входы отключены. Вернуть - Входы SSH" : data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: s ? views.serverCard(s, data.logins, "", note("servers", s.name)) : "", hint: "Выбери сервер слева", foot: fine + state(servers, "нажми, чтобы опросить") };
 }
 
 function drawList() {
-  const s = section(), cols = $(".cols"), title = sections.find((x) => x.id === at)?.title;
+  const s = section(), cols = $(".cols"), title = places.find((x) => x.id === at)?.title;
   put($("header"), `${backLink()}${at === "now" ? views.summary(data) : `<h1>${title}</h1><span class="grow dim cut">${s.note}</span>`}<input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
-  if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : at === "disk" ? "measuring" : "server"}`;
+  if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : at === "disk" ? "measuring" : at === "logins" ? "login" : "server"}`;
   put(cols, s.cols ?? "");
   put($(".scroll"), groups().map((g) => `<div class="head">${g.title}<i>${(g.count ?? g.ids.length) || ""}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
   const aside = $("aside"), card = `${at} ${chosen[at]}`;
@@ -273,11 +287,11 @@ function near(title, q) {
 function hits() {
   const q = (search?.query ?? "").trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), list = data.troubles ?? [];
   /** @type {Hit[]} */
-  const places = [...sections.map((s) => /** @type {Hit} */ ({ icon: s.icon, title: s.title, note: "раздел", kind: "Разделы", does: "открыть раздел", go: [s.id] })),
+  const spots = [...places.map((s) => /** @type {Hit} */ ({ icon: s.icon, title: s.title, note: "раздел", kind: "Разделы", does: "открыть раздел", go: [s.id] })),
     ...(data.mods ?? []).map((m) => /** @type {Hit} */ ({ icon: m.icon, title: m.title, note: "мод", kind: "Разделы", does: "открыть отчет", go: [`mod:${m.name}`] }))];
   /** @param {Trouble} t @param {string} kind @returns {Hit} */
   const trouble = (t, kind) => ({ icon: "pulse", level: t.level, title: t.title, note: t.text, kind, does: "показать причину", text: `${t.title} ${t.text} ${t.why ?? ""}`, go: ["now", t.id] });
-  if (!words.length) return [...views.urgent(data).slice(0, 5).map((t) => trouble(t, views.troubleGroups[0] ?? "")), ...places].slice(0, 10);
+  if (!words.length) return [...views.urgent(data).slice(0, 5).map((t) => trouble(t, views.troubleGroups[0] ?? "")), ...spots.filter((p) => p.go[0] !== "logins")].slice(0, 10);
 
   /** @param {string} from @param {string} ref @param {string} ic @param {string} what @param {string} title @param {string} state @param {string} more @returns {Hit} */
   const thing = (from, ref, ic, what, title, state, more = "") => {
@@ -289,9 +303,10 @@ function hits() {
   const found = [
     ...(data.sites ?? []).map((s) => thing("sites", s.name, "globe", "сайт", s.name, (views.siteGroups[s.group] ?? "").toLowerCase(), views.troublesOf(s))),
     ...(data.servers ?? []).map((s) => thing("servers", s.name, "server", "сервер", s.name, (views.serverGroups[s.group] ?? "").toLowerCase(), views.troublesOf(s))),
+    ...(data.logins ?? []).filter((l) => !data.servers?.some((s) => s.name === l.alias)).map((l) => /** @type {Hit} */ ({ icon: "lock", title: l.alias, note: `вход SSH, ${l.off ? "отключен" : l.git ? "git" : "запасной"}`, kind: "Найдено", does: "открыть запись", text: `${l.alias} ${l.host ?? ""}`, go: ["logins", l.alias] })),
     ...(data.ports ?? []).map((p) => thing("ports", p.id, "plug", `порт ${p.ports[0]}`, p.project, p.kind, views.portText(p))).map((h, i) => ({ ...h, near: data.ports?.[i]?.ports.includes(Number(q)) ? 3 : 0 })),
     ...list.filter((t) => !own.includes(t.from)).map((t) => trouble(t, "Найдено")),
-    ...places.map((p) => ({ ...p, kind: "Найдено", text: `${p.title} ${p.go[0]}` })),
+    ...spots.map((p) => ({ ...p, kind: "Найдено", text: `${p.title} ${p.go[0]}` })),
   ].filter((h) => words.every((w) => h.text?.toLowerCase().includes(w))).map((h) => ({ ...h, near: Math.max(h.near ?? 0, near(h.title, q)) })).sort((a, b) => b.near - a.near).slice(0, maxFound);
   const runs = commandHits(), command = q.replace(/^tim\s+/, "").split(/\s+/)[0];
   // Набранное имя команды - явный выбор, оно выше похожих находок.
@@ -349,9 +364,9 @@ function ask(title, text, yes, cls, run) {
   $("#over [data-close]")?.focus();
 }
 
-/** @param {string} title @param {string} text */
-function result(title, text) {
-  popup(`<div class="box ask" role="dialog" aria-modal="true"><h2 class="sel">${esc(title)}</h2><pre class="mono sel">${esc(text)}</pre><div class="end">${views.button("Скопировать", "", "copy", [text])}<button data-close>Закрыть</button></div></div>`);
+/** @param {string} title @param {string} text @param {string} [copy] что скопировать, если не весь текст */
+function result(title, text, copy = text) {
+  popup(`<div class="box ask" role="dialog" aria-modal="true"><h2 class="sel">${esc(title)}</h2><pre class="mono sel">${esc(text)}</pre><div class="end">${views.button("Скопировать", "", "copy", [copy])}<button data-close>Закрыть</button></div></div>`);
   $("#over [data-close]")?.focus();
 }
 
@@ -372,13 +387,14 @@ const here = () => ({ at, id: chosen[at], filter, scroll: $(".scroll")?.scrollTo
   left: returned && gone().some((g) => g.id === chosen.now) ? returned.left : { since: Date.now(), view: data } });
 
 /** @param {Place} p */
-const alive = (p) => sections.some((s) => s.id === p.at) || !!data.mods?.some((m) => `mod:${m.name}` === p.at) || !!data.runs?.some((r) => `run:${r.line}` === p.at);
+const alive = (p) => places.some((s) => s.id === p.at) || !!data.mods?.some((m) => `mod:${m.name}` === p.at) || !!data.runs?.some((r) => `run:${r.line}` === p.at);
 
 function backLink() {
   while (trail.length && !alive(/** @type {Place} */ (trail.at(-1)))) trail.pop();
   const p = trail.at(-1);
-  if (!p) return "";
-  const title = p.search ? p.search.query.trim() ? `Поиск: ${p.search.query.trim()}` : "Поиск" : p.at === "tools" ? tools.name(p.id) : sections.find((s) => s.id === p.at)?.title ?? data.mods?.find((m) => `mod:${m.name}` === p.at)?.title ?? p.at.slice(4).replace(" --fast", "");
+  const up = inner.find((x) => x.id === at);
+  if (!p) return up ? `<button class="back" data-go="${up.of}">${icon("back")}<span class="cut">${sections.find((s) => s.id === up.of)?.title}</span></button>` : "";
+  const title = p.search ? p.search.query.trim() ? `Поиск: ${p.search.query.trim()}` : "Поиск" : p.at === "tools" ? tools.name(p.id) : places.find((s) => s.id === p.at)?.title ?? data.mods?.find((m) => `mod:${m.name}` === p.at)?.title ?? p.at.slice(4).replace(" --fast", "");
   return `<button class="back" data-back title="Назад (Esc)">${icon("back")}<span class="cut">${esc(title)}</span></button>`;
 }
 
@@ -476,6 +492,12 @@ function askStop(id) {
   if (p) ask(`Остановить ${p.project}?`, `${p.container ? "Контейнер" : p.kind}, порт ${p.ports.join(", ")}${p.container ? "" : `, процесс ${p.pid}`}${p.neighbour ? `\nНа этом порту останется ${p.neighbour}` : ""}\n${p.command.slice(0, 200)}`, "Остановить", "danger", () => act("stop", p.id));
 }
 
+/** @param {string} kind @param {string} id */
+function openLogin(kind, id) {
+  const l = data.logins?.find((x) => x.alias === id);
+  if (l) logins.open(kind === "drop" ? "drop" : "edit", l, { popup, result });
+}
+
 /** @param {string} where номер блока и шага: 0:1 */
 function askStep(where) {
   const m = openMod(), [b = 0, i = 0] = where.split(":").map(Number);
@@ -524,13 +546,14 @@ async function pull() {
 document.addEventListener("click", (e) => {
   if (!(e.target instanceof Element)) return;
   if (e.target.id === "over") return close();
-  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back]");
+  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back],[data-login]");
   if (!(t instanceof HTMLElement)) return;
   const d = t.dataset;
   if (d.run) run(d.run);
   else if (d.act) act(d.act, ...JSON.parse(d.args ?? "[]"));
   else if (d.row) { picked = true; chosen[at] = d.row; blur(); draw(); }
-  else if (d.go) (t.closest("nav") ? jump : follow)(d.go);
+  else if (d.go) (t.closest("nav, .back") ? jump : follow)(d.go, d.id);
+  else if (d.login) openLogin(d.login, d.id ?? "");
   else if ("back" in d) back();
   else if (d.stop) askStop(d.stop);
   else if (d.step) askStep(d.step);

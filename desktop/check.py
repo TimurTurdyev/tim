@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
 модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools или --results."""
+import check_logins
 import check_results
 import check_tools
 import base64, contextlib, datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
@@ -21,9 +22,12 @@ KEEP = ("PATH", "LANG", "TMPDIR", "USER", "DISPLAY", "XAUTHORITY", "WAYLAND_DISP
 failed, calls = [], 0
 
 SSH = """#!/bin/sh
-# Подставной ssh: alpha отвечает сразу, beta через 3 секунды, gamma не отвечает.
-for a in "$@"; do case "$a" in alpha|beta|gamma) host=$a;; esac; done
-case "$*" in *-G*) printf 'hostname %s.invalid\\nport 22\\nuser deploy\\n' "$host"; exit;; esac
+# Подставной ssh: alpha отвечает сразу, beta через 3 секунды, gamma не отвечает. Вход - из подставного конфига.
+for a in "$@"; do case "$a" in -*|*=*|*" "*) ;; *) grep -q "^Host $a\\$" "$HOME/.ssh/config" && host=$a;; esac; done
+get() { awk -v h="$host" -v k="$1" '$1=="Host"{on=($2==h)} on&&$1==k{print $2;exit}' "$HOME/.ssh/config"; }
+name=$(get HostName) user=$(get User)
+case "$*" in *-G*) printf 'hostname %s\\nport 22\\nuser %s\\n' "${name:-$host.invalid}" "${user:-deploy}"; exit;; esac
+echo "$host" >> "$HOME/ssh.log"
 [ -e "$HOME/down-$host" ] && exit 255
 [ -e "$HOME/slow-$host" ] && { rm "$HOME/slow-$host"; sleep 5; }
 case "$host" in beta) sleep 3;; gamma) exit 255;; esac
@@ -439,6 +443,10 @@ def disk_section(home):
 def scenario(home, probe, twin, mark):
     if "--tools" in sys.argv:
         return check_tools.run(sys.modules[__name__], home)
+    if "--logins" in sys.argv:
+        wait("!!$('nav')")
+        js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
+        return check_logins.run(sys.modules[__name__], home)
     if "--results" in sys.argv:
         wait("!!$('nav')")
         return check_results.run(sys.modules[__name__], home)
@@ -498,6 +506,7 @@ def scenario(home, probe, twin, mark):
     ok("карточка сервера", wait("text('aside').includes('Ubuntu')"))
     shot("servers")
 
+    check_logins.run(sys.modules[__name__], home)
     run_section(home)
     mail_section(home)
     check_results.run(sys.modules[__name__], home)
@@ -557,7 +566,7 @@ def main():
         saved_site(home, "mail.invalid", "bad")
         saved_site(home, "fine.invalid", "ok")
         (home / "Closed").mkdir(mode=0)
-        files = {"bin/du": DU, "bin/ssh": SSH, "server.txt": (HERE.parent / "internal/srvinfo/testdata/ubuntu.txt").read_text(),
+        files = {"bin/du": DU, "bin/ssh": SSH, "bin/open": '#!/bin/sh\necho "$@" >> "$HOME/open.log"\n', "server.txt": (HERE.parent / "internal/srvinfo/testdata/ubuntu.txt").read_text(),
                  ".config/tim/commands/tim-good": GOOD.replace("@MARK@", str(mark)),
                  ".config/tim/commands/tim-bad": '#!/bin/sh\n# tim: title=Плохой\necho \'{"blocks":[{"chart":1}]}\'\n',
                  ".config/tim/commands/tim-hang": "#!/bin/sh\n# tim: title=Зависший\nsleep 100\n"}
