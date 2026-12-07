@@ -127,7 +127,7 @@ func planned(p *pics.Plan) error {
 	}
 	ui.Println()
 	ui.Println("Папка: " + ui.Plain(p.Out))
-	ui.Aside(ui.Dim, "dry-run: ничего не записано. Прочитаны только заголовки, поэтому повреждение внутри файла здесь не видно")
+	ui.Aside(ui.Dim, "dry-run: ничего не записано. Повреждение внутри файла видно только при сжатии")
 	if bad > 0 {
 		return app.ExitCode(1)
 	}

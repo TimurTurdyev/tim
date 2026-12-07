@@ -25,7 +25,7 @@ const (
 	serversLimit = 6
 	serversEvery = 6 * 60 * 60
 
-	noServers = "серверов нет: tim берёт их из ~/.ssh/config - добавь туда Host с адресом сервера"
+	noServers = "серверов нет: tim берет их из ~/.ssh/config - добавь туда Host с адресом сервера"
 	allOff    = "опрашивать нечего: все входы отключены, вернуть - tim servers logins on <алиас>"
 )
 

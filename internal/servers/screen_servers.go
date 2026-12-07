@@ -66,7 +66,7 @@ func serversData(targets []Server) tui.BoardData {
 	}
 	nameW += 2
 	d := tui.BoardData{Columns: ui.Pad("СЕРВЕР", nameW) + ui.Pad("ОС", 20) + ui.Pad("РАБОТАЕТ", 10) + "НАХОДКИ"}
-	d.Empty = "Серверов нет: tim берёт их из ~/.ssh/config - добавь туда Host с адресом сервера"
+	d.Empty = "Серверов нет: tim берет их из ~/.ssh/config - добавь туда Host с адресом сервера"
 	if AllOff() {
 		d.Empty = "Все входы отключены. K - входы SSH, space вернет вход в опрос"
 	}
