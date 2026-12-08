@@ -3,6 +3,7 @@ package pics
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -70,7 +71,7 @@ func TestQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Out != src+suffix || p.Links != 2 || len(p.Old) != 2 {
+	if real, _ := filepath.EvalSymlinks(src); p.Out != real+suffix || p.Links != 2 || len(p.Old) != 2 {
 		t.Fatalf("план: %+v", p)
 	}
 	if _, err := os.Lstat(p.Out); err == nil {
@@ -208,5 +209,66 @@ func TestQueueNowhereToWrite(t *testing.T) {
 	}
 	if err := p.Run(context.Background(), nil, quiet); err == nil || p.Total() != (Total{Failed: 1, Left: 1}) {
 		t.Fatalf("ошибка %v, итог %+v", err, p.Total())
+	}
+}
+
+// Отмена убирает свою пустую папку, но не то, что положили на ее место.
+func TestQueueStopLeavesForeign(t *testing.T) {
+	for _, what := range []string{"файл", "папка", "ничего"} {
+		dir, pic := t.TempDir(), sample(t)
+		src, out := filepath.Join(dir, "src"), filepath.Join(dir, "out")
+		put(t, filepath.Join(src, "a.png"), pic)
+		p, err := New(context.Background(), []string{src}, out, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(context.Background())
+		err = p.Run(ctx, nil, func(_ int, one Picture) {
+			if one.State != Work {
+				return
+			}
+			if what != "ничего" {
+				_ = os.Rename(out, filepath.Join(dir, "saved"))
+			}
+			switch what {
+			case "файл":
+				put(t, out, []byte("чужое"))
+			case "папка":
+				_ = os.Mkdir(out, 0o755)
+			}
+			stop()
+		})
+		if !Stopped(err) {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(out); (err == nil) != (what != "ничего") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}
+
+// Ссылка на пути к папке результата развернута в плане, а подмена после него останавливает запись.
+func TestQueueLinkAbove(t *testing.T) {
+	dir, pic := t.TempDir(), sample(t)
+	src, dest, link := filepath.Join(dir, "src"), filepath.Join(dir, "dest"), filepath.Join(dir, "link")
+	put(t, filepath.Join(src, "a.png"), pic)
+	if err := errors.Join(os.Mkdir(dest, 0o755), os.Symlink(dest, link)); err != nil {
+		t.Fatal(err)
+	}
+	p, err := New(context.Background(), []string{src}, filepath.Join(link, "sub"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real, _ := filepath.EvalSymlinks(dest); p.Out != filepath.Join(real, "sub") {
+		t.Fatalf("в плане %q", p.Out)
+	}
+	if err := errors.Join(os.Rename(dest, filepath.Join(dir, "old")), os.Mkdir(dest, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Run(context.Background(), nil, quiet); err == nil {
+		t.Error("записано в подмененную папку")
+	}
+	if got := names(t, dest); len(got) != 0 {
+		t.Errorf("в чужой папке %q", got)
 	}
 }

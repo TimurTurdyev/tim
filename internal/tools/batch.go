@@ -103,6 +103,8 @@ func (j *job) queue(ctx context.Context, p *pics.Plan) error {
 		return ui.Verdictf("%s. %s", err.Error(), left(t))
 	case t.Failed > 0:
 		return ui.Verdictf("не вышло с %s, остальное готово", ui.Count(t.Failed, "картинкой", "картинками", "картинками"))
+	case p.Closed > 0:
+		return ui.Verdictf("взято не все: не прочитались папки, %d", p.Closed)
 	}
 	return nil
 }
@@ -128,7 +130,7 @@ func planned(p *pics.Plan) error {
 	ui.Println()
 	ui.Println("Папка: " + ui.Plain(p.Out))
 	ui.Aside(ui.Dim, "dry-run: ничего не записано. Повреждение внутри файла видно только при сжатии")
-	if bad > 0 {
+	if bad+p.Closed > 0 {
 		return app.ExitCode(1)
 	}
 	return nil

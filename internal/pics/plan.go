@@ -75,6 +75,7 @@ type Plan struct {
 	seen   int
 	known  map[string]bool // уже взятые пути
 	chosen []fs.FileInfo   // папки, где лежит выбранное: результат туда не кладется
+	up     fs.FileInfo     // папка, где лежит папка результата
 	out    fs.FileInfo     // папка результата, если она уже есть
 	names  map[string]bool // занятые имена результата, без учета регистра
 }
@@ -125,6 +126,10 @@ func (p *Plan) place(first, out string) error {
 		if st.IsDir() {
 			base = first + suffix
 		}
+		base, err = p.settle(base)
+		if err != nil {
+			return err
+		}
 		p.auto, p.Out = base, base
 		for n := 2; ; n++ {
 			if _, err := os.Lstat(p.Out); errors.Is(err, fs.ErrNotExist) || n > Most {
@@ -137,13 +142,13 @@ func (p *Plan) place(first, out string) error {
 	if err != nil {
 		return errors.New("путь не понять: нет текущей папки")
 	}
+	if full, err = p.settle(full); err != nil {
+		return err
+	}
 	p.Out = full
 	st, err := os.Lstat(full)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		if up, err := os.Stat(filepath.Dir(full)); err != nil || !up.IsDir() {
-			return errors.New("папку результата негде создать: нет папки, в которой она должна лежать")
-		}
 		return nil
 	case err != nil:
 		return errors.New("папка результата не открывается: " + reason(err))
@@ -161,6 +166,18 @@ func (p *Plan) place(first, out string) error {
 		p.names[fold(e.Name())] = true
 	}
 	return nil
+}
+
+// settle разворачивает ссылки на пути к папке результата: в плане стоит настоящее место, и дальше подменить его нельзя.
+func (p *Plan) settle(path string) (string, error) {
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err == nil {
+		p.up, err = os.Stat(dir)
+	}
+	if err != nil || !p.up.IsDir() {
+		return "", errors.New("папку результата негде создать: нет папки, в которой она должна лежать")
+	}
+	return filepath.Join(dir, filepath.Base(path)), nil
 }
 
 func (p *Plan) take(ctx context.Context, path string) error {

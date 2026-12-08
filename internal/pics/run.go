@@ -32,6 +32,7 @@ type Total struct {
 
 // folder: открытая папка результата. Все пишется через нее, а не по пути: подмена пути записи не уведет.
 type folder struct {
+	up   *os.Root // папка, где она лежит
 	root *os.Root
 	dir  *os.File
 	made bool
@@ -54,12 +55,10 @@ func (p *Plan) Run(ctx context.Context, opt map[string]string, tell func(i int, 
 		return err
 	}
 	defer func() {
-		out.close()
-		if out.made && p.Total().Done == 0 {
-			if os.Remove(p.Out) == nil { // с файлами система папку не отдаст
-				p.out = nil
-			}
+		if out.made && p.Total().Done == 0 && out.drop(filepath.Base(p.Out), p.out) == nil {
+			p.out = nil
 		}
+		out.close()
 	}()
 	taken := maps.Clone(p.names)
 	for i := range p.Pictures {
@@ -111,48 +110,74 @@ func (p *Plan) Total() Total {
 }
 
 func (p *Plan) openOut() (*folder, error) {
-	made := false
+	lost := func(err error) error {
+		return errors.New("папка результата не открывается: " + reason(err))
+	}
+	swapped := errors.New("папку результата подменили: выбери ее заново")
+	up, err := os.OpenRoot(filepath.Dir(p.Out))
+	if err != nil {
+		return nil, lost(err)
+	}
+	f := &folder{up: up}
+	fail := func(err error) (*folder, error) { f.close(); return nil, err }
+	if now, err := up.Stat("."); err != nil || !os.SameFile(now, p.up) {
+		return fail(swapped)
+	}
 	if p.out == nil {
-		err := os.Mkdir(p.Out, 0o755)
+		err := up.Mkdir(filepath.Base(p.Out), 0o755)
 		for n := 2; p.auto != "" && errors.Is(err, fs.ErrExist) && n < tries; n++ {
 			next := numbered(p.auto, n)
-			if err = os.Mkdir(next, 0o755); err == nil {
+			if err = up.Mkdir(filepath.Base(next), 0o755); err == nil {
 				p.Out = next
 			}
 		}
 		if err != nil {
-			return nil, errors.New("папка результата не создается: " + reason(err))
+			return fail(errors.New("папка результата не создается: " + reason(err)))
 		}
-		made = true
+		f.made = true
 	}
-	st, err := os.Lstat(p.Out)
+	name := filepath.Base(p.Out)
+	st, err := up.Lstat(name)
 	if err != nil {
-		return nil, errors.New("папка результата не открывается: " + reason(err))
+		return fail(lost(err))
 	}
 	if !st.IsDir() || p.out != nil && !os.SameFile(st, p.out) {
-		return nil, errors.New("папку результата подменили: выбери ее заново")
+		return fail(swapped)
 	}
-	root, err := os.OpenRoot(p.Out)
-	if err != nil {
-		return nil, errors.New("папка результата не открывается: " + reason(err))
+	if f.root, err = up.OpenRoot(name); err != nil {
+		return fail(lost(err))
 	}
-	dir, err := root.Open(".")
-	if err != nil {
-		_ = root.Close()
-		return nil, errors.New("папка результата не открывается: " + reason(err))
+	if f.dir, err = f.root.Open("."); err != nil {
+		return fail(lost(err))
 	}
-	f := &folder{root: root, dir: dir, made: made}
-	if now, err := dir.Stat(); err != nil || !os.SameFile(now, st) {
-		f.close()
-		return nil, errors.New("папку результата подменили: выбери ее заново")
+	if now, err := f.dir.Stat(); err != nil || !os.SameFile(now, st) {
+		return fail(swapped)
 	}
 	p.out = st
 	return f, nil
 }
 
+// drop убирает свою пустую папку. На ее месте уже может быть чужое, а файлы и непустую папку rmdir не трогает.
+func (f *folder) drop(name string, mine fs.FileInfo) error {
+	if st, err := f.up.Lstat(name); err != nil || !os.SameFile(st, mine) {
+		return errors.New("на месте папки результата уже другое")
+	}
+	up, err := f.up.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = up.Close() }()
+	return unix.Unlinkat(int(up.Fd()), name, unix.AT_REMOVEDIR)
+}
+
 func (f *folder) close() {
-	_ = f.dir.Close()
-	_ = f.root.Close()
+	if f.dir != nil {
+		_ = f.dir.Close()
+	}
+	if f.root != nil {
+		_ = f.root.Close()
+	}
+	_ = f.up.Close()
 }
 
 func (one *Picture) squeeze(ctx context.Context, opt map[string]string, out *folder, taken map[string]bool) error {
