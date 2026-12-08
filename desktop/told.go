@@ -108,7 +108,9 @@ func (a *desk) siteNames() []string {
 // keepServer обновляет карточку сервера, до которого дошла или не дошла команда server. taken - время ее ответа: в кэше
 // уже может лежать чужой, более новый.
 func (a *desk) keepServer(alias, login string, asked, taken time.Time, state, why string) []told {
-	for _, t := range servers.Targets(a.env, nil) {
+	targets := servers.Targets(a.env, nil)
+	a.listServers() // теперь ответ ssh, чей это вход, запомнен, и строка сверяется с ним
+	for _, t := range targets {
 		if !servers.Same(t.Alias, alias) {
 			continue
 		}
