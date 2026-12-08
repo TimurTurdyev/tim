@@ -88,11 +88,18 @@ func New(ctx context.Context, from []string, out, to string) (*Plan, error) {
 	p := &Plan{known: map[string]bool{}, names: map[string]bool{}}
 	paths := make([]string, len(from))
 	for i, v := range from {
-		full, err := filepath.Abs(v)
+		full, err := straight(v)
 		if err != nil {
-			return nil, errors.New("путь не понять: нет текущей папки")
+			return nil, err
 		}
 		paths[i] = full
+	}
+	if out != "" {
+		full, err := straight(out)
+		if err != nil {
+			return nil, err
+		}
+		out = full
 	}
 	if err := p.place(paths[0], out); err != nil {
 		return nil, err
@@ -126,8 +133,7 @@ func (p *Plan) place(first, out string) error {
 		if st.IsDir() {
 			base = first + suffix
 		}
-		base, err = p.settle(base)
-		if err != nil {
+		if err := p.settle(base); err != nil {
 			return err
 		}
 		p.auto, p.Out = base, base
@@ -138,15 +144,11 @@ func (p *Plan) place(first, out string) error {
 			p.Out = numbered(base, n)
 		}
 	}
-	full, err := filepath.Abs(out)
-	if err != nil {
-		return errors.New("путь не понять: нет текущей папки")
-	}
-	if full, err = p.settle(full); err != nil {
+	if err := p.settle(out); err != nil {
 		return err
 	}
-	p.Out = full
-	st, err := os.Lstat(full)
+	p.Out = out
+	st, err := os.Lstat(out)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
@@ -158,7 +160,7 @@ func (p *Plan) place(first, out string) error {
 		return errors.New("на месте папки результата лежит файл")
 	}
 	p.out = st
-	list, err := os.ReadDir(full)
+	list, err := os.ReadDir(out)
 	if err != nil {
 		return errors.New("папка результата не читается: " + reason(err))
 	}
@@ -168,16 +170,14 @@ func (p *Plan) place(first, out string) error {
 	return nil
 }
 
-// settle разворачивает ссылки на пути к папке результата: в плане стоит настоящее место, и дальше подменить его нельзя.
-func (p *Plan) settle(path string) (string, error) {
-	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err == nil {
-		p.up, err = os.Stat(dir)
+// settle запоминает папку, где лежит папка результата: ее подмена остановит запись.
+func (p *Plan) settle(path string) error {
+	st, err := os.Lstat(filepath.Dir(path))
+	if err != nil || !st.IsDir() {
+		return errors.New("папку результата негде создать: нет папки, в которой она должна лежать")
 	}
-	if err != nil || !p.up.IsDir() {
-		return "", errors.New("папку результата негде создать: нет папки, в которой она должна лежать")
-	}
-	return filepath.Join(dir, filepath.Base(path)), nil
+	p.up = st
+	return nil
 }
 
 func (p *Plan) take(ctx context.Context, path string) error {

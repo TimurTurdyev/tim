@@ -112,6 +112,9 @@ func (b *album) choose(ctx context.Context, q albumAsk) string {
 	if len(from) == 0 {
 		return ""
 	}
+	for i, one := range from {
+		from[i] = pics.Picked(one)
+	}
 	return b.scan(ctx, from, "", q.Opt["to"])
 }
 
@@ -129,7 +132,7 @@ func (b *album) move(ctx context.Context, q albumAsk) string {
 	if out == "" {
 		return ""
 	}
-	return b.scan(ctx, from, out, q.Opt["to"])
+	return b.scan(ctx, from, pics.Picked(out), q.Opt["to"])
 }
 
 func (b *album) again(ctx context.Context, to string) string {

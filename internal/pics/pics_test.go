@@ -247,28 +247,73 @@ func TestQueueStopLeavesForeign(t *testing.T) {
 	}
 }
 
-// Ссылка на пути к папке результата развернута в плане, а подмена после него останавливает запись.
+// Ссылка в названном пути - отказ до чтения и записи. Системные ссылки и путь из окна выбора проходят.
 func TestQueueLinkAbove(t *testing.T) {
 	dir, pic := t.TempDir(), sample(t)
-	src, dest, link := filepath.Join(dir, "src"), filepath.Join(dir, "dest"), filepath.Join(dir, "link")
-	put(t, filepath.Join(src, "a.png"), pic)
-	if err := errors.Join(os.Mkdir(dest, 0o755), os.Symlink(dest, link)); err != nil {
-		t.Fatal(err)
-	}
-	p, err := New(context.Background(), []string{src}, filepath.Join(link, "sub"), "")
+	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if real, _ := filepath.EvalSymlinks(dest); p.Out != filepath.Join(real, "sub") {
-		t.Fatalf("в плане %q", p.Out)
-	}
-	if err := errors.Join(os.Rename(dest, filepath.Join(dir, "old")), os.Mkdir(dest, 0o755)); err != nil {
+	at := func(parts ...string) string { return filepath.Join(append([]string{dir}, parts...)...) }
+	put(t, at("dest", "in", "a.png"), pic)
+	put(t, at("src", "a.png"), pic)
+	if err := os.Symlink("dest", at("link")); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Run(context.Background(), nil, quiet); err == nil {
-		t.Error("записано в подмененную папку")
+	t.Chdir(dir)
+	for name, c := range map[string]struct{ from, out string }{
+		"папка": {at("link", "in"), ""}, "файл": {at("link", "in", "a.png"), at("out")}, "глубже": {at("src"), at("link", "in", "out")},
+		"результат": {at("src"), at("link", "sub")}, "от текущей": {"link/in", ""}, "результат от текущей": {"src", "link/sub"}, "с косой": {"src", "link/"},
+	} {
+		if _, err := New(context.Background(), []string{c.from}, c.out, ""); err == nil || !strings.Contains(err.Error(), "ссылка") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
-	if got := names(t, dest); len(got) != 0 {
-		t.Errorf("в чужой папке %q", got)
+	if got := append(names(t, at("dest")), names(t, dir)...); !slices.Equal(got, []string{"in", "dest", "link", "src"}) {
+		t.Errorf("после отказов на диске %q", got)
+	}
+	t.Chdir(at("link"))
+	t.Setenv("PWD", at("link"))
+	for name, c := range map[string]struct{ from, out, want string }{
+		"из окна": {Picked(at("link", "in")), Picked(at("link", "sub")), "dest/sub"}, "текущая папка": {"in", "", "dest/in-сжато"}, "обычный": {at("src"), at("out"), "out"},
+	} {
+		p, err := New(context.Background(), []string{c.from}, c.out, "")
+		if err != nil || p.Out != filepath.Join(real, c.want) {
+			t.Errorf("%s: %+v, %v", name, p, err)
+		}
+	}
+	if _, err := New(context.Background(), []string{Picked(at("link"))}, "", ""); err == nil {
+		t.Error("выбранная ссылка прошла")
+	}
+}
+
+// Подмена папки над результатом после плана останавливает запись.
+func TestQueueParentSwapped(t *testing.T) {
+	dir, pic := t.TempDir(), sample(t)
+	dest := filepath.Join(dir, "dest")
+	put(t, filepath.Join(dir, "src", "a.png"), pic)
+	for _, link := range []bool{false, true} {
+		_ = os.Mkdir(dest, 0o755)
+		p, err := New(context.Background(), []string{filepath.Join(dir, "src")}, filepath.Join(dest, "sub"), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := t.TempDir()
+		err = os.Rename(dest, filepath.Join(other, "old"))
+		if link {
+			err = errors.Join(err, os.Symlink(other, dest))
+		} else {
+			err = errors.Join(err, os.Mkdir(dest, 0o755))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Run(context.Background(), nil, quiet); err == nil {
+			t.Error("записано в подмененную папку")
+		}
+		if _, err := os.Lstat(filepath.Join(dest, "sub")); err == nil {
+			t.Error("папка создана в чужом месте")
+		}
+		_ = os.Remove(dest)
 	}
 }
