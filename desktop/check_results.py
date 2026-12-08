@@ -59,8 +59,9 @@ def run(c, home):
 
     def start(line):
         """Разбор кнопкой карточки или, если кнопки нет, через Cmd+K."""
-        if js(f"!!$({json.dumps(f'aside [data-run=\"{line}\"]')})"):
-            click(f'aside [data-run="{line}"]')
+        button = f'aside [data-run="{line}"]'
+        if js(f"!!$({json.dumps(button)})"):
+            click(button)
         else:
             c.ask(line)
             key("Enter")
