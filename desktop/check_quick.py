@@ -44,6 +44,22 @@ def run(c, home):
     ok("основное окно не тронуто", c.js("$('#t-text').value === '{\"main\": 1}' && $('#t-text').selectionStart === 2 && $('#t-text').selectionEnd === 6") is True)
     ok("скопированное осталось", '"id": 17' in clip.read_text())
 
+    q("$('[data-open=json]').click() ?? 1")
+    wait("text('h1') === 'JSON'")
+    put("#t-text", '{"old": 1}')
+    wait("text('#t-out').includes('old')")
+    q("""(() => { const t = $('#t-text'), hit = (o) => document.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, cancelable: true, ...o}));
+      t.value = '{"fresh": 2}'; t.dispatchEvent(new Event('input', {bubbles: true})); hit({code: 'Enter', metaKey: true}); hit({code: 'Escape'}); return 1; })()""")
+    ok("нескопированная правка не теряется", q("text('.ask').includes('Закрыть и стереть')"))
+    q("$('.ask [data-close]').click() ?? 1")
+    for _ in range(30):
+        if "fresh" in clip.read_text():
+            break
+        time.sleep(.1)
+    ok("Cmd+Enter сразу после правки копирует новое", "fresh" in clip.read_text() and "old" not in clip.read_text(), clip.read_text())
+    press("Escape")
+    wait("!!$('#t-paste')")
+
     q("$('[data-open=jwt]').click() ?? 1")
     wait("text('h1') === 'JWT'")
     put("#t-text", "секрет-вставки")

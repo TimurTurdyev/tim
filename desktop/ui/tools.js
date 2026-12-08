@@ -23,6 +23,10 @@ let timer = 0, slow = 0, last = 0;
 let shown = "";
 /** Результат унесли: после этого закрыть быстрое окно можно без вопроса. */
 let kept = false;
+/** Номер последней правки и той, по которой посчитан результат: пока они разные, на экране прошлый ответ. */
+let edits = 0, counted = 0;
+/** Скопировать, как только досчитается. */
+let wanted = false;
 
 /** @template {HTMLElement} T @param {string} q @returns {T | null} */
 const $ = (q) => root?.querySelector(q) ?? null;
@@ -72,7 +76,7 @@ function drop() {
   clearTimeout(timer);
   clearTimeout(slow);
   if (open?.busy) halt(open.busy);
-  kept = false;
+  kept = wanted = false;
   if (many()) album.leave();
   for (const u of open?.urls ?? []) URL.revokeObjectURL(u);
   open = null;
@@ -99,14 +103,14 @@ async function send(path, head, file = new Uint8Array()) {
   return (await fetch(path, { method: "POST", body, cache: "no-store" })).json();
 }
 
-const promise = (/** @type {string} */ when) => `<span class="local">${icon("lock")}<b>Обработка на этом устройстве</b></span><span class="cut">${when}</span>`;
+const promise = (/** @type {string} */ when) => `<span class="local">${icon("lock")}<b>Обработка на этом устройстве</b></span><span class="cut" id="t-when">${when}</span>`;
 
 /** @param {string} back */
 function catalogue(back) {
   if (!root) return;
   root.innerHTML = `<header><span id="t-back">${back}</span><h1>Инструменты</h1><span class="grow"></span><input id="t-find" placeholder="Найти инструмент" spellcheck="false" autocomplete="off"></header>
     <div class="t-home"><label class="t-drop"><textarea id="t-paste" class="mono" placeholder="Вставь данные, подскажу подходящий инструмент" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea><div id="t-guess"></div></label><div id="t-list"></div><div class="t-key" id="t-key"></div></div>
-    <footer>${promise("Вставка сотрется, когда уйдешь отсюда или закроешь окно")}</footer>`;
+    <footer>${promise("Вставка сотрется при закрытии")}</footer>`;
   list();
   hint("");
   hotkey.mount($("#t-key"), !!host.alone);
@@ -155,7 +159,7 @@ function mount(tool) {
   root.innerHTML = `<header><button class="back" data-t="home" title="Все инструменты" aria-label="Все инструменты">${icon("back")}<span class="lbl">Инструменты</span></button><h1 class="cut">${esc(tool.title)}</h1><span class="grow dim cut">${esc(tool.hint)}</span>${tool.view === "make" ? "" : '<button data-t="sample">Пример</button><button data-t="wipe">Очистить</button>'}</header>
     ${tool.knobs.length ? `<div class="knobs">${tool.knobs.map(knob).join("")}</div>` : ""}
     <div ${tool.file ? `data-file-drop-target="${tool.id}"` : ""} class="work ${tool.view} ${tool.line ? "lined" : ""}">${tool.input ? `<div class="ins">${tool.line ? second + first : first + second}</div>` : ""}<div class="pane out"><div class="cap" id="t-cap"></div><div id="t-out"></div></div></div>
-    <footer>${promise("Сотрется при закрытии инструмента или окна, кроме скопированного")}<span class="grow"></span><span id="t-state"></span></footer>${tool.file ? `<input type="file" id="t-file" accept="${tool.file}" hidden>` : ""}`;
+    <footer>${promise("Данные сотрутся при закрытии")}<span class="grow"></span><span id="t-state"></span></footer>${tool.file ? `<input type="file" id="t-file" accept="${tool.file}" hidden>` : ""}`;
   adapt();
   const got = pending, input = field("#t-text");
   pending = null;
@@ -176,7 +180,9 @@ function queue() {
     $(".knobs")?.toggleAttribute("inert", album.busy());
     if (!album.on()) return run(0);
     if (mine) mine.file = null;
-    status("Готовые картинки остаются в папке");
+    const when = $("#t-when");
+    if (when) when.textContent = "Готовые файлы остаются в папке";
+    status("");
     album.draw();
   } });
 }
@@ -242,13 +248,14 @@ function set(id, v) {
 }
 
 function run(after = wait) {
+  edits++;
   clearTimeout(timer);
   timer = setTimeout(work, after);
 }
 
 /** Одна операция за раз: новый ввод останавливает прежнюю и ждет ее конца. */
 async function work() {
-  const now = open;
+  const now = open, edit = edits;
   if (!now) return;
   if (many() && album.on()) return album.draw();
   const { tool } = now, need = tool.needs?.[now.opts.mode ?? ""] ?? (tool.view === "image" ? "file" : "text");
@@ -258,7 +265,7 @@ async function work() {
     return;
   }
   const empty = tool.view !== "make" && (need === "file" ? !now.file : need === "both" ? !now.file && !text() : !text() && !(tool.view === "diff" && more()));
-  if (empty) return render(null);
+  if (empty) { counted = edit; wanted = false; return render(null); }
   const id = (host.alone ? "q" : "") + ++last, began = performance.now(), withFile = need !== "text" && now.file;
   now.busy = id;
   slow = setTimeout(() => open === now && status('Считаю... <button class="quiet" data-t="stop">Остановить</button>'), 400);
@@ -278,7 +285,9 @@ async function work() {
     return work();
   }
   now.took = performance.now() - began;
+  counted = edit;
   render(r);
+  if (wanted && counted === edits) { wanted = false; forward(); }
 }
 
 /** @param {string} html */
@@ -415,25 +424,28 @@ async function sample() {
 const unpack = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 
 async function save() {
-  const now = open, r = now?.result;
+  const now = open, r = now?.result, edit = counted;
   if (!now || !r?.file) return;
   const data = r.file.data ? unpack(r.file.data) : new TextEncoder().encode(r.text ?? "");
   /** @type {{ path?: string, error?: string }} */
   const done = await send("/api/tool/save", { name: r.file.name }, data);
-  if (done.path) kept = true;
+  if (done.path) kept = edit === edits;
   if (done.error || done.path) host.toast(done.error ?? `Сохранено: ${done.path?.split("/").at(-1)}`);
 }
 
 /** @param {string} text */
 async function copy(text) {
+  const edit = counted;
   const done = await (await fetch("/api/tool/copy", { method: "POST", body: text, cache: "no-store" })).json();
-  if (!done.error) kept = true;
+  if (!done.error) kept = edit === edits;
   host.toast(done.error ?? "Скопировано");
 }
 
 /** Дальше по делу: из вставки в первый подходящий инструмент, из инструмента - скопировать результат. */
 export function forward() {
   if (!open) return $("#t-guess [data-open]")?.click();
+  if (many() && album.on()) return;
+  if (counted !== edits) { wanted = true; return run(0); }
   if (open.result && !open.busy && open.result.text && !open.result.partial) return copy(open.result.text);
 }
 
@@ -514,7 +526,7 @@ export function listen(main) {
   });
   main.addEventListener("input", (e) => {
     e.stopPropagation();
-    kept = false;
+    kept = wanted = false;
     const el = e.target;
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return;
     if (el.id === "t-find") return list();
