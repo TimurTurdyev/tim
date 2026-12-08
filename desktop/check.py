@@ -28,7 +28,7 @@ SSH = """#!/bin/sh
 for a in "$@"; do case "$a" in -*|*=*|*" "*) ;; *) grep -q "^Host $a\\$" "$HOME/.ssh/config" && host=$a;; esac; done
 get() { awk -v h="$host" -v k="$1" '$1=="Host"{on=($2==h)} on&&$1==k{print $2;exit}' "$HOME/.ssh/config"; }
 name=$(get HostName) user=$(get User)
-case "$*" in *-G*) printf 'hostname %s\\nport 22\\nuser %s\\n' "${name:-$host.invalid}" "${user:-deploy}"; exit;; esac
+case "$*" in *-G*) echo "$host" >> "$HOME/ssh-g.log"; printf 'hostname %s\\nport 22\\nuser %s\\n' "${name:-$host.invalid}" "${user:-deploy}"; exit;; esac
 echo "$host" >> "$HOME/ssh.log"
 [ -e "$HOME/down-$host" ] && exit 255
 [ -e "$HOME/slow-$host" ] && { rm "$HOME/slow-$host"; sleep 5; }

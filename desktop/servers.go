@@ -47,7 +47,7 @@ type volume struct {
 	Size  int64  `json:"size"`
 }
 
-func serverOf(s servers.State, at time.Time) server {
+func serverOf(s servers.State, at time.Time, news []string) server {
 	r := s.Report
 	out := server{Name: s.Target, At: at.UnixMilli(), OS: r.OS, Uptime: int64(r.Uptime.Seconds()), Disk: -1, Memory: -1, Load: -1,
 		Loads: r.Load, MemUsed: r.MemTotal - r.MemAvail, MemTotal: r.MemTotal, Group: serverOK}
@@ -66,7 +66,7 @@ func serverOf(s servers.State, at time.Time) server {
 			out.Findings = append(out.Findings, f.Finding())
 		}
 	}
-	out.News = servers.News(s.Target)
+	out.News = news
 	switch worst, _ := s.Summary(); worst {
 	case report.Bad:
 		out.Group = serverBad
@@ -77,17 +77,17 @@ func serverOf(s servers.State, at time.Time) server {
 }
 
 // listServers: серверы из ~/.ssh/config с последними известными данными, на сами серверы не заходит.
-func (a *desk) listServers() []servers.Server {
+func (a *desk) listServers() {
 	a.serversMu.Lock()
 	defer a.serversMu.Unlock()
-	targets := servers.Targets(a.env, nil)
+	targets := servers.List()
 	list := make([]server, 0, len(targets))
 	logins := map[string]string{}
 	for _, t := range targets {
-		logins[t.Alias] = servers.LoginOf(t.Alias)
-		if s, at, ok := servers.Last(t); ok {
+		logins[t.Alias] = t.Login
+		if s, at, ok := t.Last(); ok {
 			s.Target = t.Alias
-			list = append(list, serverOf(s, at))
+			list = append(list, serverOf(s, at, t.News()))
 			continue
 		}
 		list = append(list, server{Name: t.Alias, Group: serverUnknown, Disk: -1, Memory: -1, Load: -1})
@@ -115,7 +115,6 @@ func (a *desk) listServers() []servers.Server {
 		}
 		v.Servers, v.ServersKnown = list, true
 	})
-	return targets
 }
 
 func (a *desk) loadServers() {
@@ -123,7 +122,8 @@ func (a *desk) loadServers() {
 		return
 	}
 	defer a.serversBusy.Store(false)
-	targets := a.listServers()
+	targets := servers.Targets(a.env, nil)
+	a.listServers()
 	a.change(func(v *view) {
 		for i := range v.Servers {
 			v.Servers[i].Busy = true
@@ -142,7 +142,7 @@ func (a *desk) putServer(alias, login string, asked time.Time, why string, round
 	fresh := server{}
 	if ok {
 		s.Target = alias
-		fresh = serverOf(s, at)
+		fresh = serverOf(s, at, servers.News(alias))
 		fresh.login = s.Login
 	}
 	tried := asked.UnixMilli()

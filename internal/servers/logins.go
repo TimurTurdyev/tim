@@ -2,10 +2,13 @@ package servers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/paths"
@@ -55,7 +58,10 @@ func Logins() ([]Login, error) {
 	if err != nil {
 		return nil, err
 	}
-	off := offList()
+	off, err := offList()
+	if err != nil {
+		return nil, err
+	}
 	list := make([]Login, 0, len(entries))
 	for _, e := range entries {
 		list = append(list, Login{Entry: e, Off: slices.Contains(off, e.Alias), Git: GitHost(e.Alias)})
@@ -82,12 +88,13 @@ func Logins() ([]Login, error) {
 	return list, nil
 }
 
-// LoginsStamp меняется с правкой ~/.ssh/config или отметок tim.
+// LoginsStamp меняется с правкой ~/.ssh/config или отметок tim. Время смены ctime назад не поставить, в отличие от времени правки.
 func LoginsStamp() string {
 	var out strings.Builder
 	for _, p := range []string{sshconf.Path(), offPath()} {
-		if st, err := os.Stat(p); err == nil {
-			_, _ = fmt.Fprintf(&out, "%v %d;", st.ModTime(), st.Size())
+		var st unix.Stat_t
+		if unix.Stat(p, &st) == nil {
+			_, _ = fmt.Fprintf(&out, "%d %d %v %v;", st.Ino, st.Size, st.Mtim, st.Ctim)
 		}
 	}
 	return out.String()
@@ -96,26 +103,47 @@ func LoginsStamp() string {
 // offPath: какие входы не опрашивать.
 func offPath() string { return paths.State("ssh-off", "off.json") }
 
-func offList() []string {
-	var list []string
-	if data, err := os.ReadFile(offPath()); err == nil {
-		_ = json.Unmarshal(data, &list)
+// offList: нет файла - отключенных нет. Нечитаемый список - ошибка, а не пустой: иначе tim зайдет на отключенный вход.
+func offList() ([]string, error) {
+	data, err := os.ReadFile(offPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-	return list
+	list := []string(nil)
+	if err == nil && (json.Unmarshal(data, &list) != nil || list == nil) {
+		err = errors.New("в файле не список JSON")
+	}
+	if err != nil {
+		return nil, ui.Errorf("список отключенных входов не читается, сам tim на серверы не заходит. Поправь %s, нужен вид [\"алиас\"], или убери файл, и в опрос вернутся все: %v",
+			paths.Show(offPath()), err)
+	}
+	return list, nil
 }
 
-// Off: вход отключен в tim.
-func Off(alias string) bool { return slices.Contains(offList(), alias) }
+// OffError: почему tim не знает, какие входы отключены. Пока не знает, без явных имен никого не опрашивает.
+func OffError() error {
+	_, err := offList()
+	return err
+}
+
+// Off: вход отключен в tim или это не узнать.
+func Off(alias string) bool {
+	off, err := offList()
+	return err != nil || slices.Contains(off, alias)
+}
 
 // AllOff: серверы в ~/.ssh/config есть, но все входы отключены.
 func AllOff() bool {
 	servers := slices.DeleteFunc(sshx.Aliases(), GitHost)
-	return len(servers) > 0 && len(enabled(servers)) == 0
+	return OffError() == nil && len(servers) > 0 && len(enabled(servers)) == 0
 }
 
 // enabled: что опрашивать без явных имен, по алфавиту.
 func enabled(aliases []string) []string {
-	off := offList()
+	off, err := offList()
+	if err != nil {
+		return nil
+	}
 	out := slices.DeleteFunc(slices.Clone(aliases), func(a string) bool { return GitHost(a) || slices.Contains(off, a) })
 	slices.Sort(out)
 	return out
@@ -130,10 +158,13 @@ func SetOff(alias string, off bool) error {
 		return ui.Errorf("%s - доступ к git, tim его и так не опрашивает", alias)
 	}
 	if runner.DryRun {
-		return nil
+		return OffError()
 	}
 	defer cache.Lock(paths.State("ssh-off"))()
-	list := offList()
+	list, err := offList()
+	if err != nil {
+		return err
+	}
 	has := slices.Contains(list, alias)
 	switch {
 	case off == has:
@@ -158,6 +189,9 @@ func EditLogin(alias, host, user, port, code string) (sshconf.Done, error) {
 
 // RemoveLogin убирает запись. Отметка tim уходит с ней: новая запись с этим именем не должна оказаться отключенной.
 func RemoveLogin(alias, code string) (sshconf.Done, error) {
+	if err := OffError(); err != nil {
+		return sshconf.Done{}, err
+	}
 	done, err := sshconf.Apply(code, func() (sshconf.Plan, error) { return sshconf.Remove(alias) })
 	if err == nil {
 		err = SetOff(alias, false)
@@ -167,7 +201,10 @@ func RemoveLogin(alias, code string) (sshconf.Done, error) {
 
 // warnOff: названный прямо вход опрашивается, но об отметке сказано - в stderr, мимо ответа.
 func warnOff(aliases []string) {
-	off := offList()
+	off, err := offList()
+	if err != nil {
+		ui.Aside(ui.Warn, err.Error())
+	}
 	for _, a := range aliases {
 		if slices.Contains(off, a) {
 			ui.Aside(ui.Dim, a+" отключен в tim, но ты назвал его прямо: захожу. Вернуть в опрос - tim servers logins on "+a)

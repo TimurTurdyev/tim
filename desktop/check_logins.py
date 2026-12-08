@@ -51,10 +51,14 @@ def run(c, home):
     c.shot("logins-dark")
     c.shot("logins-light", light=True)
 
+    asked = home / "ssh-g.log"
+    asked.write_text("")
     c.click("aside [data-act=login-off]")
     c.ok("опрос перешел на второй вход", c.wait("v.servers.map(s => s.name).join(' ') === 'alpha beta gamma key shop'", 10, c.view), names())
     c.ok("карточка объясняет", c.wait("text('aside').includes('опрашивается через shop')"), c.js("text('aside')"))
     c.ok("файл не тронут", conf.read_text() == CONFIG)
+    time.sleep(2.5)
+    c.ok("переключение не запускало ssh -G", asked.read_text() == "", asked.read_text())
     log.write_text("")
     c.js("window.tim.go('servers', 'shop')")
     c.ok("о втором входе честно: еще не опрашивали", c.js("text('aside').includes('еще не опрашивали')"))
@@ -118,6 +122,19 @@ def run(c, home):
     time.sleep(.3)
     c.ok("980x560 без прокрутки вбок", c.js("document.documentElement.scrollWidth <= innerWidth") is True)
     c.shot("logins-980")
+
+    marks = home / ".local/state/tim/ssh-off/off.json"
+    good = marks.read_text()
+    marks.write_text(good[:-1])
+    c.js("window.tim.go('servers')")
+    c.ok("битый список отключенных останавливает опрос", c.wait("v.servers.length === 0 && v.loginsError.includes('off.json')", 10, c.view), names())
+    c.ok("в окне сказано почему", c.wait("text('main').includes('Опрос остановлен') && text('main').includes('не читается')"), c.js("text('main')"))
+    log.write_text("")
+    c.click("[data-refresh]")
+    time.sleep(1)
+    c.ok("ни к кому не заходили, список не затерт", log.read_text() == "" and marks.read_text() == good[:-1], log.read_text())
+    c.shot("logins-broken")
+    marks.write_text(good)
 
     text(before)
     (home / "down-shop").unlink()

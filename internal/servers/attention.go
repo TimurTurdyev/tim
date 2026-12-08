@@ -13,17 +13,17 @@ import (
 // Known: беды серверов из кэша последнего состояния, без входа по ssh. Новое с прошлого раза -
 // отдельной проблемой: перемена важнее вечной находки.
 func Known(env *app.Env) health.Known {
-	targets := Targets(env, nil)
+	targets := List()
 	k := health.Known{Total: len(targets)}
 	for _, t := range targets {
-		s, at, ok := saved(t.Alias)
+		s, at, ok := t.Last()
 		if !ok {
 			k.Objects = append(k.Objects, health.Object{Name: t.Alias})
 			continue
 		}
 		k.Seen(at)
 		k.Objects = append(k.Objects, health.Object{Name: t.Alias, At: at, Facts: facts(s.Report)})
-		for _, news := range pendingWords(t.Alias) {
+		for _, news := range t.News() {
 			k.Issues = append(k.Issues, health.Issue{Object: t.Alias, At: at, News: true,
 				Check: health.Check{Name: "новое", Level: level.Warn, Text: news}})
 		}

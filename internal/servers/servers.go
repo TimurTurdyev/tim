@@ -92,6 +92,9 @@ func runServers(env *app.Env, args []string, o serversOptions) error {
 		ui.Println(ui.Label("замер серверов убран") + ui.Dim("  журналы остались в "+stats.Dir()))
 		return nil
 	}
+	if err := OffError(); err != nil && len(args) == 0 {
+		return err
+	}
 	targets := Targets(env, args)
 	if len(targets) == 0 && !AllOff() {
 		return ui.Errorf("%s", noServers)
@@ -106,9 +109,9 @@ func runServers(env *app.Env, args []string, o serversOptions) error {
 		ui.Println(ui.Dim(allOff))
 		return nil
 	case o.record:
-		return recordServers(targets)
+		return recordServers(targets, len(args) > 0)
 	}
-	states := collectAll(targets)
+	states := collectAll(targets, len(args) > 0)
 	if o.json {
 		return ui.JSON(states)
 	}
@@ -123,11 +126,11 @@ type Server struct {
 
 // hostKey: один хост под разными алиасами и пользователями - один ключ кэша.
 func hostKey(alias string) string {
-	t := sshx.Resolve(alias)
+	t := resolve(alias)
 	if t.Host == "" {
 		return alias
 	}
-	return t.Host + "-" + t.Port
+	return keyAt(t)
 }
 
 // Targets: аргументы как есть, даже если вход отключен. Без них - включенные входы ~/.ssh/config, кроме git-хостов, по
@@ -143,7 +146,7 @@ func Targets(env *app.Env, args []string) []Server {
 		return out
 	}
 	aliases := enabled(sshx.Aliases())
-	resolved := par.Map(aliases, serversLimit, sshx.Resolve)
+	resolved := par.Map(aliases, serversLimit, resolve)
 	ways := make([]way, len(aliases))
 	for i, t := range resolved {
 		ways[i] = way{alias: aliases[i], root: t.User == "root"}
@@ -162,9 +165,15 @@ func GitHost(alias string) bool {
 	return alias == "github.com" || strings.HasPrefix(alias, "git.")
 }
 
-// collectAll: отчёты параллельно, худшие первыми.
-func collectAll(targets []Server) []serverState {
-	states := par.Map(targets, serversLimit, collect)
+// collectAll: отчеты параллельно, худшие первыми. Вход, который отключили, пока до него шла очередь, пропускается, если его
+// не назвали прямо.
+func collectAll(targets []Server, named bool) []serverState {
+	states := slices.DeleteFunc(par.Map(targets, serversLimit, func(s Server) serverState {
+		if !named && Off(s.Alias) {
+			return serverState{}
+		}
+		return collect(s)
+	}), func(s serverState) bool { return s.Target == "" })
 	sort.SliceStable(states, func(i, j int) bool { return states[i].level() > states[j].level() })
 	return states
 }
@@ -228,10 +237,11 @@ func problems(s serverState) []health.Check {
 }
 
 // recordServers: замер каждого доступного сервера в его журнал.
-func recordServers(targets []Server) error {
+func recordServers(targets []Server, named bool) error {
 	var errs []string
 	done := 0
-	for _, s := range collectAll(targets) {
+	states := collectAll(targets, named)
+	for _, s := range states {
 		if s.Err != "" {
 			errs = append(errs, s.Target+": "+s.Err)
 			continue
@@ -242,7 +252,7 @@ func recordServers(targets []Server) error {
 		}
 		done++
 	}
-	ui.Println(ui.Label(fmt.Sprintf("замер %d из %d", done, len(targets))) + ui.Dim("  журналы в "+stats.Dir()))
+	ui.Println(ui.Label(fmt.Sprintf("замер %d из %d", done, len(states))) + ui.Dim("  журналы в "+stats.Dir()))
 	if len(errs) > 0 {
 		return ui.Errorf("%s", strings.Join(errs, "; "))
 	}

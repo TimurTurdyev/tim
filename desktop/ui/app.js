@@ -212,13 +212,13 @@ function section() {
   }
   if (at === "logins") {
     const l = data.logins?.find((x) => x.alias === id);
-    return { note: "", cols: data.logins?.length ? "<i></i><span>вход</span><span>пользователь</span><span>опрос в tim</span>" : "", empty: data.loginsError ? "~/.ssh/config не прочитан" : data.loginsKnown ? "В ~/.ssh/config нет записей Host" : "Читаю ~/.ssh/config...",
+    return { note: "", cols: data.logins?.length ? "<i></i><span>вход</span><span>пользователь</span><span>опрос в tim</span>" : "", empty: data.loginsError ? "Входы не прочитаны" : data.loginsKnown ? "В ~/.ssh/config нет записей Host" : "Читаю ~/.ssh/config...",
       card: l ? views.loginCard(l, data.logins ?? []) : "", hint: "Выбери вход слева", foot: "~/.ssh/config", error: data.loginsError };
   }
   const s = servers.find((x) => x.name === id), off = !servers.length && data.logins?.some((l) => l.off);
   const fine = servers.length ? `${[`в порядке ${servers.filter((x) => x.group === 2).length} из ${servers.length}`, ...views.serverGaps(servers)].join(", ")}; ` : "";
   return { note: "", tool: `<button data-go="logins">${icon("lock")}Входы SSH</button>`, cols: "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>",
-    empty: off ? "Все входы отключены. Вернуть - Входы SSH" : data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: s ? views.serverCard(s, data.logins, "", note("servers", s.name)) : "", hint: "Выбери сервер слева", foot: fine + state(servers, "нажми, чтобы опросить") };
+    empty: data.loginsError ? `Опрос остановлен: ${data.loginsError}` : off ? "Все входы отключены. Вернуть - Входы SSH" : data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: s ? views.serverCard(s, data.logins, "", note("servers", s.name)) : "", hint: "Выбери сервер слева", foot: fine + state(servers, "нажми, чтобы опросить") };
 }
 
 function drawList() {

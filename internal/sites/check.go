@@ -54,7 +54,13 @@ func check(env *app.Env, args []string, o checkOptions) error {
 	}
 	hosts := siteHosts(env.Cfg, args)
 	var aliases []string
+	var blind error // список отключенных входов не читается, серверы не проверены
 	if o.servers {
+		if blind = servers.OffError(); blind != nil && len(hosts) == 0 && !o.notify {
+			return blind
+		} else if blind != nil {
+			ui.Aside(ui.Warn, blind.Error())
+		}
 		for _, t := range servers.Targets(env, nil) {
 			aliases = append(aliases, t.Alias)
 		}
@@ -63,7 +69,7 @@ func check(env *app.Env, args []string, o checkOptions) error {
 	if off {
 		ui.Aside(ui.Dim, "серверы пропущены: все входы отключены, вернуть - tim servers logins on <алиас>")
 	}
-	if len(hosts) == 0 && len(aliases) == 0 && !off {
+	if len(hosts) == 0 && len(aliases) == 0 && !off && blind == nil {
 		return ui.Errorf("проверять нечего: сайтов нет - добавь их в конфиг: sites = [\"example.com\"]; серверы - tim check --servers")
 	}
 	rows := checkRows(hosts, aliases)
@@ -77,7 +83,7 @@ func check(env *app.Env, args []string, o checkOptions) error {
 	}
 	printCheck(rows)
 	if o.notify {
-		notifyRound(env.Cfg, rows, domains, aliases)
+		notifyRound(env.Cfg, rows, domains, aliases, blind)
 	}
 	ok, warn, bad := health.Counts(rows)
 	ui.Println(ui.Dim(fmt.Sprintf("всего %d: ок %d, внимание %d", len(rows), ok, warn)))
@@ -90,7 +96,7 @@ func check(env *app.Env, args []string, o checkOptions) error {
 	if bad > 0 {
 		return ui.Verdictf("требуют внимания: %d из %d", bad, len(rows))
 	}
-	return nil
+	return blind
 }
 
 // siteHosts: сайты обхода - аргументы как есть или список из конфига; локальные имена не проверяются.
@@ -113,7 +119,14 @@ func siteHosts(cfg *config.Config, args []string) []string {
 func checkRows(hosts, aliases []string) []health.Row {
 	var shared DomainChecks
 	rows := par.Map(hosts, par.Limit, func(h string) health.Row { return SiteRow(h, &shared) })
-	rows = append(rows, par.Map(aliases, 6, ServerRow)...)
+	for _, r := range par.Map(aliases, 6, func(a string) []health.Row {
+		if servers.Off(a) { // отключили, пока шла очередь
+			return nil
+		}
+		return []health.Row{ServerRow(a)}
+	}) {
+		rows = append(rows, r...)
+	}
 	health.Sort(rows)
 	health.SaveRows(rows)
 	return rows

@@ -165,7 +165,11 @@ func (h *Home) pages(s *machineState) tui.HomeMachine {
 		},
 		Empty: map[string]string{"": nowEmpty(web, srv),
 			secServers: "серверов нет: tim берет их из ~/.ssh/config", secSites: "сайтов нет: их список - sites в конфиге"}}
-	if servers.AllOff() {
+	if err := servers.OffError(); err != nil {
+		off := "серверы не опрашиваются: список отключенных не читается"
+		out.Notes[""], out.Notes[secServers] = knownNote("сайты", web, true)+" \u00b7 "+off, off
+		out.Empty[secServers] = err.Error()
+	} else if servers.AllOff() {
 		off := "серверы отключены в tim"
 		out.Notes[""], out.Notes[secServers] = knownNote("сайты", web, true)+" \u00b7 "+off, off
 		out.Empty[secServers] = off + ": вернуть - tim servers logins"

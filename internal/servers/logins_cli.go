@@ -71,6 +71,10 @@ func switchLogins(aliases []string, off bool) error {
 		if err := SetOff(a, off); err != nil {
 			return err
 		}
+		if runner.DryRun {
+			ui.Println(ui.Dim("dry-run: " + a + map[bool]string{true: " был бы отключен в tim", false: " вернулся бы в опрос"}[off] + ", ничего не записано"))
+			continue
+		}
 		if off {
 			ui.Println(ui.Label(a) + " отключен в tim, ~/.ssh/config не тронут; " + restOf(a))
 		} else {

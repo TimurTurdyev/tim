@@ -9,6 +9,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/config"
+	"github.com/TimurTurdyev/tim/internal/sshconf"
 )
 
 // fakeSSH (вместо $HOME в него вписан подставной дом) отвечает на -G из подставного конфига, отказывает входу из файла down и записывает каждый заход.
@@ -100,6 +101,47 @@ func TestTargetsRespectOff(t *testing.T) {
 	}
 }
 
+// Битый список отключенных не должен вернуть их в опрос, и tim не вправе его затереть.
+func TestBrokenOffList(t *testing.T) {
+	home := fakeHome(t, twoLogins)
+	env := &app.Env{Cfg: &config.Config{}}
+	if err := SetOff("shop-root", true); err != nil {
+		t.Fatal(err)
+	}
+	conf, _ := os.ReadFile(filepath.Join(home, ".ssh/config"))
+	for _, bad := range []string{`["shop-root"`, "", "null", `{"shop-root":true}`} {
+		if err := os.WriteFile(offPath(), []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := names(Targets(env, nil)); got != "" || AllOff() || !Off("shop-root") {
+			t.Errorf("%q: опрос %q, AllOff %v", bad, got, AllOff())
+		}
+		if got := names(Targets(env, []string{"shop-root"})); got != "shop-root" {
+			t.Errorf("%q: названный прямо: %q", bad, got)
+		}
+		_, listErr := Logins()
+		plan, _ := sshconf.Remove("shop")
+		_, dropErr := RemoveLogin("shop", plan.Code)
+		for what, err := range map[string]error{"список": listErr, "отключение": SetOff("mail", true), "возврат": SetOff("shop-root", false), "удаление": dropErr} {
+			if err == nil {
+				t.Errorf("%q: %s прошло молча", bad, what)
+			}
+		}
+		if data, _ := os.ReadFile(offPath()); string(data) != bad {
+			t.Errorf("список затерт: %q вместо %q", data, bad)
+		}
+		if data, _ := os.ReadFile(filepath.Join(home, ".ssh/config")); string(data) != string(conf) {
+			t.Errorf("%q: запись убрана без отметки", bad)
+		}
+	}
+	if err := os.Remove(offPath()); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(Targets(env, nil)); got != "mail shop-root" {
+		t.Errorf("без файла: %q", got)
+	}
+}
+
 // Ответ root не должен показаться ответом deploy: ни после отказа, ни после смены User под тем же именем.
 func TestAnswersBelongToLogin(t *testing.T) {
 	home := fakeHome(t, twoLogins)
@@ -163,5 +205,74 @@ func TestEditorArgs(t *testing.T) {
 	}
 	if got := EditorArgs("vim", 7, false); slices.Contains(got, "vim") {
 		t.Errorf("без терминала: %q", got)
+	}
+}
+
+// Список читается без ssh: ssh -G выполнил бы Match exec. После опроса он показывает то, что ответил ssh.
+func TestListWithoutSSH(t *testing.T) {
+	home := fakeHome(t, "Host in\nInclude more\nHost shop\nHostName Shop.invalid\nUser deploy\nHost shop-root\nHostName shop.invalid\nUser root\n")
+	real, trap := filepath.Join(home, "bin/ssh"), filepath.Join(home, "ran")
+	script, _ := os.ReadFile(real)
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func() string {
+		t.Helper()
+		write(real, "#!/bin/sh\ntouch "+trap+"\n")
+		defer write(real, string(script))
+		var out []string
+		for _, l := range List() {
+			_, _, _ = l.Last()
+			l.News()
+			out = append(out, l.Alias+"="+l.Login)
+		}
+		if _, err := os.Stat(trap); err == nil {
+			t.Fatal("список запустил ssh")
+		}
+		return strings.Join(out, " ")
+	}
+	if got := list(); got != "in= shop-root=root@shop.invalid:22" {
+		t.Errorf("до опроса: %q", got)
+	}
+	resolve("shop-root")
+	write(filepath.Join(home, ".ssh/config"), "Host shop-root\nHostName shop.invalid\nUser admin\n")
+	if got := list(); got != "shop-root=admin@shop.invalid:22" {
+		t.Errorf("после правки: %q", got)
+	}
+}
+
+// Отключенный во время обхода вход не опрашивается, названный прямо - опрашивается.
+func TestCollectSkipsOff(t *testing.T) {
+	fakeHome(t, twoLogins)
+	targets := []Server{{"mail"}, {"shop-root"}}
+	if err := SetOff("shop-root", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := collectAll(targets, false); len(got) != 1 || got[0].Target != "mail" {
+		t.Errorf("обход: %+v", got)
+	}
+	if got := collectAll(targets, true); len(got) != 2 {
+		t.Errorf("названные: %+v", got)
+	}
+}
+
+func TestStampSeesSameSizeAndTime(t *testing.T) {
+	home := fakeHome(t, twoLogins)
+	conf, before := filepath.Join(home, ".ssh/config"), LoginsStamp()
+	st, err := os.Stat(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(conf, []byte(strings.Replace(twoLogins, "User root", "User demo", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(conf, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if LoginsStamp() == before {
+		t.Error("подмена с тем же размером и временем не видна")
 	}
 }

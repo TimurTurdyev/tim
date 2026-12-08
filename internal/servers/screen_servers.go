@@ -29,7 +29,7 @@ func ServersScreen(env *app.Env, named []string) tui.Screen {
 			}
 			return "tim server " + row.ID
 		},
-		Load:  func(bool) tui.BoardData { return serversData(Targets(env, named)) },
+		Load:  func(bool) tui.BoardData { return serversData(listed(env, named)) },
 		Enter: func(*tui.BoardRow) string { return "состояние по ssh, tim остаётся" },
 		Actions: []tui.BoardAction{
 			{Key: "enter", Label: "состояние", Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: Screen(env, row.ID)} }},
@@ -46,6 +46,9 @@ func ServersScreen(env *app.Env, named []string) tui.Screen {
 				if row == nil {
 					return "", nil
 				}
+				if err := OffError(); err != nil && len(named) == 0 {
+					return "", err
+				}
 				if len(named) == 0 && !slices.Contains(Targets(env, nil), Server{Alias: row.ID}) {
 					return row.ID + " больше не опрашивается, список обновлен", nil
 				}
@@ -59,7 +62,19 @@ func ServersScreen(env *app.Env, named []string) tui.Screen {
 	})
 }
 
-func serversData(targets []Server) tui.BoardData {
+// listed: названные прямо спрашивают у ssh, остальные - из конфига.
+func listed(env *app.Env, named []string) []Listed {
+	if len(named) == 0 {
+		return List()
+	}
+	var out []Listed
+	for _, t := range Targets(env, named) {
+		out = append(out, Listed{Server: t, Login: LoginOf(t.Alias), key: hostKey(t.Alias)})
+	}
+	return out
+}
+
+func serversData(targets []Listed) tui.BoardData {
 	nameW := len("СЕРВЕР")
 	for _, t := range targets {
 		nameW = max(nameW, ui.Width(t.Alias))
@@ -67,16 +82,20 @@ func serversData(targets []Server) tui.BoardData {
 	nameW += 2
 	d := tui.BoardData{Columns: ui.Pad("СЕРВЕР", nameW) + ui.Pad("ОС", 20) + ui.Pad("РАБОТАЕТ", 10) + "НАХОДКИ"}
 	d.Empty = "Серверов нет: tim берет их из ~/.ssh/config - добавь туда Host с адресом сервера"
+	if err := OffError(); err != nil && len(targets) == 0 {
+		d.Status, d.Empty = "✕ опрос остановлен", err.Error()
+		return d
+	}
 	if AllOff() {
 		d.Empty = "Все входы отключены. K - входы SSH, space вернет вход в опрос"
 	}
 	var oldest time.Time
 	for _, t := range targets {
-		s, at, ok := saved(t.Alias)
+		s, at, ok := t.Last()
 		if ok && (oldest.IsZero() || at.Before(oldest)) {
 			oldest = at
 		}
-		d.Rows = append(d.Rows, serverRow(t, s, at, ok, nameW))
+		d.Rows = append(d.Rows, serverRow(t.Server, s, at, ok, nameW))
 	}
 	d.Status = ui.Count(len(targets), "сервер", "сервера", "серверов")
 	if !oldest.IsZero() {

@@ -1,6 +1,7 @@
 package sshconf
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/user"
@@ -51,6 +52,15 @@ func (e Entry) Address() string {
 
 // Path: основной файл настроек ssh.
 func Path() string { return filepath.Join(paths.Home(), ".ssh", "config") }
+
+// Mark: отпечаток содержимого, пусто - файла нет или он не читается.
+func Mark() string {
+	f, err := read()
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(f.data))
+}
 
 // Aliases: имена без масок по порядку, без повторов.
 func Aliases() []string {

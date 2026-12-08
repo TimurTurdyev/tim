@@ -7,7 +7,6 @@ import (
 	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/paths"
 	"github.com/TimurTurdyev/tim/internal/runner"
-	"github.com/TimurTurdyev/tim/internal/sshx"
 )
 
 // Кэш состояния серверов: список Серверов и ВНИМАНИЕ на главном открываются из него, не заходя
@@ -24,11 +23,11 @@ type kept[T any] struct {
 
 // LoginOf: чей ответ придет под этим именем.
 func LoginOf(alias string) string {
-	t := sshx.Resolve(alias)
+	t := resolve(alias)
 	if t.Host == "" {
 		return alias
 	}
-	return t.User + "@" + t.Host + ":" + t.Port
+	return loginAt(t)
 }
 
 func keep[T any](dir, login string, v T, at time.Time) {

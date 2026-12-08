@@ -79,10 +79,12 @@ func RoundLines(alias string) []string {
 }
 
 // pendingWords: что нового на сервере словами - для главного экрана и уведомления.
-func pendingWords(alias string) []string {
+func pendingWords(alias string) []string { return newsWords(unexplained(alias)) }
+
+func newsWords(items []baseline.Item) []string {
 	var news []string
 	// Новое, которое объясняет обход (пользователь панели под сайт), бедой не считается.
-	for _, it := range unexplained(alias) {
+	for _, it := range items {
 		if w := newPhrase(it); !slices.Contains(news, w) {
 			news = append(news, w)
 		}

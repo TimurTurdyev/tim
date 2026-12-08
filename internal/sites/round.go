@@ -89,8 +89,11 @@ func mark(l level.Level) string {
 }
 
 // notifyRound: только то, о чём ещё не писали; написанное, которое ушло, забывается - вернётся, напишем снова.
-func notifyRound(cfg *config.Config, rows []health.Row, domains, aliases []string) {
+func notifyRound(cfg *config.Config, rows []health.Row, domains, aliases []string, blind error) {
 	all := roundAlerts(rows, domains, aliases)
+	if blind != nil {
+		all = append([]alert{{"blind", mark(level.Bad) + " серверы не проверены: " + blind.Error()}}, all...)
+	}
 	path := cache.Path(paths.State("notified"), "round")
 	sent, _ := cache.Load[[]string](path)
 	var fresh []string

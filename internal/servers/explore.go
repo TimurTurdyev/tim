@@ -59,12 +59,19 @@ func explained(target string, it baseline.Item) string {
 	if it.Kind != "user" {
 		return ""
 	}
-	e, _, ok := machineExplore(target)
+	return explainedOn(hostKey(target), it)
+}
+
+func explainedOn(key string, it baseline.Item) string {
+	if it.Kind != "user" {
+		return ""
+	}
+	e, ok := cache.Load[srvinfo.Explore](cache.Path(paths.State("servers-explore"), key))
 	if !ok {
 		return ""
 	}
 	name, _, _ := strings.Cut(it.Key, " ")
-	for _, a := range e.Accounts {
+	for _, a := range e.Value.Accounts {
 		if a.Name != name || a.By == "" || a.UID == 0 {
 			continue
 		}
@@ -77,12 +84,4 @@ func explained(target string, it baseline.Item) string {
 }
 
 // unexplained: новое, которое обход не объяснил, - только оно бедой.
-func unexplained(target string) []baseline.Item {
-	var out []baseline.Item
-	for _, it := range baseline.Pending(object(target)) {
-		if explained(target, it) == "" {
-			out = append(out, it)
-		}
-	}
-	return out
-}
+func unexplained(target string) []baseline.Item { return unexplainedOn(hostKey(target)) }
