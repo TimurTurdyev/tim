@@ -53,10 +53,10 @@ type cover struct {
 func redactText(ctx context.Context, q Request) (Result, error) {
 	s := q.Text
 	var list []cover
-	kept := 0
+	var kept []string
 	for kind, k := range coverKinds {
 		if q.on(k.opt) {
-			kept++
+			kept = append(kept, strings.Replace(strings.ToLower(k.title), "ip-", "IP-", 1))
 			continue
 		}
 		var found []cover
@@ -73,7 +73,7 @@ func redactText(ctx context.Context, q Request) (Result, error) {
 			return Result{}, stopped(ctx)
 		}
 	}
-	if kept == len(coverKinds) {
+	if len(kept) == len(coverKinds) {
 		return Result{}, errors.New("выбери, что скрывать")
 	}
 	next := make([]int, len(coverKinds)) // метки, которые уже есть в тексте, заново не выдаются
@@ -120,6 +120,9 @@ func redactText(ctx context.Context, q Request) (Result, error) {
 		r.Notes = append(r.Notes, note("warn", "Ничего не найдено. Это не значит, что скрывать нечего: просмотри текст сам"))
 	} else {
 		r.Notes = append(r.Notes, note("warn", "Просмотри результат перед отправкой: секрет без имени или в незнакомом виде программа не узнает"))
+	}
+	if len(kept) > 0 {
+		r.Notes = append(r.Notes, note("warn", "Не проверялись и остались как есть: %s", strings.Join(kept, ", ")))
 	}
 	return r, nil
 }

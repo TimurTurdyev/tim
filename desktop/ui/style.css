@@ -151,8 +151,12 @@ input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--accent); m
 .res mark.even { background: light-dark(#a9d8f5, #1f5878); } .res mark.hollow { display: inline-block; width: 4px; height: 14px; margin: 0 1px; vertical-align: -2px; border-radius: 1px; background: light-dark(#c2410c, #ff9b5e); }
 .res mark.break::before, .hits td.break::before { content: "\21B5"; } .hits td:empty::before { content: "пусто"; color: var(--dim); font-style: italic; } .hits td.blank { white-space: pre; } .hits td.blank::before { content: "пробелы "; color: var(--dim); font-style: italic; } .knobs p { flex-basis: 100%; }
 .res.found { max-height: 45%; overflow-y: auto; } .make .res { font-size: 14px !important; line-height: 26px !important; }
+.work.listed { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); } .listed .res { font-size: 12px !important; line-height: 18px !important; } .listed .cap button { margin: 0; }
+#t-rows { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0 12px 12px 16px; list-style: none; } #t-rows li { display: flex; align-items: center; gap: 8px; min-height: 36px; } #t-rows .n { width: 18px; flex: none; text-align: right; font-variant-numeric: tabular-nums; } #t-rows [data-cell=name] { flex: 1; min-width: 0; } #t-rows select { width: 112px; flex: none; } .acts { display: flex; flex: none; } .acts button { margin: 0; padding: 0 5px; } .acts button:disabled { opacity: .3; }
+.quick .work.listed { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 button.only { padding: 0 6px; flex: none; } .out { container-type: size; } .cap button { flex: none; }
 @container (max-width: 520px) { .cap .lbl { display: none; } .cap button:has(.lbl) { padding: 0 6px; } .cap h2:has(~ #t-in) { display: none; } .cap #t-in { width: 64px; } }
+@container (max-width: 440px) { .listed .cap h2, .listed #t-in, .listed #t-hits { display: none; } }
 
 /* Настройка быстрого окна и само окно: слева вверху кнопки системы */
 .t-key { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; } .t-key:empty { display: none; } .t-key .grow { flex: 1; } .t-key button { flex: none; } .t-key select { width: 76px; flex: none; }

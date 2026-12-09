@@ -8,7 +8,7 @@ EXPECT = {
     "json": '"id": 90071992547409931', "sql": "LEFT JOIN customers", "xml": "<customer>Анна</customer>", "time": "2026-12-23T", "cron": "по будням", "table": "Чай, зеленый",
     "yaml": "total: 4310.50", "number": "3735928559", "diff": "store: redis", "lists": "vera@example.com", "text": "Символов", "escape": "C:\\\\temp\\nСказал", "markdown": "Выпуск 2.4",
     "base64": "0J/RgNC40LLQtdGCLCDQvNC40YA=", "b64image": "data:image/png;base64,iVBOR", "jwt": "Подпись верна", "url": "чай", "html": "&lt;a href=", "gzip": "H4sI", "qr": "байт",
-    "cert": "shop.example.com, www.example.com", "hash": "5d41402abc4b2a76b9719d911017c592", "password": "Стойкость", "uuid": "-4", "lorem": ".", "jsonpath": "Чай зеленый", "regex": "3h", "redact": "Authorization: [SECRET-1]",
+    "cert": "shop.example.com, www.example.com", "hash": "5d41402abc4b2a76b9719d911017c592", "password": "Стойкость", "uuid": "-4", "fake": "@example.com", "lorem": ".", "jsonpath": "Чай зеленый", "regex": "3h", "redact": "Authorization: [SECRET-1]",
     "xsd": "это не число", "image": "байт", "vision": "Протанопия"}
 # Плохой ввод и слова ошибки.
 WRONG = {
@@ -77,6 +77,14 @@ def run(c, home):
     print("     открыто до инструментов:", before or "ничего", flush=True)
     threading.Thread(target=watch, daemon=True).start()
 
+    # Одна часть при отладке: TIM_PART=inventing check.py --tools
+    parts = {"matches": lambda: matches(c, home, js, ok, wait, click, put, go, out), "cleaning": lambda: cleaning(c, home, js, ok, wait, click, put, go, out),
+             "inventing": lambda: inventing(c, home, js, ok, wait, click, put, go, knob, out)}
+    only = os.environ.get("TIM_PART")
+    if only:
+        (home / "Saved").mkdir()
+        return parts[only]()
+
     js("window.tim.go('now')")
     c.key("Digit6", meta=True)
     ok("в каталоге все инструменты", wait(f"document.querySelectorAll('[data-open]').length === {len(EXPECT)} && document.querySelectorAll('.t-group').length === 7"), js("text('#t-list')"))
@@ -98,8 +106,8 @@ def run(c, home):
     editor(c, js, ok, wait, click, put, go, press, out)
     files(c, home, js, ok, wait, click, put, go, out)
     leaving(c, home, js, ok, wait, click, put, go, press, out)
-    matches(c, home, js, ok, wait, click, put, go, out)
-    cleaning(c, home, js, ok, wait, click, put, go, out)
+    for part in parts.values():
+        part()
     photo(c, js, ok, wait, click, go, knob, out)
     privacy(c, home, js, ok, wait, click, put, go, knob, out, trap)
 
@@ -373,7 +381,42 @@ def cleaning(c, home, js, ok, wait, click, put, go, out):
     ok("в буфер идет только обезличенное", wait("text('#toast') === 'Скопировано'") and (home / "clipboard").read_text() == "password=[SECRET-1] from [IP-1]")
     (home / "clipboard").unlink()
     click("[data-knob=keep-ip]")
+    ok("обезличивание: сказано, что не проверялось", wait(f"{out}.includes('остались как есть: IP-адреса')"), js(out))
     ok("обезличивание: IP можно оставить", wait("text('.res') === 'password=[SECRET-1] from 192.0.2.17'"), js(out))
+
+
+def inventing(c, home, js, ok, wait, click, put, go, knob, out):
+    """Генератор: поля, порядок, форматы, целый файл."""
+    go("fake")
+    ok("строки: пример сразу", wait(f"{out}.includes('\"id\": 10,')"), js(out))
+    was = js("JSON.parse(text('.res'))[0]")
+    c.shot("fake")
+    c.shot("fake-light", light=True)
+    click("[data-t=row-down][data-i='0']")
+    ok("строки: поле переставлено, значения те же", wait("text('.res').includes('{\"name\"')") and js("document.activeElement.dataset.t + document.activeElement.dataset.i") == "row-down1" and js("JSON.parse(text('.res'))[0]") == was, js(out)[:200])
+    click("[data-t=row-drop][data-i='2']")
+    click("[data-t=row-add]")
+    ok("строки: одно поле убрано, другое добавлено", wait("text('.res').includes('field6') && !text('.res').includes('email')"), js(out)[:300])
+    put("li:last-child [data-cell=name]", "name")
+    ok("строки: повтор имени назван", wait("text('.fault').includes('Поле 6: имя уже занято полем 1')"), js(out)[:300])
+    put("li:last-child [data-cell=name]", "a,b:id")
+    ok("строки: чужие знаки в имени не принимаются", wait("text('.fault').includes('Поле 6: в имени')"), js(out)[:300])
+    put("li:last-child [data-cell=name]", "order")
+    knob("format", "sql")
+    ok("строки: INSERT", wait("text('.res').startsWith('INSERT INTO \"users\" (\"name\", \"id\"')"), js(out)[:300])
+    (home / "save-to").write_text(str(home / "Saved"))
+    knob("rows", "10000")
+    ok("строки: на экране начало, и об этом сказано", wait(f"{out}.includes('На экране начало')", 5))
+    click("[data-t=save]")
+    ok("строки: в файле все", wait("text('#toast').startsWith('Сохранено')") and (home / "Saved/rows.sql").read_text().count("\n  (") == 10000)
+    knob("rows", "10001")
+    ok("строки: лишнее не урезается молча", wait("text('.fault').includes('от 1 до 10000')"), js(out)[:300])
+    knob("rows", "10")
+    c.tool("window_control", action="set_size", width=980, height=560)
+    time.sleep(.3)
+    ok("строки: 980x560 без прокрутки вбок", js("document.documentElement.scrollWidth <= innerWidth && $('#t-rows').scrollWidth <= $('#t-rows').clientWidth && [...document.querySelectorAll('#t-cap > button')].every(b => b.getBoundingClientRect().right <= innerWidth)") is True)
+    c.shot("fake-980")
+    c.tool("window_control", action="set_size", width=1080, height=680)
 
 
 def photo(c, js, ok, wait, click, go, knob, out):

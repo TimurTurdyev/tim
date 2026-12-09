@@ -73,6 +73,13 @@ var toolSpecs = map[string]toolSpec{
 		example: "tim tool uuid -7 -n 3"},
 	"lorem": {flags: []toolFlag{{name: "lang", opt: "lang", usage: "язык", of: []string{"ru", "la"}}, {name: "of", opt: "of", usage: "что", of: []string{"paragraphs=p", "sentences=s", "words=w"}}, {name: "count", short: "n", opt: "n", usage: "сколько", num: 3, min: 1, max: 200}},
 		example: "tim tool lorem --of words -n 20"},
+	"fake": {exact: true, flags: []toolFlag{{name: "fields", opt: "fields", usage: "поля по порядку, \"имя:вид, имя:вид\""}, {name: "rows", short: "n", opt: "rows", usage: "сколько строк", num: 10, min: 1, max: 10000},
+		{name: "seed", opt: "seed", usage: "одинаковый seed дает те же строки", num: 1, min: 0, max: 1<<31 - 1}, {name: "format", opt: "format", usage: "формат", of: []string{"json", "csv", "sql"}},
+		{name: "table", opt: "table", usage: "таблица для --format sql, без него users"}, {name: "dialect", opt: "dialect", usage: "кавычки у имен для --format sql", of: []string{"postgres", "mysql"}}},
+		long: `Виды полей: id (номер строки), name, email (только на example.com), date (2020-2025), number (1-10000), bool, uuid.
+Полей до 32, имена из букв, цифр и _. Порядок полей и число строк на сами значения не влияют.
+INSERT только печатается, ни к какой базе tim не подключается. В одном INSERT до 500 строк.`,
+		example: "tim tool fake --fields 'id:id, name:name, email:email' -n 100 --seed 7 --out users.json\ntim tool fake --format sql --table users --dialect mysql"},
 
 	"jsonpath": {expr: true, flags: []toolFlag{indentFlag},
 		long: `Ответ - всегда массив совпадений: [] - ничего, [одно] - одно. Чтобы взять элементы вложенного массива, а не

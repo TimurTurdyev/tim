@@ -2,13 +2,14 @@
 import * as album from "./album.js";
 import * as hotkey from "./hotkey.js";
 import { bytes, count, esc, icon } from "./html.js";
+import * as rows from "./rows.js";
 import { fits, groups, guess, tools } from "./toolspec.js";
 import { outcome, paintWarn } from "./toolview.js";
 
 /** @import { Tool, Knob } from "./toolspec.js" */
 /** @import { ToolResult } from "./types.js" */
 /** Что разделу нужно от окна. @typedef {{ alone?: boolean, open: (id: string) => void, home: () => void, ask: (title: string, text: string, yes: string, run: () => void) => void, toast: (text: string) => void }} Host */
-/** Открытый инструмент: после ухода или очистки он заменяется новым, и запоздалый ответ узнает об этом. @typedef {{ tool: Tool, opts: Record<string, string>, file: File | null, busy: string, again: boolean, result: ToolResult | null, urls: string[], took: number, chosen?: boolean }} Open */
+/** Открытый инструмент: после ухода или очистки он заменяется новым, и запоздалый ответ узнает об этом. @typedef {{ tool: Tool, opts: Record<string, string>, file: File | null, busy: string, again: boolean, result: ToolResult | null, urls: string[], took: number, chosen?: boolean, rows: import("./rows.js").Row[] }} Open */
 
 const wait = 200;
 /** @type {Host} */
@@ -150,7 +151,7 @@ const start = (tool) => Object.fromEntries(tool.knobs.map((k) => [k.id, k.def ??
 /** @param {Tool} tool */
 function mount(tool) {
   if (!root) return;
-  open = { tool, opts: start(tool), file: null, busy: "", again: false, result: null, urls: [], took: 0 };
+  open = { tool, opts: start(tool), file: null, busy: "", again: false, result: null, urls: [], took: 0, rows: tool.rows?.start() ?? [] };
   /** @param {string} id @param {string} title @param {string} hold @param {boolean} [line] */
   const box = (id, title, hold, line) => `<div class="pane ${line ? "line" : ""}" id="${id}-pane"><div class="cap"><h2>${title}</h2><span class="grow"></span>${id === "t-text" && tool.file ? '<button class="quiet" data-t="pick">Выбрать файл</button>' : ""}${id === "t-more" && tool.secret ? peek : ""}</div>${line
     ? `<input id="${id}" class="mono" placeholder="${esc(hold)}" aria-label="${title}" spellcheck="false" autocomplete="off" autocapitalize="off">`
@@ -158,9 +159,10 @@ function mount(tool) {
   const second = tool.more ? box("t-more", tool.more, tool.moreHold ?? "", tool.line) : "", first = tool.input ? box("t-text", tool.input, tool.hold ?? "") : "";
   root.innerHTML = `<header><button class="back" data-t="home" title="Все инструменты" aria-label="Все инструменты">${icon("back")}<span class="lbl">Инструменты</span></button><h1 class="cut">${esc(tool.title)}</h1><span class="grow dim cut">${esc(tool.hint)}</span>${tool.view === "make" ? "" : '<button data-t="sample">Пример</button><button data-t="wipe">Очистить</button>'}</header>
     ${tool.knobs.length ? `<div class="knobs">${tool.knobs.map(knob).join("")}${tool.about ? `<p class="dim small">${esc(tool.about)}</p>` : ""}</div>` : ""}
-    <div ${tool.file ? `data-file-drop-target="${tool.id}"` : ""} class="work ${tool.view} ${tool.line ? "lined" : ""}">${tool.input ? `<div class="ins">${tool.line ? second + first : first + second}</div>` : ""}<div class="pane out"><div class="cap" id="t-cap"></div><div id="t-out"></div></div></div>
+    <div ${tool.file ? `data-file-drop-target="${tool.id}"` : ""} class="work ${tool.view} ${tool.line ? "lined" : ""} ${tool.rows ? "listed" : ""}">${tool.rows ? `<div class="ins">${tool.input ? first : ""}<div class="pane"><div class="cap"><h2>${tool.rows.title}</h2><span class="grow"></span><button class="quiet" data-t="row-add">${tool.rows.add}</button></div><ol id="t-rows"></ol></div></div>` : tool.input ? `<div class="ins">${tool.line ? second + first : first + second}</div>` : ""}<div class="pane out"><div class="cap" id="t-cap"></div><div id="t-out"></div></div></div>
     <footer>${promise("Данные сотрутся при закрытии")}<span class="grow"></span><span id="t-state"></span></footer>${tool.file ? `<input type="file" id="t-file" accept="${tool.file}" hidden>` : ""}`;
   adapt();
+  lines();
   const got = pending, input = field("#t-text");
   pending = null;
   if (got && input) input.value = got.text;
@@ -169,6 +171,25 @@ function mount(tool) {
   input?.focus();
   input?.setSelectionRange(0, 0);
   if (many()) queue();
+  run(0);
+}
+
+/** Строки списка: после перестановки фокус остается на той же строке. @param {number} [at] @param {string} [what] */
+function lines(at, what) {
+  const box = $("#t-rows"), of = open?.tool.rows;
+  if (!box || !of || !open) return;
+  box.innerHTML = rows.draw(of, open.rows);
+  $("[data-t=row-add]")?.toggleAttribute("disabled", open.rows.length >= of.most);
+  if (at === undefined) return;
+  const li = box.children[at], same = li?.querySelector(`[data-t="${what}"]:not([disabled])`) ?? li?.querySelector("input, select, button:not([disabled])");
+  if (same instanceof HTMLElement) same.focus();
+}
+
+/** @param {string} what @param {HTMLElement} [el] */
+function reorder(what, el) {
+  const of = open?.tool.rows, to = of && open ? rows.change(of, open.rows, what, Number(el?.dataset.i ?? -1)) : -1;
+  if (to < 0) return;
+  lines(to, what);
   run(0);
 }
 
@@ -274,7 +295,7 @@ async function work() {
   let r;
   try {
     const file = withFile ? new Uint8Array(await withFile.arrayBuffer()) : undefined;
-    r = open === now ? await send("/api/tool", { id, tool: tool.id, text: withFile ? "" : text(), more: more(), opt: now.opts, name: withFile ? withFile.name : "" }, file) : {};
+    r = open === now ? await send("/api/tool", { id, tool: tool.id, text: withFile ? "" : text(), more: more(), opt: { ...now.opts, ...tool.rows?.opts(now.rows) }, name: withFile ? withFile.name : "" }, file) : {};
   } catch {
     r = { fault: { text: "файл не прочитан или данные не поместились", offset: -1 } };
   }
@@ -468,7 +489,11 @@ const does = {
   pick: () => $("#t-file")?.click(),
   unpick: () => { if (open) open.file = null; adapt(); run(0); },
   stop: () => open?.busy && halt(open.busy),
-  again: () => run(0),
+  again: () => { if (open?.tool.id === "fake") set("seed", String((Number(open.opts.seed) + 1) % 2 ** 31)); run(0); },
+  "row-add": () => reorder("row-add"),
+  "row-up": (el) => reorder("row-up", el),
+  "row-down": (el) => reorder("row-down", el),
+  "row-drop": (el) => reorder("row-drop", el),
   copy: () => copy(open?.result?.text ?? ""),
   value: (el) => copy(el.dataset.value ?? ""),
   save,
@@ -541,6 +566,8 @@ export function listen(main) {
       if (own) { field("[data-knob=side]")?.focus(); return; }
       return many() && album.on() ? album.tuned() : run(0);
     }
+    const row = el.dataset.cell && open.rows[Number(el.closest("li")?.dataset.i)];
+    if (row) row[el.dataset.cell ?? ""] = el.value;
     if (el.dataset.knob) {
       if (el.dataset.knob === "to") open.chosen = true;
       open.opts[el.dataset.knob] = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked !== !!open.tool.knobs.find((k) => k.id === el.dataset.knob)?.flip ? "on" : "" : el.value;

@@ -44,6 +44,7 @@ var Catalog = []Entry{
 	{ID: "password", Group: 4, Title: "Пароли", Hint: "случайные и из слогов", Words: "pass пароль generator", None: true},
 	{ID: "uuid", Group: 4, Title: "UUID", Hint: "версии 4 и 7", Words: "guid идентификатор", None: true},
 	{ID: "lorem", Group: 4, Title: "Текст-заполнитель", Hint: "абзацы, слова", Words: "lorem ipsum рыба", None: true},
+	{ID: "fake", Group: 4, Title: "Вымышленные строки", Hint: "JSON, CSV, INSERT", Words: "тестовые данные генератор fake mock seed faker sql таблица фикстуры", None: true},
 
 	{ID: "jsonpath", Group: 5, Title: "JSONPath", Hint: "выбрать данные из JSON", Words: "json path выборка query jq", Sample: Request{Text: order, More: "$.order.items[*].name"}},
 	{ID: "regex", Group: 5, Title: "Регулярное выражение", Hint: "совпадения и группы", Words: "regexp регулярка regex grep", Sample: Request{Text: "Заказ 17 от 2026-12-23\nЗаказ 18 от 2026-12-24", More: `(?<year>\d{4})-(\d{2})-(\d{2})`}},
