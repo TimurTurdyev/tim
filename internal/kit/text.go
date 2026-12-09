@@ -424,7 +424,7 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 		r.Facts[0].Value = "1 - только первое"
 	}
 	if hollow > 0 && !q.Whole {
-		r.Notes = append(r.Notes, note("info", "Пустых совпадений: %d. Выражение подошло в этом месте, не взяв ни одного символа, и это тоже совпадение", hollow))
+		r.Notes = append(r.Notes, note("info", "Пустых совпадений: %d. Вертикальная метка показывает позицию без символа", hollow))
 	}
 	r.Table = t
 	t.All = len(t.Rows)
