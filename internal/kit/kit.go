@@ -26,7 +26,7 @@ const (
 var tools = map[string]func(context.Context, Request) (Result, error){
 	"json": formatJSON, "sql": formatSQL, "xml": formatXML,
 	"time": explainTime, "cron": explainCron, "table": tableJSON, "yaml": jsonYAML, "number": convertNumber,
-	"diff": compareTexts, "lists": compareLists, "text": changeText, "escape": escapeText, "markdown": markdown,
+	"diff": compareTexts, "lists": compareLists, "text": changeText, "redact": redactText, "escape": escapeText, "markdown": markdown,
 	"base64": convertBase64, "b64image": convertImageText, "jwt": handleJWT, "url": handleURL, "html": convertHTML,
 	"gzip": handleGzip, "qr": handleQR, "cert": readCertificate,
 	"hash": sumHash, "password": makePasswords, "uuid": makeUUIDs, "lorem": makeText,

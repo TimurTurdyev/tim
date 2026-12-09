@@ -35,6 +35,12 @@ var toolSpecs = map[string]toolSpec{
 		long: "По одному значению в строке.", example: "tim tool lists old.txt new.txt --show second"},
 	"text": {flags: []toolFlag{{name: "do", opt: "do", usage: "что сделать; none - посчитать", of: []string{"none", "upper", "lower", "title", "sentence", "camel", "pascal", "snake", "kebab", "const", "trim", "blank", "sort", "back", "unique"}}},
 		example: "tim tool text notes.txt\ntim tool text --do unique hosts.txt"},
+	"redact": {flags: []toolFlag{{name: "keep-secrets", on: "keep-secrets=on", usage: "не трогать секреты"}, {name: "keep-mail", on: "keep-mail=on", usage: "не трогать почту"}, {name: "keep-ip", on: "keep-ip=on", usage: "не трогать IP-адреса"}},
+		long: `Вместо найденного ставятся метки [SECRET-1], [EMAIL-1], [IP-1]: одинаковые значения за один запуск получают
+одну метку, разные - разные. Скрываются заголовки Authorization и Cookie целиком, пароли, токены и ключи по имени поля
+в JSON, YAML, env, XML, адресах и флагах команд, ключи PEM, известные виды токенов.
+Полной защиты нет: секрет без имени или в незнакомом виде останется. Просмотри результат перед отправкой.`,
+		example: "tim tool redact app.log --out clean.log\nkubectl logs web | tim tool redact --keep-ip"},
 	"escape": {exact: true, flags: []toolFlag{{name: "decode", short: "d", on: "mode=off", usage: "восстановить"}, {name: "ascii", on: "ascii=on", usage: "не-ASCII как \\uXXXX"}},
 		example: "tim tool escape message.txt\ntim tool escape message.txt | tim tool escape -d"},
 	"markdown": {fixed: map[string]string{"show": "html"}, long: "Сырая разметка HTML внутри Markdown пропускается.", example: "tim tool markdown README.md --out readme.html"},
@@ -74,7 +80,7 @@ var toolSpecs = map[string]toolSpec{
 		example: "tim tool jsonpath '$.items[*].name' data.json\ntim tool jsonpath '$.items[?@.qty > 1]' data.json | tim tool table"},
 	"regex": {expr: true, flags: []toolFlag{{name: "ignore-case", short: "i", on: "i=on", usage: "без учета регистра"}, {name: "multiline", short: "m", on: "m=on", usage: "^ и $ в каждой строке"}, {name: "dotall", short: "s", on: "s=on", usage: "точка и для переноса"},
 		{name: "extended", short: "x", on: "x=on", usage: "пробелы в выражении не значат"}, {name: "first", on: "first=on", usage: "только первое совпадение"}, {name: "groups", on: "groups=on", usage: "таблица CSV: место, совпадение и группы"}},
-		long: "Ищутся все совпадения, пустые тоже: выражение подошло, не взяв ни одного символа. Без --groups они идут по одному в строке.\n\nДвижок - regexp2, его синтаксис близок к .NET. В PHP, JavaScript и Go то же выражение может сработать иначе.", example: `tim tool regex '\d{4}-\d{2}-\d{2}' app.log` + "\n" + `tim tool regex '(?<ip>\S+) - (\S+)' access.log --groups`},
+		long: "Ищутся все совпадения, пустые тоже: выражение подошло, не взяв ни одного символа. Без --groups они идут по одному в строке.\n\nДвижок - regexp2, его синтаксис близок к .NET. В PHP, JavaScript и Go то же выражение может сработать иначе.", example: `printf %s 3hello | tim tool regex '\d\D{0,1}'` + "\n" + `tim tool regex '\d{4}-\d{2}-\d{2}' app.log` + "\n" + `tim tool regex '(?<ip>\S+) - (\S+)' access.log --groups`},
 	"xsd": {flags: []toolFlag{{name: "details", on: "details=on", usage: "имена, пути и значения из документа"}},
 		long: "Документ не по схеме - код 1 и список ошибок. Без --details в нем только строка и вид ошибки. Внешние схемы не загружаются.", example: "tim tool xsd order.xml --schema order.xsd"},
 

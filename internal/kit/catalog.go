@@ -27,6 +27,7 @@ var Catalog = []Entry{
 	{ID: "lists", Group: 2, Title: "Сравнить списки", Hint: "общее и лишнее", Words: "строки пересечение дубли list", More: true,
 		Sample: Request{Text: "anna@example.com\nboris@example.com\nvera@example.com\n", More: "vera@example.com\ngleb@example.com\nanna@example.com\n"}},
 	{ID: "text", Group: 2, Title: "Текст", Hint: "подсчет, регистр, строки", Words: "символы слова регистр upper lower camel snake wc", Sample: Request{Text: "Номер заказа клиента\n\nДата   доставки\n"}},
+	{ID: "redact", Group: 2, Title: "Обезличить лог", Hint: "скрыть секреты, почту, IP", Words: "анонимизировать маскировать redact mask log журнал секреты ip email персональные", Sample: Request{Text: "2026-12-23 10:14:02 login anna@example.com from 192.0.2.17\nAuthorization: Bearer abc.def.ghi\nCookie: sid=SECRET; theme=dark\nDB_PASSWORD=\"two words\"\nconnect postgres://user:p%40ss@example.invalid/db\n{\"password\":\"abc\\\"def\",\"client\":\"2001:db8::17\"}\n2026-12-23 10:15:40 logout anna@example.com from 192.0.2.17"}},
 	{ID: "escape", Group: 2, Title: "Экранирование", Hint: "кавычки, переносы и обратно", Words: "escape unescape слеш кавычки", Sample: Request{Text: "Путь: C:\\temp\nСказал: \"привет\""}},
 	{ID: "markdown", Group: 2, Title: "Markdown", Hint: "в HTML без сырой разметки", Words: "маркдаун md html readme", Sample: Request{Text: "# Выпуск 2.4\n\n- **Инструменты** в консоли\n- [x] проверки\n"}},
 

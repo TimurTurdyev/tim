@@ -8,7 +8,7 @@ EXPECT = {
     "json": '"id": 90071992547409931', "sql": "LEFT JOIN customers", "xml": "<customer>Анна</customer>", "time": "2026-12-23T", "cron": "по будням", "table": "Чай, зеленый",
     "yaml": "total: 4310.50", "number": "3735928559", "diff": "store: redis", "lists": "vera@example.com", "text": "Символов", "escape": "C:\\\\temp\\nСказал", "markdown": "Выпуск 2.4",
     "base64": "0J/RgNC40LLQtdGCLCDQvNC40YA=", "b64image": "data:image/png;base64,iVBOR", "jwt": "Подпись верна", "url": "чай", "html": "&lt;a href=", "gzip": "H4sI", "qr": "байт",
-    "cert": "shop.example.com, www.example.com", "hash": "5d41402abc4b2a76b9719d911017c592", "password": "Стойкость", "uuid": "-4", "lorem": ".", "jsonpath": "Чай зеленый", "regex": "2026-12-23",
+    "cert": "shop.example.com, www.example.com", "hash": "5d41402abc4b2a76b9719d911017c592", "password": "Стойкость", "uuid": "-4", "lorem": ".", "jsonpath": "Чай зеленый", "regex": "3h", "redact": "Authorization: [SECRET-1]",
     "xsd": "это не число", "image": "байт", "vision": "Протанопия"}
 # Плохой ввод и слова ошибки.
 WRONG = {
@@ -79,7 +79,7 @@ def run(c, home):
 
     js("window.tim.go('now')")
     c.key("Digit6", meta=True)
-    ok("каталог из тридцати инструментов", wait("document.querySelectorAll('[data-open]').length === 30 && document.querySelectorAll('.t-group').length === 7"), js("text('#t-list')"))
+    ok("в каталоге все инструменты", wait(f"document.querySelectorAll('[data-open]').length === {len(EXPECT)} && document.querySelectorAll('.t-group').length === 7"), js("text('#t-list')"))
     for tool, want in EXPECT.items():
         go(tool)
         click("[data-t=sample]") if js("!!$('[data-t=sample]')") else None
@@ -99,6 +99,7 @@ def run(c, home):
     files(c, home, js, ok, wait, click, put, go, out)
     leaving(c, home, js, ok, wait, click, put, go, press, out)
     matches(c, home, js, ok, wait, click, put, go, out)
+    cleaning(c, home, js, ok, wait, click, put, go, out)
     photo(c, js, ok, wait, click, go, knob, out)
     privacy(c, home, js, ok, wait, click, put, go, knob, out, trap)
 
@@ -328,6 +329,9 @@ def matches(c, home, js, ok, wait, click, put, go, out):
     marks = "[...document.querySelectorAll('.found mark')].map(m => `[${m.textContent}]`).join('')"
     cells = "[...document.querySelectorAll('.hits tbody tr')].map(r => r.children[0].textContent + r.children[1].textContent).join()"
     go("regex")
+    click("[data-t=sample]")
+    ok("регулярное: в примере видно 3h", wait(f"{marks} === '[3h]' && $('#t-text').value === '3hello'"), js(out))
+    c.shot("regex-sample")
     put("#t-more", "\\D{0,1}")
     put("#t-text", "hello")
     ok("регулярное: сначала только первое", wait(f"{marks} === '[h]' && {cells} === '1h'") and js("$('[data-knob=first]').checked") is False, js(out))
@@ -353,6 +357,23 @@ def matches(c, home, js, ok, wait, click, put, go, out):
     c.shot("regex-lines")
     put("#t-more", "zzz")
     ok("регулярное: совпадений нет", wait(f"{out}.includes('Совпадений нет') && !$('mark')"), js(out))
+
+
+def cleaning(c, home, js, ok, wait, click, put, go, out):
+    """Обезличивание: счет, переключатели, в копию идет только результат."""
+    go("redact")
+    click("[data-t=sample]")
+    ok("обезличивание: счет по видам", wait(f"{out}.includes('5 замен, разных 5') && {out}.includes('2 замены, разных 1') && {out}.includes('3 замены, разных 2')"), js(out))
+    ok("обезличивание: сказано проверить самому", js(f"{out}.includes('Просмотри результат')") is True)
+    c.shot("redact")
+    c.shot("redact-light", light=True)
+    put("#t-text", f"password={MARK} from 192.0.2.17")
+    ok("обезличивание: правка меняет результат", wait("text('.res') === 'password=[SECRET-1] from [IP-1]'"), js(out))
+    click("[data-t=copy]")
+    ok("в буфер идет только обезличенное", wait("text('#toast') === 'Скопировано'") and (home / "clipboard").read_text() == "password=[SECRET-1] from [IP-1]")
+    (home / "clipboard").unlink()
+    click("[data-knob=keep-ip]")
+    ok("обезличивание: IP можно оставить", wait("text('.res') === 'password=[SECRET-1] from 192.0.2.17'"), js(out))
 
 
 def photo(c, js, ok, wait, click, go, knob, out):
@@ -405,7 +426,7 @@ def privacy(c, home, js, ok, wait, click, put, go, knob, out, trap):
         ("xsd", f'<a xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="{trap}/hint.xsd">{MARK}</a>', f'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:include schemaLocation="{trap}/inc.xsd"/><xs:import namespace="u" schemaLocation="{trap}/imp.xsd"/><xs:element name="a"/></xs:schema>'),
         ("yaml", f'{{"$ref": "{trap}/ref", "m": "{MARK}"}}', ""), ("json", f'{{"$schema": "{trap}/schema", "m": "{MARK}"}}', ""), ("url", f"{trap}/open?m={MARK}", ""), ("html", f'<img src="{trap}/h.png">{MARK}', ""),
         ("table", f'[{{"a": "=WEBSERVICE(\\"{trap}/x\\")", "m": "{MARK}"}}]', ""), ("diff", f"<img src={trap}/d>{MARK}", "b"), ("lists", MARK, MARK), ("text", MARK, ""), ("escape", MARK, ""), ("base64", MARK, ""), ("gzip", MARK, ""),
-        ("qr", f"{trap}/qr?{MARK}", ""), ("hash", MARK, ""), ("sql", f"select '{MARK}'", ""), ("regex", MARK, "M+"), ("jsonpath", f'["{MARK}"]', "$[0]"), ("cert", MARK, ""), ("time", MARK, ""), ("cron", MARK, ""), ("number", MARK, ""),
+        ("qr", f"{trap}/qr?{MARK}", ""), ("hash", MARK, ""), ("sql", f"select '{MARK}'", ""), ("regex", MARK, "M+"), ("redact", f"{trap}/r password={MARK}-1", ""), ("jsonpath", f'["{MARK}"]', "$[0]"), ("cert", MARK, ""), ("time", MARK, ""), ("cron", MARK, ""), ("number", MARK, ""),
         # Заголовок {"alg":"RS256","jku":".../jwks"}: ключ по ссылке из токена не берется.
         ("jwt", c.token({"alg": "RS256", "jku": f"{trap}/jwks", "x5u": f"{trap}/x5u"}, {"m": MARK}), "-----BEGIN PUBLIC KEY-----")):
         go(tool)
