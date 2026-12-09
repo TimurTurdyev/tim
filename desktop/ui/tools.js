@@ -141,7 +141,7 @@ function knob(k) {
   if (k.range) return `<label data-for="${k.id}"><span>${k.label}</span><input type="range" ${id} min="${k.min}" max="${k.max}" value="${was}"><output>${was}</output></label>`;
   if (k.max) return `<label data-for="${k.id}"><span>${k.label}</span><input type="number" ${id} min="${k.min}" max="${k.max}" value="${was}"></label>`;
   if (k.hold) return `<label data-for="${k.id}"><span>${k.label}</span><input type="text" ${id} ${k.secret ? 'class="veiled"' : ""} placeholder="${esc(k.hold)}" spellcheck="false" autocomplete="off">${k.secret ? peek : ""}</label>`;
-  return `<label data-for="${k.id}" class="check"><input type="checkbox" ${id} ${was === "on" ? "checked" : ""}><span>${k.label}</span></label>`;
+  return `<label data-for="${k.id}" class="check"><input type="checkbox" ${id} ${(was === "on") !== !!k.flip ? "checked" : ""}><span>${k.label}</span></label>`;
 }
 
 /** @param {Tool} tool */
@@ -157,7 +157,7 @@ function mount(tool) {
     : `<textarea id="${id}" class="mono ${id === "t-more" && tool.secret ? "veiled" : ""}" placeholder="${esc(hold)}" aria-label="${title}" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="${tool.view === "diff" ? "off" : "soft"}"></textarea>`}</div>`;
   const second = tool.more ? box("t-more", tool.more, tool.moreHold ?? "", tool.line) : "", first = tool.input ? box("t-text", tool.input, tool.hold ?? "") : "";
   root.innerHTML = `<header><button class="back" data-t="home" title="Все инструменты" aria-label="Все инструменты">${icon("back")}<span class="lbl">Инструменты</span></button><h1 class="cut">${esc(tool.title)}</h1><span class="grow dim cut">${esc(tool.hint)}</span>${tool.view === "make" ? "" : '<button data-t="sample">Пример</button><button data-t="wipe">Очистить</button>'}</header>
-    ${tool.knobs.length ? `<div class="knobs">${tool.knobs.map(knob).join("")}</div>` : ""}
+    ${tool.knobs.length ? `<div class="knobs">${tool.knobs.map(knob).join("")}${tool.about ? `<p class="dim small">${esc(tool.about)}</p>` : ""}</div>` : ""}
     <div ${tool.file ? `data-file-drop-target="${tool.id}"` : ""} class="work ${tool.view} ${tool.line ? "lined" : ""}">${tool.input ? `<div class="ins">${tool.line ? second + first : first + second}</div>` : ""}<div class="pane out"><div class="cap" id="t-cap"></div><div id="t-out"></div></div></div>
     <footer>${promise("Данные сотрутся при закрытии")}<span class="grow"></span><span id="t-state"></span></footer>${tool.file ? `<input type="file" id="t-file" accept="${tool.file}" hidden>` : ""}`;
   adapt();
@@ -241,8 +241,9 @@ function chosen() {
 function set(id, v) {
   if (!open) return;
   open.opts[id] = v;
+  const flip = !!open.tool.knobs.find((k) => k.id === id)?.flip;
   const el = /** @type {HTMLInputElement | HTMLSelectElement | null} */ ($(`[data-knob="${id}"]`));
-  if (el instanceof HTMLInputElement && el.type === "checkbox") el.checked = v === "on";
+  if (el instanceof HTMLInputElement && el.type === "checkbox") el.checked = (v === "on") !== flip;
   else if (el) el.value = v;
   adapt();
 }
@@ -542,7 +543,7 @@ export function listen(main) {
     }
     if (el.dataset.knob) {
       if (el.dataset.knob === "to") open.chosen = true;
-      open.opts[el.dataset.knob] = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked ? "on" : "" : el.value;
+      open.opts[el.dataset.knob] = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked !== !!open.tool.knobs.find((k) => k.id === el.dataset.knob)?.flip ? "on" : "" : el.value;
       if (el.nextElementSibling instanceof HTMLOutputElement) el.nextElementSibling.value = el.value;
       adapt();
       if (many() && album.on()) return album.tuned();

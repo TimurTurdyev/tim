@@ -1,11 +1,11 @@
 // Каталог раздела "Инструменты": чем инструменты отличаются друг от друга. Сами преобразования - в Go, пакет kit.
 
-/** Настройка: of - выбор, on - флажок, min и max - число, hold - строка с подсказкой. when - видна при таком значении другой настройки. */
-/** @typedef {{ id: string, label: string, of?: [string, string][], on?: boolean, min?: number, max?: number, range?: boolean, hold?: string, def?: string, when?: [string, ...string[]], secret?: boolean }} Knob */
+/** Настройка: of - выбор, on - флажок, min и max - число, hold - строка с подсказкой. flip - флажок наоборот: стоит, когда значение пустое. when - видна при таком значении другой настройки. */
+/** @typedef {{ id: string, label: string, of?: [string, string][], on?: boolean, flip?: boolean, min?: number, max?: number, range?: boolean, hold?: string, def?: string, when?: [string, ...string[]], secret?: boolean }} Knob */
 /** view: edit - ввод и результат, diff - два ввода над результатом, image - картинка, make - только результат.
- * secret - второе поле или настройка скрыты, пока их не попросят показать. more - второе поле: line - строка, иначе область. swap - значения mode туда и обратно. file - что принимает выбор файла. */
+ * secret - второе поле или настройка скрыты, пока их не попросят показать. more - второе поле: line - строка, иначе область. swap - значения mode туда и обратно. file - что принимает выбор файла. about - строка под настройками. */
 /** @typedef {{ id: string, group: number, title: string, hint: string, words: string, view: "edit" | "diff" | "image" | "make",
- *  input?: string, hold?: string, more?: string, moreHold?: string, line?: boolean, secret?: boolean, file?: string, lang?: string, knobs: Knob[],
+ *  input?: string, hold?: string, more?: string, moreHold?: string, line?: boolean, secret?: boolean, file?: string, lang?: string, about?: string, knobs: Knob[],
  *  needs?: Record<string, "text" | "file" | "both">, noMore?: string[], swap?: [string, string],
  *  sample: { text?: string, more?: string, opts?: Record<string, string>, picture?: boolean, made?: boolean } }} Tool */
 
@@ -65,7 +65,8 @@ export const tools = [
   { id: "lorem", group: 4, title: "Текст-заполнитель", hint: "Абзацы, слова", words: "lorem ipsum рыба", view: "make", knobs: [{ id: "lang", label: "Язык", of: [["ru", "Русский"], ["la", "Lorem ipsum"]] }, { id: "of", label: "Что", of: [["p", "Абзацы"], ["s", "Предложения"], ["w", "Слова"]] }, { id: "n", label: "Сколько", min: 1, max: 200, def: "3" }], sample: {} },
 
   { id: "jsonpath", group: 5, title: "JSONPath", hint: "Выбрать данные", words: "json path выборка query", view: "edit", input: "JSON", hold: "Вставь JSON", more: "Выражение", moreHold: "$.order.items[?@.qty > 1].name", line: true, lang: "json", knobs: [indent], sample: { text: order, more: "$.order.items[*].name" } },
-  { id: "regex", group: 5, title: "Регулярное выражение", hint: "Поиск", words: "regexp регулярка regex", view: "edit", input: "Текст", hold: "Где искать", more: "Выражение", moreHold: "(?<year>\\d{4})-(\\d{2})", line: true, knobs: [{ id: "i", label: "Без учета регистра" }, { id: "m", label: "^ и $ в каждой строке" }, { id: "s", label: "Точка и для переноса" }, { id: "x", label: "Пробелы не значат" }], sample: { text: "Заказ 17 от 2026-12-23\nЗаказ 18 от 2026-12-24", more: "(?<year>\\d{4})-(?<month>\\d{2})-(\\d{2})" } },
+  { id: "regex", group: 5, title: "Регулярное выражение", hint: "Поиск", words: "regexp регулярка regex", view: "edit", input: "Текст", hold: "Где искать", more: "Выражение", moreHold: "(?<year>\\d{4})-(\\d{2})", line: true, about: "Движок regexp2, синтаксис близок к .NET. В PHP, JavaScript и Go выражение может сработать иначе",
+    knobs: [{ id: "first", label: "g - все совпадения", flip: true, def: "on" }, { id: "i", label: "i - без учета регистра" }, { id: "m", label: "m - ^ и $ в каждой строке" }, { id: "s", label: "s - точка берет и перенос" }, { id: "x", label: "x - пробелы в выражении не значат" }], sample: { text: "Заказ 17 от 2026-12-23\nЗаказ 18 от 2026-12-24", more: "(?<year>\\d{4})-(?<month>\\d{2})-(\\d{2})" } },
   { id: "xsd", group: 5, title: "XML по схеме", hint: "XSD 1.0", words: "schema xsd валидация validate", view: "edit", input: "XML", hold: "Документ", more: "Схема XSD", moreHold: "Схема. Внешние схемы не загружаются", knobs: [],
     sample: { text: '<order id="17">\n  <customer>Анна</customer>\n  <total>дорого</total>\n</order>', more: '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">\n  <xs:element name="order">\n    <xs:complexType>\n      <xs:sequence>\n        <xs:element name="customer" type="xs:string"/>\n        <xs:element name="total" type="xs:decimal"/>\n      </xs:sequence>\n      <xs:attribute name="id" type="xs:integer" use="required"/>\n    </xs:complexType>\n  </xs:element>\n</xs:schema>' } },
 

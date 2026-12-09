@@ -58,6 +58,18 @@ function code(text, lang) {
 /** @param {ToolSpan[] | undefined} list */
 const spans = (list) => (list ?? []).map((s) => s.on ? el("mark", "", s.t) : document.createTextNode(s.t));
 
+const blank = /^\s+$/, line = /^\r?\n$/;
+/** Совпадения по очереди двух тонов, чтобы соседние не сливались. Значки пустых и переносов рисует CSS: в копию они не попадают. @param {ToolSpan[]} list */
+function hits(list) {
+  let n = 0;
+  return el("pre", "res sel mono", ...list.map((s) => {
+    if (!s.on) return document.createTextNode(s.t);
+    const x = el("mark", `${n++ % 2 ? "even" : "odd"}${s.t === "" ? " hollow" : line.test(s.t) ? " break" : ""}`, s.t);
+    if (s.t === "") x.title = "Пустое совпадение";
+    return x;
+  }));
+}
+
 /** @param {ToolRow[]} rows */
 function changes(rows) {
   const box = el("div", "diff sel mono");
@@ -137,7 +149,7 @@ function facts(r) {
 
 /** @param {NonNullable<ToolResult["table"]>} t */
 function table(t) {
-  const head = el("tr", "", ...t.head.map((h) => el("th", "", h))), box = el("div", "sheet sel", el("table", "", el("thead", "", head), el("tbody", "", ...(t.rows ?? []).map((r) => el("tr", "", ...r.map((c) => el("td", "", c)))))));
+  const head = el("tr", "", ...t.head.map((h) => el("th", "", h))), box = el("div", "sheet sel", el("table", "", el("thead", "", head), el("tbody", "", ...(t.rows ?? []).map((r) => el("tr", "", ...r.map((c) => el("td", line.test(c) ? "break" : blank.test(c) ? "blank" : "", c)))))));
   box.tabIndex = 0;
   if (t.all > (t.rows ?? []).length) box.append(el("p", "dim", `Показаны первые ${t.rows.length} из ${t.all}, целиком - в копии и файле`));
   return box;
@@ -171,11 +183,16 @@ export function outcome(tool, opts, r, urls) {
     return box;
   }
   for (const n of r.notes ?? []) box.append(el("div", `say ${n.level}`, el("i", "dot"), el("span", "", n.text)));
-  if (r.marks && r.table) box.append(el("pre", "res sel mono found", ...spans(r.marks)));
-  const main = r.diff ? changes(r.diff) : r.page ? foreign(r.page) : r.table ? table(r.table) : r.marks ? el("pre", "res sel mono", ...spans(r.marks)) : r.text ? code(r.text, tool.id === "jwt" && opts.mode === "make" ? "" : tool.lang) : null;
+  if (r.marks && r.table) {
+    const found = hits(r.marks);
+    found.classList.add("found");
+    box.append(found);
+  }
+  const main = r.diff ? changes(r.diff) : r.page ? foreign(r.page) : r.table ? table(r.table) : r.marks ? hits(r.marks) : r.text ? code(r.text, tool.id === "jwt" && opts.mode === "make" ? "" : tool.lang) : null;
   const pictures = r.shots?.length ? tool.id === "image" ? stage(r, urls) : tool.id === "vision" ? gallery(r, opts.kind ?? "", urls) : el("div", "single", ...r.shots.flatMap((s) => [image(s.png, s.title, urls), el("span", "dim", `${s.width} x ${s.height}${s.size ? `, ${exact(s.size)}` : ""}`)])) : null;
   if (pictures) box.append(pictures);
   if (r.facts?.length && tool.view !== "image" && tool.view !== "diff") box.append(facts(r));
+  if (main && r.marks) main.classList.add("hits");
   if (main) box.append(main);
   return box;
 }

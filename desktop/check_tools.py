@@ -98,6 +98,7 @@ def run(c, home):
     editor(c, js, ok, wait, click, put, go, press, out)
     files(c, home, js, ok, wait, click, put, go, out)
     leaving(c, home, js, ok, wait, click, put, go, press, out)
+    matches(c, home, js, ok, wait, click, put, go, out)
     photo(c, js, ok, wait, click, go, knob, out)
     privacy(c, home, js, ok, wait, click, put, go, knob, out, trap)
 
@@ -320,6 +321,38 @@ def leaving(c, home, js, ok, wait, click, put, go, press, out):
     time.sleep(.3)
     gone = js("(URL.revokeObjectURL = realFree, old.every(u => freed.includes(u)))")
     ok("превью картинок освобождены", urls == 2 and gone is True)
+
+
+def matches(c, home, js, ok, wait, click, put, go, out):
+    """Регулярное выражение: одно совпадение или все, границы соседних и пустые."""
+    marks = "[...document.querySelectorAll('.found mark')].map(m => `[${m.textContent}]`).join('')"
+    cells = "[...document.querySelectorAll('.hits tbody tr')].map(r => r.children[0].textContent + r.children[1].textContent).join()"
+    go("regex")
+    put("#t-more", "\\D{0,1}")
+    put("#t-text", "hello")
+    ok("регулярное: сначала только первое", wait(f"{marks} === '[h]' && {cells} === '1h'") and js("$('[data-knob=first]').checked") is False, js(out))
+    c.shot("regex-first")
+    click("[data-knob=first]")
+    ok("регулярное: с g все шесть, последнее пустое", wait(f"{marks} === '[h][e][l][l][o][]' && {cells} === '1h,2e,3l,4l,5o,6'"), js(out))
+    tones = js("[...document.querySelectorAll('.found mark')].map(m => getComputedStyle(m).backgroundColor)")
+    ok("соседние совпадения разного тона", all(x != y for x, y in zip(tones, tones[1:])), str(tones))
+    ok("пустое видно на экране и в таблице", js("$('.found .hollow').getBoundingClientRect().width >= 3 && getComputedStyle($('.hits tbody tr:last-child td:last-child'), '::before').content.includes('пусто')") is True)
+    ok("текст в окне без значков", js("$('.found').textContent") == "hello")
+    click("[data-t=copy]")
+    ok("в копии нет значков", wait("text('#toast') === 'Скопировано'") and (home / "clipboard").read_text() == "h\ne\nl\nl\no\n\n")
+    (home / "clipboard").unlink()
+    c.shot("regex-all")
+    c.shot("regex-all-light", light=True)
+    c.tool("window_control", action="set_size", width=980, height=560)
+    time.sleep(.3)
+    ok("регулярное: 980x560 без прокрутки вбок", js("document.documentElement.scrollWidth <= innerWidth") is True)
+    c.shot("regex-980")
+    c.tool("window_control", action="set_size", width=1080, height=680)
+    put("#t-text", "hello42\nмир 👍")
+    ok("регулярное: цифры, перенос и эмодзи", wait(f"{marks} === '[h][e][l][l][o][][][\\n][м][и][р][ ][👍][]' && $('.found').textContent === $('#t-text').value"), js(marks))
+    c.shot("regex-lines")
+    put("#t-more", "zzz")
+    ok("регулярное: совпадений нет", wait(f"{out}.includes('Совпадений нет') && !$('mark')"), js(out))
 
 
 def photo(c, js, ok, wait, click, go, knob, out):

@@ -79,7 +79,7 @@ type Table struct {
 
 type Span struct {
 	Text string `json:"t"`
-	On   bool   `json:"on,omitempty"`
+	On   bool   `json:"on,omitempty"` // отмечено; без текста - пустое совпадение
 }
 
 type Note struct {

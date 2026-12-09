@@ -495,3 +495,34 @@ func TestHTMLReturnsBytes(t *testing.T) {
 		t.Errorf("%q вместо %q", back.Text, src)
 	}
 }
+
+// Соседние и пустые совпадения остаются отдельными, а исходный текст собирается из кусков без потерь.
+func TestRegexBounds(t *testing.T) {
+	for _, c := range []struct{ text, expr, first, want string }{
+		{"hello", `\D{0,1}`, "on", "[h]ello"},
+		{"hello", `\D{0,1}`, "", "[h][e][l][l][o][]"},
+		{"hello42", `\D{0,1}`, "", "[h][e][l][l][o][]4[]2[]"},
+		{"hello42", `\D{0,1}`, "on", "[h]ello42"},
+		{"a\nb", `\D{0,1}`, "", "[a][\n][b][]"},
+		{"👍я", `\D{0,1}`, "", "[👍][я][]"},
+		{"42", `\D{0,1}`, "on", "[]42"},
+		{"42", `\D+`, "", "42"},
+	} {
+		r := good(t, do(t, "regex", c.text, c.expr, "first", c.first))
+		got, n := "", 0
+		for _, s := range r.Marks {
+			if s.On {
+				got, n = got+"["+s.Text+"]", n+1
+			} else {
+				got += s.Text
+			}
+		}
+		if got != c.want || n > 0 && len(r.Table.Rows) != n {
+			t.Errorf("%q first=%q: %s", c.text, c.first, got)
+		}
+	}
+	r := good(t, do(t, "regex", strings.Repeat("a", maxMatches+5), "a"))
+	if len(r.Table.Rows) != maxMatches || r.Marks[len(r.Marks)-1].Text != "aaaaa" {
+		t.Errorf("ограничение: %d строк", len(r.Table.Rows))
+	}
+}

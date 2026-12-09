@@ -370,7 +370,7 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 		return string(text[from : from+n])
 	}
 	var all strings.Builder
-	end, size := 0, 0
+	end, size, hollow, first := 0, 0, 0, q.on("first")
 	m, err := re.FindRunesMatch(text)
 	for ; m != nil && err == nil; m, err = re.FindNextMatch(m) {
 		if ctx.Err() != nil {
@@ -386,9 +386,10 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 		if m.Index > end {
 			r.Marks = append(r.Marks, Span{Text: string(text[end:m.Index])})
 		}
-		if m.Length > 0 {
-			r.Marks = append(r.Marks, Span{string(text[m.Index : m.Index+m.Length]), true})
+		if m.Length == 0 {
+			hollow++
 		}
+		r.Marks = append(r.Marks, Span{string(text[m.Index : m.Index+m.Length]), true})
 		end = max(end, m.Index+m.Length)
 		row := []string{itoa(m.Index + 1), short(m.Index, m.Length)}
 		all.WriteString(m.String() + "\n")
@@ -403,6 +404,9 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 			row = append(row, cell)
 		}
 		t.Rows = append(t.Rows, row)
+		if first {
+			break
+		}
 	}
 	if err != nil {
 		return Result{}, slow
@@ -415,6 +419,12 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 	if len(t.Rows) == 0 {
 		r.Notes, r.Facts = append(r.Notes, note("info", "Совпадений нет")), nil
 		return r, nil
+	}
+	if first && !q.Whole {
+		r.Facts[0].Value = "1 - только первое"
+	}
+	if hollow > 0 && !q.Whole {
+		r.Notes = append(r.Notes, note("info", "Пустых совпадений: %d. Выражение подошло в этом месте, не взяв ни одного символа, и это тоже совпадение", hollow))
 	}
 	r.Table = t
 	t.All = len(t.Rows)

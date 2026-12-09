@@ -73,8 +73,8 @@ var toolSpecs = map[string]toolSpec{
 его целиком, добавь [*]. Секрет в выражении не пиши: оно видно в истории, для этого есть --expr-file.`,
 		example: "tim tool jsonpath '$.items[*].name' data.json\ntim tool jsonpath '$.items[?@.qty > 1]' data.json | tim tool table"},
 	"regex": {expr: true, flags: []toolFlag{{name: "ignore-case", short: "i", on: "i=on", usage: "без учета регистра"}, {name: "multiline", short: "m", on: "m=on", usage: "^ и $ в каждой строке"}, {name: "dotall", short: "s", on: "s=on", usage: "точка и для переноса"},
-		{name: "extended", short: "x", on: "x=on", usage: "пробелы в выражении не значат"}, {name: "groups", on: "groups=on", usage: "таблица CSV: место, совпадение и группы"}},
-		long: "Без --groups совпадения идут по одному в строке.", example: `tim tool regex '\d{4}-\d{2}-\d{2}' app.log` + "\n" + `tim tool regex '(?<ip>\S+) - (\S+)' access.log --groups`},
+		{name: "extended", short: "x", on: "x=on", usage: "пробелы в выражении не значат"}, {name: "first", on: "first=on", usage: "только первое совпадение"}, {name: "groups", on: "groups=on", usage: "таблица CSV: место, совпадение и группы"}},
+		long: "Ищутся все совпадения, пустые тоже: выражение подошло, не взяв ни одного символа. Без --groups они идут по одному в строке.\n\nДвижок - regexp2, его синтаксис близок к .NET. В PHP, JavaScript и Go то же выражение может сработать иначе.", example: `tim tool regex '\d{4}-\d{2}-\d{2}' app.log` + "\n" + `tim tool regex '(?<ip>\S+) - (\S+)' access.log --groups`},
 	"xsd": {flags: []toolFlag{{name: "details", on: "details=on", usage: "имена, пути и значения из документа"}},
 		long: "Документ не по схеме - код 1 и список ошибок. Без --details в нем только строка и вид ошибки. Внешние схемы не загружаются.", example: "tim tool xsd order.xml --schema order.xsd"},
 
