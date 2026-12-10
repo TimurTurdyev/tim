@@ -27,9 +27,10 @@ func (q *quotes) near(n int) (byte, int) {
 			q.at++
 		case c == '\'' && q.open == 0 && q.at > 0 && letter(q.s[q.at-1]):
 		case c == '"' || c == '\'' || c == '`':
-			if q.open == 0 {
+			switch q.open {
+			case 0:
 				q.open = c
-			} else if q.open == c {
+			case c:
 				q.open = 0
 			}
 		}

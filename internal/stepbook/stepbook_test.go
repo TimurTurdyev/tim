@@ -1,6 +1,7 @@
 package stepbook
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -62,7 +63,7 @@ func TestBrokenFileStays(t *testing.T) {
 	r, err := Save("a", one, "")
 	must(t, r, err)
 	good, _ := os.ReadFile(path)
-	for _, bad := range []string{"", "{", string(good) + "x", strings.Replace(string(good), "tool-recipes/1", "tool-recipes/2", 1), strings.Replace(string(good), `"recipes"`, `"extra": 1, "recipes"`, 1)} {
+	for _, bad := range []string{"", "{", string(good) + "x", string(good) + "]", string(good) + "}\n", string(good) + string(good), strings.Replace(string(good), "tool-recipes/1", "tool-recipes/2", 1), strings.Replace(string(good), `"recipes"`, `"extra": 1, "recipes"`, 1)} {
 		if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -72,6 +73,22 @@ func TestBrokenFileStays(t *testing.T) {
 		if now, _ := os.ReadFile(path); string(now) != bad {
 			t.Errorf("файл изменен: %q", now)
 		}
+	}
+	var f file
+	if err := json.Unmarshal(good, &f); err != nil {
+		t.Fatal(err)
+	}
+	f.Recipes = append(f.Recipes, json.RawMessage(strings.Replace(string(f.Recipes[0]), `"a"`, `"A"`, 1)))
+	twins, _ := json.Marshal(f)
+	if err := os.WriteFile(path, twins, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = Find("a")
+	if _, err := Save("b", one, ""); err == nil || r.Name != "" || Delete("a", "x") == nil {
+		t.Error("файл с двумя одинаковыми именами принят")
+	}
+	if now, _ := os.ReadFile(path); string(now) != string(twins) {
+		t.Error("файл с двумя одинаковыми именами изменен")
 	}
 	newer := strings.Replace(string(good), `"tool": "json"`, `"tool": "future", "speed": 9`, 1)
 	if err := os.WriteFile(path, []byte(newer), 0o600); err != nil {
@@ -89,6 +106,41 @@ func TestBrokenFileStays(t *testing.T) {
 		if _, err := Save(name, one, ""); err == nil {
 			t.Errorf("имя принято: %q", name)
 		}
+	}
+}
+
+// Все, что записалось, читается обратно: предел считается вместе с последним переносом строки.
+func TestLimitReadsBack(t *testing.T) {
+	path := place(t)
+	r, err := Save("a", one, "")
+	must(t, r, err)
+	small, _ := os.ReadFile(path)
+	r, err = Save("b", one, "")
+	must(t, r, err)
+	both, _ := os.ReadFile(path)
+	fits := maxFile - len(both) - len("\"pad\": \"\",\n      ") // чужое поле любой длины остается в файле, им и добиваем до предела
+	pad := func(n int) []byte {
+		return []byte(strings.Replace(string(small), `"rev"`, `"pad": "`+strings.Repeat("x", n)+`", "rev"`, 1))
+	}
+	saved := 0
+	for n := fits - 2; n <= fits+2; n++ {
+		if err := os.WriteFile(path, pad(n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Save("b", one, "")
+		list, bad := List()
+		if bad != nil {
+			t.Fatalf("запас %d: файл не читается: %v", fits-n, bad)
+		}
+		if err == nil {
+			saved++
+		}
+		if (err == nil) != (len(list) == 2) {
+			t.Errorf("запас %d: %v, рецептов %d", fits-n, err, len(list))
+		}
+	}
+	if saved != 3 {
+		t.Error("граница не там: записано", saved)
 	}
 }
 

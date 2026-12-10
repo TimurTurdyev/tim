@@ -1,12 +1,13 @@
 package kit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
-	"strings"
 )
 
 const (
@@ -90,12 +91,23 @@ func ParseSteps(data string) ([]Step, error) {
 		return nil, errors.New("описание цепочки больше 64 КБ")
 	}
 	var steps []Step
-	d := json.NewDecoder(strings.NewReader(data))
-	d.DisallowUnknownFields()
-	if d.Decode(&steps) != nil || d.More() {
+	if StrictJSON([]byte(data), &steps) != nil {
 		return nil, errors.New("описание цепочки не разобрать")
 	}
 	return CheckSteps(steps)
+}
+
+// StrictJSON: ровно одно значение без незнакомых полей. Decoder.More лишние ] и } после значения не замечает.
+func StrictJSON(data []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return errors.New("после значения есть лишнее")
+	}
+	return nil
 }
 
 // runSteps выполняет цепочку внутри одного запуска: срок, отмена и место в очереди у нее общие.

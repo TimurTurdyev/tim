@@ -2,7 +2,6 @@
 package stepbook
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -154,14 +153,16 @@ func load() ([]Recipe, error) {
 		return nil, errFile
 	}
 	var f file
-	if strict(data, &f) != nil || f.Schema != schema {
+	if kit.StrictJSON(data, &f) != nil || f.Schema != schema {
 		return nil, errFile
 	}
 	list := make([]Recipe, len(f.Recipes))
 	for i, raw := range f.Recipes {
-		if list[i], err = read(raw); err != nil {
-			return nil, err
+		one, err := read(raw)
+		if err != nil || index(list[:i], one.Name) >= 0 {
+			return nil, errFile // при двух одинаковых именах непонятно, какой рецепт править
 		}
+		list[i] = one
 	}
 	return list, nil
 }
@@ -173,7 +174,7 @@ func read(raw json.RawMessage) (Recipe, error) {
 		return Recipe{}, errFile
 	}
 	r := Recipe{}
-	bad := strict(raw, &r)
+	bad := kit.StrictJSON(raw, &r)
 	if bad == nil {
 		r.Steps, bad = kit.CheckSteps(r.Steps)
 	}
@@ -182,18 +183,6 @@ func read(raw json.RawMessage) (Recipe, error) {
 	}
 	r.raw = raw
 	return r, nil
-}
-
-func strict(data []byte, v any) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
-		return err
-	}
-	if d.More() {
-		return errFile
-	}
-	return nil
 }
 
 // change читает, правит и пишет под замком: независимые правки двух программ не теряются.
@@ -232,10 +221,11 @@ func change(edit func([]Recipe) ([]Recipe, error)) error {
 	if err != nil {
 		return err
 	}
+	data = append(data, '\n')
 	if len(data) > maxFile {
 		return errors.New("файл рецептов больше 4 МБ: убери лишние")
 	}
-	if err := runner.WriteAtomic(path, append(data, '\n'), 0o600); err != nil {
+	if err := runner.WriteAtomic(path, data, 0o600); err != nil {
 		return errors.New("рецепты не записаны, прежний файл цел")
 	}
 	return nil

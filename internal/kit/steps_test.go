@@ -28,7 +28,7 @@ func TestSteps(t *testing.T) {
 	}
 	for list, say := range map[string]string{
 		`[]`: "нет шагов", `[{"tool":"image"}]`: "шаг 1", `[{"tool":"steps"}]`: "шаг 1", `[{"tool":"json","opt":{"x":"y"}}]`: "шаг 1", `[{"tool":"json","opt":{"indent":"9"}}]`: "шаг 1",
-		`[{"tool":"json"},{"tool":"base64"}]`: "шаг 2", `[{"tool":"json","text":"x"}]`: "не разобрать", `[{"tool":"json"}] 1`: "не разобрать",
+		`[{"tool":"json"},{"tool":"base64"}]`: "шаг 2", `[{"tool":"json","text":"x"}]`: "не разобрать", `[{"tool":"json"}] 1`: "не разобрать", `[{"tool":"json"}]]`: "не разобрать", `[{"tool":"json"}]}`: "не разобрать",
 		"[" + strings.Repeat(`{"tool":"json"},`, MaxSteps) + `{"tool":"json"}]`: "до 12", strings.Repeat(" ", MaxStepsBytes) + "[]": "64 КБ",
 	} {
 		if f := steps(t, "1", list).Fault; f == nil || !strings.Contains(f.Text, say) {
