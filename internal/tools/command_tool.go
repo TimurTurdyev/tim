@@ -47,6 +47,7 @@ tim tool jwt --ask-key < token.txt             # проверить подпис
 		Short: "Найти инструмент по слову: csv, токен, картинка",
 		RunE:  func(cmd *cobra.Command, args []string) error { return showCatalog(strings.Join(args, " ")) },
 	}))
+	c.AddCommand(recipesCommand())
 	for i, title := range kit.Groups {
 		c.AddGroup(&cobra.Group{ID: strconv.Itoa(i), Title: title})
 	}
@@ -88,6 +89,11 @@ func oneTool(e kit.Entry, s toolSpec) *cobra.Command {
 	if e.ID == "diff" {
 		f.BoolVar(&set.exitCode, "exit-code", false, "код 1, если тексты отличаются")
 	}
+	var chain stepsFlags
+	if e.ID == "steps" {
+		chain.bind(c)
+		c.Long = stepsLong()
+	}
 	if !s.data {
 		app.WithJSON(c)
 	}
@@ -104,6 +110,14 @@ func oneTool(e kit.Entry, s toolSpec) *cobra.Command {
 		}
 		if j.many(args) {
 			return j.runMany(cmd.Context(), args)
+		}
+		if e.ID == "steps" {
+			if chain.save != "" {
+				return chain.store(args)
+			}
+			if err := chain.use(&j); err != nil {
+				return err
+			}
 		}
 		if err := j.takeArgs(args); err != nil {
 			return err

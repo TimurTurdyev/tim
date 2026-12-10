@@ -41,6 +41,7 @@ var toolSpecs = map[string]toolSpec{
 в JSON, YAML, env, XML, адресах и флагах команд, ключи PEM, известные виды токенов.
 Полной защиты нет: секрет без имени или в незнакомом виде останется. Просмотри результат перед отправкой.`,
 		example: "tim tool redact app.log --out clean.log\nkubectl logs web | tim tool redact --keep-ip"},
+	"steps": {example: "tim tool steps --step 'base64 decode' --step json answer.txt\ntim tool steps --step 'base64 decode' --step json --step redact --save 'Разбор ответа'\ntim tool steps --recipe 'Разбор ответа' --until 1 answer.txt"},
 	"escape": {exact: true, flags: []toolFlag{{name: "decode", short: "d", on: "mode=off", usage: "восстановить"}, {name: "ascii", on: "ascii=on", usage: "не-ASCII как \\uXXXX"}},
 		example: "tim tool escape message.txt\ntim tool escape message.txt | tim tool escape -d"},
 	"markdown": {fixed: map[string]string{"show": "html"}, long: "Сырая разметка HTML внутри Markdown пропускается.", example: "tim tool markdown README.md --out readme.html"},
@@ -120,6 +121,8 @@ func (s toolSpec) use(e kit.Entry) string {
 	switch {
 	case e.None:
 		return ""
+	case e.ID == "steps":
+		return " --step <действие>... | --recipe <имя> [файл]"
 	case s.expr:
 		return " <выражение> [файл]"
 	case e.ID == "xsd":

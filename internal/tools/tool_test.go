@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,5 +72,49 @@ func TestWriteNewKeepsOthers(t *testing.T) {
 	}
 	if _, err := os.Lstat(fresh); err == nil {
 		t.Error("недописанный файл остался")
+	}
+}
+
+// Слова шага и сам шаг переводятся друг в друга без потерь, и ядро принимает все, что обещает справка.
+func TestStepWordsRoundTrip(t *testing.T) {
+	seen := 0
+	for _, e := range kit.Catalog {
+		if !kit.CanStep(e.ID) {
+			continue
+		}
+		base := e.ID
+		switch {
+		case twoWay(e.ID):
+			base += " decode"
+		case e.ID == "text":
+			base += " do=trim"
+		case e.ID == "yaml":
+			base += " to=json"
+		}
+		for _, h := range stepHints(e.ID) {
+			name, values, _ := strings.Cut(h, "=")
+			for _, v := range strings.Split(values, "|") {
+				words := base + " " + strings.TrimSuffix(name+"="+v, "=")
+				if strings.Contains(base, " "+name) || name == "encode" {
+					words = e.ID + " " + strings.TrimSuffix(name+"="+v, "=")
+				}
+				s, err := parseStep(words)
+				if err != nil {
+					t.Errorf("%s: %v", words, err)
+					continue
+				}
+				if _, err := kit.CheckSteps([]kit.Step{s}); err != nil {
+					t.Errorf("%s: ядро не приняло: %v", words, err)
+				}
+				back, err := parseStep(stepWords(s))
+				if err != nil || !maps.Equal(back.Opt, s.Opt) {
+					t.Errorf("%s -> %s", words, stepWords(s))
+				}
+				seen++
+			}
+		}
+	}
+	if seen < 50 {
+		t.Error("проверено слов", seen)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/signal"
 	"strconv"
@@ -45,6 +46,7 @@ type job struct {
 	outDir            string // только image: папка для многих картинок
 	askKey, exitCode  bool
 	input, other, key []byte
+	exactIn, exactOut bool // цепочка: крайние инструменты берегут каждый байт
 	given             bool // данные уже в памяти: пример или строка из экрана
 }
 
@@ -161,7 +163,7 @@ func (j *job) request() kit.Request {
 		q.File = append([]byte{}, j.input...)
 	} else {
 		q.Text = strings.TrimPrefix(string(j.input), bom)
-		if j.spec.exact {
+		if j.spec.exact || j.exactIn {
 			q.Text = string(j.input)
 		}
 		if j.entry.Line && j.showsFacts() {
@@ -255,7 +257,7 @@ func (j *job) body(r kit.Result) ([]byte, bool, error) {
 		return []byte(factLines(r, false)), false, nil
 	}
 	b := []byte(r.Text)
-	if !j.spec.exact && len(b) > 0 && b[len(b)-1] != '\n' {
+	if !j.spec.exact && !j.exactOut && len(b) > 0 && b[len(b)-1] != '\n' {
 		b = append(b, '\n')
 	}
 	return b, false, nil
@@ -400,6 +402,7 @@ func odd(b []byte) bool {
 // Local выполняет инструмент над данными из памяти, с настройками по умолчанию: пример или строка из экрана.
 func Local(ctx context.Context, e kit.Entry, q kit.Request) error {
 	j := &job{entry: e, spec: toolSpecs[e.ID], opt: map[string]string{}, given: true, input: []byte(q.Text)}
+	maps.Copy(j.opt, q.Opt)
 	for k, v := range j.spec.fixed {
 		j.opt[k] = v
 	}
