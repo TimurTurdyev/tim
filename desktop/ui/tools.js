@@ -25,10 +25,10 @@ let timer = 0, slow = 0, last = 0;
 let shown = "";
 /** Результат унесли: после этого закрыть быстрое окно можно без вопроса. */
 let kept = false;
-/** Номер последней правки и той, по которой посчитан результат: пока они разные, на экране прошлый ответ. */
-let edits = 0, counted = 0;
-/** Скопировать, как только досчитается. */
-let wanted = false;
+/** Номер последней правки и той, по которой посчитан результат: пока они разные, на экране прошлый ответ. doing - какая считается сейчас. */
+let edits = 0, counted = 0, doing = 0;
+/** Что сделать с результатом, как только он досчитается. @type {(() => unknown) | null} */
+let wanted = null;
 
 /** @template {HTMLElement} T @param {string} q @returns {T | null} */
 const $ = (q) => root?.querySelector(q) ?? null;
@@ -78,7 +78,8 @@ function drop() {
   clearTimeout(timer);
   clearTimeout(slow);
   if (open?.busy) halt(open.busy);
-  kept = wanted = false;
+  kept = false;
+  wanted = null;
   recipes.leave();
   if (many()) album.leave();
   for (const u of open?.urls ?? []) URL.revokeObjectURL(u);
@@ -281,8 +282,10 @@ function set(id, v) {
   adapt();
 }
 
+/** Любая правка отменяет отложенное действие: оно относилось к прежнему вводу и шагам. */
 function run(after = wait) {
   edits++;
+  wanted = null;
   clearTimeout(timer);
   timer = setTimeout(work, after);
 }
@@ -299,9 +302,10 @@ async function work() {
     return;
   }
   const empty = tool.view !== "make" && (need === "file" ? !now.file : need === "both" ? !now.file && !text() : !text() && !(tool.view === "diff" && more()));
-  if (empty) { counted = edit; wanted = false; return render(null); }
+  if (empty) { counted = edit; wanted = null; return render(null); }
   const id = (host.alone ? "q" : "") + ++last, began = performance.now(), withFile = need !== "text" && now.file;
   now.busy = id;
+  doing = edit;
   slow = setTimeout(() => open === now && status('Считаю... <button class="quiet" data-t="stop">Остановить</button>'), 400);
   /** @type {ToolResult} */
   let r;
@@ -321,7 +325,10 @@ async function work() {
   now.took = performance.now() - began;
   counted = edit;
   render(r);
-  if (wanted && counted === edits) { wanted = false; forward(); }
+  if (counted !== edits) return;
+  const next = wanted;
+  wanted = null;
+  if (!r.fault) next?.();
 }
 
 /** @param {string} html */
@@ -344,7 +351,7 @@ function render(r) {
   const at = document.activeElement, held = at instanceof HTMLElement && cap.contains(at) ? at.id ? `#${at.id}` : at.dataset.t ? `[data-t="${at.dataset.t}"]` : "select" : "", query = field("#t-in")?.value ?? "";
   cap.innerHTML = `<h2>${tool.view === "diff" ? "Изменения" : "Результат"}</h2>${tool.view === "image" && open.file ? `<span class="dim cut">${esc(open.file.name)}</span><button data-t="pick">Другой файл</button>` : ""}${tool.view === "diff" && body ? (r.facts ?? []).map((f) => `<span class="dim">${f.key.toLowerCase()} <b>${f.value}</b></span>`).join("") : ""}<span class="grow"></span>` + (body ? `${plain && text.split("\n", 13).length > 12 ? '<input id="t-in" placeholder="Найти" aria-label="Найти в результате" spellcheck="false" autocomplete="off"><span id="t-hits" class="dim"></span>' : ""}
     ${tool.view === "make" ? '<button data-t="again">Другие</button>' : ""}${tool.swap && text && open.opts.mode !== "parse" ? `<button data-t="swap" class="only" title="Обратно: результат станет вводом" aria-label="Обратно: результат станет вводом">${icon("swap")}</button>` : ""}${next.length ? `<select data-next title="Открыть результат в другом инструменте" aria-label="Открыть результат в другом инструменте"><option value="">Дальше</option>${next.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join("")}</select>` : ""}
-    ${r.file ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}<span class="lbl">Сохранить</span></button>` : ""}${text && whole ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
+    ${r.file ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}${tool.id === "steps" ? "<span>В файл</span>" : '<span class="lbl">Сохранить</span>'}</button>` : ""}${text && whole ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
   if (picture() && !r) out.innerHTML = many() && album.scanning() || album.invite(!!host.alone);
   else out.replaceChildren(outcome(tool, open.opts, r, open.urls));
   paintWarn(root);
@@ -439,6 +446,7 @@ function drawing() {
 async function sample() {
   const now = open;
   if (!now) return;
+  wanted = null;
   const s = now.tool.sample;
   for (const [k, v] of Object.entries(s.opts ?? {})) set(k, v);
   let value = s.text ?? "";
@@ -453,6 +461,14 @@ async function sample() {
   if (s.rows) { now.rows = structuredClone(s.rows); now.until = 0; lines(); recipes.buttons(); }
   if (picture) take(picture);
   else { chosen(); run(0); }
+}
+
+/** Действие с результатом: пока на экране ответ на прежний ввод, оно ждет нового. @param {() => unknown} act */
+function fresh(act) {
+  if (!open) return;
+  if (counted === edits && !open.busy) return act();
+  if (!open.busy || doing !== edits) run(0);
+  wanted = act;
 }
 
 /** @param {string} data */
@@ -480,8 +496,13 @@ async function copy(text) {
 export function forward() {
   if (!open) return $("#t-guess [data-open]")?.click();
   if (many() && album.on()) return;
-  if (counted !== edits) { wanted = true; return run(0); }
-  if (open.result && !open.busy && open.result.text && !open.result.partial) return copy(open.result.text);
+  fresh(whole);
+}
+
+/** В буфер идет только полный результат, а не его начало. */
+function whole() {
+  const r = open?.result;
+  if (r?.text && !r.partial) return copy(r.text);
 }
 
 /** Буфер читается только по этой кнопке. */
@@ -501,7 +522,7 @@ const does = {
   wipe: () => many() && album.busy() ? album.drop(wipe) : wipe(),
   pick: () => $("#t-file")?.click(),
   unpick: () => { if (open) open.file = null; adapt(); run(0); },
-  stop: () => open?.busy && halt(open.busy),
+  stop: () => { wanted = null; if (open?.busy) halt(open.busy); },
   again: () => { if (open?.tool.id === "fake") set("seed", String((Number(open.opts.seed) + 1) % 2 ** 31)); run(0); },
   ...recipes.does,
   "row-until": (el) => {
@@ -515,12 +536,15 @@ const does = {
   "row-up": (el) => reorder("row-up", el),
   "row-down": (el) => reorder("row-down", el),
   "row-drop": (el) => reorder("row-drop", el),
-  copy: () => copy(open?.result?.text ?? ""),
-  value: (el) => copy(el.dataset.value ?? ""),
-  save,
+  copy: () => fresh(whole),
+  value: (el) => {
+    const label = (/** @type {Element} */ x) => x.closest("dd")?.previousElementSibling?.textContent, want = label(el), all = () => /** @type {HTMLElement[]} */ ([...(root?.querySelectorAll("[data-t=value]") ?? [])]), same = () => all().filter((x) => label(x) === want), at = same().indexOf(el);
+    fresh(() => { const now = same()[at]; if (now) return copy(now.dataset.value ?? ""); });
+  },
+  save: () => fresh(save),
   paste,
   ...album.does,
-  swap: () => {
+  swap: () => fresh(() => {
     const input = field("#t-text"), way = open?.tool.swap, r = open?.result?.text;
     if (!input || !way || !open || r === undefined) return;
     const data = open.result?.partial && open.result.file?.data, back = open.opts.mode === way[0] ? way[1] : way[0];
@@ -535,7 +559,7 @@ const does = {
     input.value = r;
     set("mode", back);
     run(0);
-  },
+  }),
   error: (el) => {
     const input = field(el.dataset.more ? "#t-more" : "#t-text"), at = Number(el.dataset.at);
     input?.focus();
@@ -573,7 +597,8 @@ export function listen(main) {
   });
   main.addEventListener("input", (e) => {
     e.stopPropagation();
-    kept = wanted = false;
+    kept = false;
+    wanted = null;
     const el = e.target;
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return;
     if (el.id === "t-find") return list();
@@ -607,11 +632,15 @@ export function listen(main) {
     const el = e.target;
     if (el instanceof HTMLInputElement && el.type === "file") { take(el.files?.[0]); el.value = ""; }
     if (el instanceof HTMLSelectElement && "next" in el.dataset && el.value) {
-      const text = open?.result?.text ?? "", to = el.value;
+      const to = el.value;
       el.value = "";
-      if (text.length > 1 << 20 && new Blob([text]).size > 2 << 20) return host.toast("Больше 2 МБ в поле не войдет: сохрани файлом");
-      pending = { text };
-      host.open(to);
+      fresh(() => {
+        const text = open?.result?.partial ? "" : open?.result?.text ?? "";
+        if (!text) return;
+        if (text.length > 1 << 20 && new Blob([text]).size > 2 << 20) return host.toast("Больше 2 МБ в поле не войдет: сохрани файлом");
+        pending = { text };
+        host.open(to);
+      });
     }
   });
   main.addEventListener("keydown", (e) => {

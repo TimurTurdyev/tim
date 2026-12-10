@@ -91,6 +91,7 @@ def run(c, home):
     c.tool("window_control", "quick", action="set_size", width=620, height=400)
     time.sleep(.3)
     ok("цепочка: 620x400 без прокрутки вбок, шаги достижимы", q("(() => { const b = $('#t-rows'), l = b.lastElementChild; l.scrollIntoView({block: 'end'}); return document.documentElement.scrollWidth <= innerWidth && b.scrollWidth <= b.clientWidth && b.clientHeight > 60 && l.getBoundingClientRect().bottom <= b.getBoundingClientRect().bottom + 13; })()") is True, q("[$('#t-rows').clientHeight, $('#t-rows').scrollWidth, $('#t-rows').clientWidth].join()"))
+    ok("цепочка: 620x400, кнопка файла подписана и видна", q("(b => b.innerText.trim() === 'В файл' && b.getBoundingClientRect().right <= innerWidth && [...document.querySelectorAll('#t-cap > button')].every(x => x.getBoundingClientRect().right <= innerWidth))($('[data-t=save]'))") is True)
     c.shot("quick-steps", window="quick")
     c.tool("window_control", "quick", action="set_size", width=720, height=520)
     press("Enter", metaKey=True)

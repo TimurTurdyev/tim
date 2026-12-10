@@ -1,6 +1,6 @@
 """Раздел "Инструменты": каждый на примере, работа в редакторе, очистка, сохранение и приватность.
 Данные только выдуманные. Сторожевой адрес слышит любое обращение, даже без самих данных."""
-import base64, http.server, json, os, pathlib, subprocess, threading, time
+import base64, gzip, http.server, json, os, pathlib, subprocess, threading, time
 
 MARK = "MARKER-7f3a91"
 # Что должно быть в результате примера.
@@ -79,6 +79,7 @@ def run(c, home):
 
     # Одна часть при отладке: TIM_PART=inventing check.py --tools
     parts = {"matches": lambda: matches(c, home, js, ok, wait, click, put, go, out), "cleaning": lambda: cleaning(c, home, js, ok, wait, click, put, go, out),
+             "waiting": lambda: waiting(c, home, js, ok, wait, click, put, go, out),
              "chaining": lambda: chaining(c, home, js, ok, wait, click, put, go, out),
              "inventing": lambda: inventing(c, home, js, ok, wait, click, put, go, knob, out)}
     only = os.environ.get("TIM_PART")
@@ -384,6 +385,98 @@ def cleaning(c, home, js, ok, wait, click, put, go, out):
     click("[data-knob=keep-ip]")
     ok("обезличивание: сказано, что не проверялось", wait(f"{out}.includes('остались как есть: IP-адреса')"), js(out))
     ok("обезличивание: IP можно оставить", wait("text('.res') === 'password=[SECRET-1] from 192.0.2.17'"), js(out))
+    c.tool("window_control", action="set_size", width=980, height=560)
+    time.sleep(.3)
+    ok("обезличивание: 980x560 без прокрутки вбок", js("document.documentElement.scrollWidth <= innerWidth") is True)
+    c.shot("redact-980")
+    c.tool("window_control", action="set_size", width=1080, height=680)
+
+
+def waiting(c, home, js, ok, wait, click, put, go, out):
+    """Кнопки результата сразу после правки: наружу уходит ответ на новый ввод, а не прежний."""
+    clip = home / "clipboard"
+    old, new = "password=[SECRET-1] old", "password=[SECRET-1] new"
+    js("(window.quickly = window.fetch, window.fetch = async (u, o) => { if (u === '/api/tool') await new Promise(r => setTimeout(r, 700)); return window.quickly(u, o); }, 1)")
+
+    def stale(tool="redact", first="password=a old", then="password=b new", shown=old):
+        go(tool)
+        put("#t-text", first)
+        wait(f"text('.res') === {json.dumps(shown)}")
+        put("#t-text", then)
+
+    stale()
+    click("[data-t=copy]")
+    ok("копия ждет: на экране еще прежний ответ", js("text('.res')") == old and not clip.exists(), js(out))
+    ok("в буфер ушел новый ответ", wait("text('#toast') === 'Скопировано'") and clip.read_text() == new, clip.read_text() if clip.exists() else "")
+    clip.unlink()
+    place = home / "Waited"
+    place.mkdir()
+    (home / "save-to").write_text(str(place))
+    stale()
+    click("[data-t=save]")
+    ok("файл ждет нового ответа", wait("text('#toast').includes('Сохранено')") and [p.read_text() for p in place.iterdir()] == [new], js("text('#toast')"))
+    (home / "save-to").unlink()
+    stale()
+    js("(s => (s.value = 'escape', s.dispatchEvent(new Event('change', {bubbles: true})), 1))($('[data-next]'))")
+    ok("Дальше несет новый ответ", wait(f"text('h1') === 'Экранирование' && $('#t-text').value === {json.dumps(new)}"), js("$('#t-text').value"))
+    stale()
+    click("[data-t=copy]")
+    click("[data-t=wipe]")
+    time.sleep(1.2)
+    ok("очистка отменяет ожидавшую копию", not clip.exists() and js("$('#t-text').value") == "" and not js("!!$('.res')"))
+    stale()
+    click("[data-t=copy]")
+    put("#t-text", "")
+    time.sleep(1.2)
+    ok("стертый ввод отменяет копию", not clip.exists() and not js("!!$('.res')"))
+    stale("json", "[1]", "[1", "[\n  1\n]")
+    click("[data-t=copy]")
+    ok("при ошибке копировать нечего", wait("!!$('.fault')") and not clip.exists(), js(out))
+    def chain():
+        go("json")
+        go("steps")
+        if js("!!$('.ask [data-yes]')"):
+            click(".ask [data-yes]")
+        click("[data-t=wipe]")
+        click("[data-t=sample]")
+        if wait("!!$('.ask [data-yes]') || text('.res').includes('[SECRET-1]')") and js("!!$('.ask [data-yes]')"):
+            click(".ask [data-yes]")
+        wait("text('.res').includes('[SECRET-1]')")
+        put("#t-text", base64.b64encode(json.dumps({"token": MARK}).encode()).decode())
+        click("[data-t=copy]")
+
+    for what, act in {"номер шага": "[data-t=row-until][data-i='1']", "перестановка": "[data-t=row-up][data-i='2']", "удаление шага": "[data-t=row-drop][data-i='2']", "остановка": None}.items():
+        chain()
+        if act:
+            click(act)
+        else:
+            wait("!!$('[data-t=stop]')")
+            click("[data-t=stop]")
+        time.sleep(1.8)
+        ok(f"{what} отменяет ожидавшую копию", not clip.exists(), clip.read_text() if clip.exists() else "")
+        clip.unlink(missing_ok=True)
+    chain()
+    ok("без вмешательства копируется обезличенное", wait("text('#toast') === 'Скопировано'") and "[SECRET-1]" in clip.read_text() and MARK not in clip.read_text(), js(out))
+    clip.unlink(missing_ok=True)
+    chain()
+    click("[data-t=sample]")
+    wait("!!$('.ask [data-yes]')")
+    click(".ask [data-yes]")
+    time.sleep(1.8)
+    ok("повторный пример: чужого в буфере нет", not clip.exists() or MARK not in clip.read_text())
+    clip.unlink(missing_ok=True)
+    big = "(async () => { const b = new Uint8Array(3 << 20).fill(97), z = new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('gzip'))); const d = new Uint8Array(await z.arrayBuffer()); let s = ''; for (const c of d) s += String.fromCharCode(c); window.zipped = btoa(s); })() && 1"
+    js(big)
+    wait("!!window.zipped")
+    go("gzip")
+    click("[data-t=wipe]")
+    js("(s => (s.value = 'off', s.dispatchEvent(new Event('input', {bubbles: true})), 1))($('[data-knob=mode]'))")
+    put("#t-text", base64.b64encode(gzip.compress(b"small")).decode())
+    wait("text('.res') === 'small'")
+    js("($('#t-text').value = window.zipped, $('#t-text').dispatchEvent(new Event('input', {bubbles: true})), 1)")
+    click("[data-t=copy]")
+    ok("начало большого результата не копируется", wait(f"{out}.includes('Показаны первые')") and not clip.exists(), js(out)[:200])
+    js("(window.fetch = window.quickly, 1)")
 
 
 def chaining(c, home, js, ok, wait, click, put, go, out):
@@ -418,7 +511,10 @@ def chaining(c, home, js, ok, wait, click, put, go, out):
     ran = cli("steps", "--recipe", "разбор", str(home / "in.txt"))
     ok("рецепт из окна работает в терминале так же", ran.stdout == json.dumps(whole, ensure_ascii=False, separators=(",", ":")) + "\n" if not isinstance(whole, str) else ran.stdout.rstrip("\n") == whole, ran.stdout + ran.stderr)
 
-    ok("терминал правит рецепт", cli("steps", "--step", "json sort", "--save", "Разбор", "--replace").returncode == 0)
+    seen = json.loads(cli("recipes", "show", "Разбор", "--json").stdout)["recipes"][0]["rev"]
+    ok("терминал без версии рецепт не заменяет", cli("steps", "--step", "json sort", "--save", "Разбор", "--replace").returncode == 1 and "json sort" not in cli("recipes").stdout)
+    ok("терминал правит рецепт", cli("steps", "--step", "json sort", "--save", "Разбор", "--replace", "--rev", seen).returncode == 0)
+    ok("устаревшая команда терминала отклонена", cli("steps", "--step", "xml", "--save", "Разбор", "--replace", "--rev", seen).returncode == 1 and "json sort" in cli("recipes").stdout)
     click("[data-t=row-drop][data-i='2']")
     click("[data-t=r-save]")
     ok("устаревшая правка окна отклонена, шаги на экране целы", wait("text('#toast').includes('уже изменен')") and js("document.querySelectorAll('li.step').length") == 2 and "json sort" in cli("recipes").stdout, js("text('#toast')"))
@@ -465,6 +561,7 @@ def chaining(c, home, js, ok, wait, click, put, go, out):
     c.tool("window_control", action="set_size", width=980, height=560)
     time.sleep(.3)
     ok("цепочка: 980x560 без прокрутки вбок", js("document.documentElement.scrollWidth <= innerWidth && $('#t-rows').scrollWidth <= $('#t-rows').clientWidth && [...document.querySelectorAll('#t-cap > button')].every(b => b.getBoundingClientRect().right <= innerWidth)") is True)
+    ok("цепочка: файл и рецепт названы по-разному", js("text('[data-t=save]').trim()") == "В файл" and js("text('[data-t=r-save]')") in ("Сохранить", "Обновить"))
     c.shot("steps-980")
     c.tool("window_control", action="set_size", width=1080, height=680)
 
