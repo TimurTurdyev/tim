@@ -63,6 +63,7 @@ func main() {
 	a.api(mux)
 	a.tools = a.newTools()
 	a.tools.api(mux)
+	recipesAPI(mux)
 	a.album = a.newAlbum()
 	a.album.api(mux)
 	a.key = a.newQuickKey()

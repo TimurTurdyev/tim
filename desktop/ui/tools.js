@@ -2,6 +2,7 @@
 import * as album from "./album.js";
 import * as hotkey from "./hotkey.js";
 import { bytes, count, esc, icon } from "./html.js";
+import * as recipes from "./recipes.js";
 import * as rows from "./rows.js";
 import { fits, groups, guess, tools } from "./toolspec.js";
 import { outcome, paintWarn } from "./toolview.js";
@@ -9,7 +10,7 @@ import { outcome, paintWarn } from "./toolview.js";
 /** @import { Tool, Knob } from "./toolspec.js" */
 /** @import { ToolResult } from "./types.js" */
 /** Что разделу нужно от окна. @typedef {{ alone?: boolean, open: (id: string) => void, home: () => void, ask: (title: string, text: string, yes: string, run: () => void) => void, toast: (text: string) => void }} Host */
-/** Открытый инструмент: после ухода или очистки он заменяется новым, и запоздалый ответ узнает об этом. @typedef {{ tool: Tool, opts: Record<string, string>, file: File | null, busy: string, again: boolean, result: ToolResult | null, urls: string[], took: number, chosen?: boolean, rows: import("./rows.js").Row[] }} Open */
+/** Открытый инструмент: после ухода или очистки он заменяется новым, и запоздалый ответ узнает об этом. @typedef {{ tool: Tool, opts: Record<string, string>, file: File | null, busy: string, again: boolean, result: ToolResult | null, urls: string[], took: number, chosen?: boolean, rows: import("./rows.js").Row[], until: number }} Open */
 
 const wait = 200;
 /** @type {Host} */
@@ -35,7 +36,7 @@ const $ = (q) => root?.querySelector(q) ?? null;
 const field = (q) => /** @type {HTMLTextAreaElement | HTMLInputElement | null} */ ($(q));
 const text = () => field("#t-text")?.value ?? "";
 const more = () => field("#t-more")?.value ?? "";
-export const filled = () => !!root && (many() && album.on() || !!text() || !!more() || !!open?.file || !!field("#t-paste")?.value);
+export const filled = () => !!root && (many() && album.on() || !!text() || !!more() || !!open?.file || !!field("#t-paste")?.value || recipes.dirty());
 export const taken = () => kept;
 const picture = () => open?.tool.id === "image";
 /** Очередь одна на программу и живет в основном окне. */
@@ -78,6 +79,7 @@ function drop() {
   clearTimeout(slow);
   if (open?.busy) halt(open.busy);
   kept = wanted = false;
+  recipes.leave();
   if (many()) album.leave();
   for (const u of open?.urls ?? []) URL.revokeObjectURL(u);
   open = null;
@@ -151,7 +153,7 @@ const start = (tool) => Object.fromEntries(tool.knobs.map((k) => [k.id, k.def ??
 /** @param {Tool} tool */
 function mount(tool) {
   if (!root) return;
-  open = { tool, opts: start(tool), file: null, busy: "", again: false, result: null, urls: [], took: 0, rows: tool.rows?.start() ?? [] };
+  open = { tool, opts: start(tool), file: null, busy: "", again: false, result: null, urls: [], took: 0, rows: tool.rows?.start() ?? [], until: 0 };
   /** @param {string} id @param {string} title @param {string} hold @param {boolean} [line] */
   const box = (id, title, hold, line) => `<div class="pane ${line ? "line" : ""}" id="${id}-pane"><div class="cap"><h2>${title}</h2><span class="grow"></span>${id === "t-text" && tool.file ? '<button class="quiet" data-t="pick">Выбрать файл</button>' : ""}${id === "t-more" && tool.secret ? peek : ""}</div>${line
     ? `<input id="${id}" class="mono" placeholder="${esc(hold)}" aria-label="${title}" spellcheck="false" autocomplete="off" autocapitalize="off">`
@@ -159,10 +161,18 @@ function mount(tool) {
   const second = tool.more ? box("t-more", tool.more, tool.moreHold ?? "", tool.line) : "", first = tool.input ? box("t-text", tool.input, tool.hold ?? "") : "";
   root.innerHTML = `<header><button class="back" data-t="home" title="Все инструменты" aria-label="Все инструменты">${icon("back")}<span class="lbl">Инструменты</span></button><h1 class="cut">${esc(tool.title)}</h1><span class="grow dim cut">${esc(tool.hint)}</span>${tool.view === "make" ? "" : '<button data-t="sample">Пример</button><button data-t="wipe">Очистить</button>'}</header>
     ${tool.knobs.length ? `<div class="knobs">${tool.knobs.map(knob).join("")}${tool.about ? `<p class="dim small">${esc(tool.about)}</p>` : ""}</div>` : ""}
+    ${tool.id === "steps" ? '<div class="knobs" id="t-recipes"></div>' : ""}
     <div ${tool.file ? `data-file-drop-target="${tool.id}"` : ""} class="work ${tool.view} ${tool.line ? "lined" : ""} ${tool.rows ? "listed" : ""}">${tool.rows ? `<div class="ins">${tool.input ? first : ""}<div class="pane"><div class="cap"><h2>${tool.rows.title}</h2><span class="grow"></span><button class="quiet" data-t="row-add">${tool.rows.add}</button></div><ol id="t-rows"></ol></div></div>` : tool.input ? `<div class="ins">${tool.line ? second + first : first + second}</div>` : ""}<div class="pane out"><div class="cap" id="t-cap"></div><div id="t-out"></div></div></div>
     <footer>${promise("Данные сотрутся при закрытии")}<span class="grow"></span><span id="t-state"></span></footer>${tool.file ? `<input type="file" id="t-file" accept="${tool.file}" hidden>` : ""}`;
   adapt();
   lines();
+  if (tool.id === "steps") recipes.enter({ box: () => $("#t-recipes"), steps: () => rows.asSteps(tools, open?.rows ?? []), ask: host.ask, toast: host.toast, put: (list) => {
+    if (!open) return;
+    open.rows = list.map((s) => ({ ...s.opt, tool: s.tool }));
+    open.until = 0;
+    lines();
+    run(0);
+  } });
   const got = pending, input = field("#t-text");
   pending = null;
   if (got && input) input.value = got.text;
@@ -178,7 +188,7 @@ function mount(tool) {
 function lines(at, what) {
   const box = $("#t-rows"), of = open?.tool.rows;
   if (!box || !of || !open) return;
-  box.innerHTML = rows.draw(of, open.rows);
+  box.innerHTML = rows.draw(of, open.rows, open.until);
   $("[data-t=row-add]")?.toggleAttribute("disabled", open.rows.length >= of.most);
   if (at === undefined) return;
   const li = box.children[at], same = li?.querySelector(`[data-t="${what}"]:not([disabled])`) ?? li?.querySelector("input, select, button:not([disabled])");
@@ -188,8 +198,10 @@ function lines(at, what) {
 /** @param {string} what @param {HTMLElement} [el] */
 function reorder(what, el) {
   const of = open?.tool.rows, to = of && open ? rows.change(of, open.rows, what, Number(el?.dataset.i ?? -1)) : -1;
-  if (to < 0) return;
+  if (to < 0 || !open) return;
+  open.until = 0;
   lines(to, what);
+  recipes.buttons();
   run(0);
 }
 
@@ -295,7 +307,7 @@ async function work() {
   let r;
   try {
     const file = withFile ? new Uint8Array(await withFile.arrayBuffer()) : undefined;
-    r = open === now ? await send("/api/tool", { id, tool: tool.id, text: withFile ? "" : text(), more: more(), opt: { ...now.opts, ...tool.rows?.opts(now.rows) }, name: withFile ? withFile.name : "" }, file) : {};
+    r = open === now ? await send("/api/tool", { id, tool: tool.id, text: withFile ? "" : text(), more: more(), opt: { ...now.opts, ...tool.rows?.opts(now.rows), ...(now.until ? { until: String(now.until) } : {}) }, name: withFile ? withFile.name : "" }, file) : {};
   } catch {
     r = { fault: { text: "файл не прочитан или данные не поместились", offset: -1 } };
   }
@@ -438,6 +450,7 @@ async function sample() {
   const a = field("#t-text"), b = field("#t-more");
   if (a) a.value = value;
   if (b) b.value = s.more ?? "";
+  if (s.rows) { now.rows = structuredClone(s.rows); now.until = 0; lines(); recipes.buttons(); }
   if (picture) take(picture);
   else { chosen(); run(0); }
 }
@@ -490,6 +503,14 @@ const does = {
   unpick: () => { if (open) open.file = null; adapt(); run(0); },
   stop: () => open?.busy && halt(open.busy),
   again: () => { if (open?.tool.id === "fake") set("seed", String((Number(open.opts.seed) + 1) % 2 ** 31)); run(0); },
+  ...recipes.does,
+  "row-until": (el) => {
+    if (!open) return;
+    const n = Number(el.dataset.i) + 1;
+    open.until = n === open.until || n === open.rows.length ? 0 : n;
+    lines(n - 1, "row-until");
+    run(0);
+  },
   "row-add": () => reorder("row-add"),
   "row-up": (el) => reorder("row-up", el),
   "row-down": (el) => reorder("row-down", el),
@@ -566,8 +587,13 @@ export function listen(main) {
       if (own) { field("[data-knob=side]")?.focus(); return; }
       return many() && album.on() ? album.tuned() : run(0);
     }
-    const row = el.dataset.cell && open.rows[Number(el.closest("li")?.dataset.i)];
-    if (row) row[el.dataset.cell ?? ""] = el.value;
+    if (recipes.input(el)) return;
+    const cell = el.dataset.cell ?? "", i = Number(el.closest("li")?.dataset.i), row = cell && open.rows[i];
+    if (row) {
+      row[cell] = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked !== ("flip" in el.dataset) ? "on" : "" : el.value;
+      if (open.tool.rows?.turned?.(row, cell)) { lines(); /** @type {HTMLElement | null} */ ($(`#t-rows li[data-i="${i}"] [data-cell="${cell}"]`))?.focus(); }
+      recipes.buttons();
+    }
     if (el.dataset.knob) {
       if (el.dataset.knob === "to") open.chosen = true;
       open.opts[el.dataset.knob] = el instanceof HTMLInputElement && el.type === "checkbox" ? el.checked !== !!open.tool.knobs.find((k) => k.id === el.dataset.knob)?.flip ? "on" : "" : el.value;

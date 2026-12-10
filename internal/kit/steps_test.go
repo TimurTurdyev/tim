@@ -36,10 +36,10 @@ func TestSteps(t *testing.T) {
 		}
 	}
 	back := `[{"tool":"base64","opt":{"mode":"off"}},{"tool":"json"}]`
-	if f := steps(t, "AAEC/w==", back).Fault; f == nil || !strings.Contains(f.Text, "шаг 1") || !strings.Contains(f.Text, "байты") {
+	if f := steps(t, "AAEC/w==", back).Fault; f == nil || !strings.Contains(f.Text, "Шаг 1") || !strings.Contains(f.Text, "байты") {
 		t.Errorf("%+v", f)
 	}
-	if f := steps(t, strings.Repeat("a", MaxText-10), `[{"tool":"base64","opt":{"mode":"on"}},{"tool":"text","opt":{"do":"upper"}}]`).Fault; f == nil || !strings.Contains(f.Text, "шаг 2") {
+	if f := steps(t, strings.Repeat("a", MaxText-10), `[{"tool":"base64","opt":{"mode":"on"}},{"tool":"text","opt":{"do":"upper"}}]`).Fault; f == nil || !strings.Contains(f.Text, "Шаг 2") {
 		t.Errorf("%+v", f)
 	}
 }

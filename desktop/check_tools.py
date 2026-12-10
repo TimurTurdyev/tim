@@ -1,6 +1,6 @@
 """Раздел "Инструменты": каждый на примере, работа в редакторе, очистка, сохранение и приватность.
 Данные только выдуманные. Сторожевой адрес слышит любое обращение, даже без самих данных."""
-import http.server, json, os, pathlib, subprocess, threading, time
+import base64, http.server, json, os, pathlib, subprocess, threading, time
 
 MARK = "MARKER-7f3a91"
 # Что должно быть в результате примера.
@@ -8,7 +8,7 @@ EXPECT = {
     "json": '"id": 90071992547409931', "sql": "LEFT JOIN customers", "xml": "<customer>Анна</customer>", "time": "2026-12-23T", "cron": "по будням", "table": "Чай, зеленый",
     "yaml": "total: 4310.50", "number": "3735928559", "diff": "store: redis", "lists": "vera@example.com", "text": "Символов", "escape": "C:\\\\temp\\nСказал", "markdown": "Выпуск 2.4",
     "base64": "0J/RgNC40LLQtdGCLCDQvNC40YA=", "b64image": "data:image/png;base64,iVBOR", "jwt": "Подпись верна", "url": "чай", "html": "&lt;a href=", "gzip": "H4sI", "qr": "байт",
-    "cert": "shop.example.com, www.example.com", "hash": "5d41402abc4b2a76b9719d911017c592", "password": "Стойкость", "uuid": "-4", "fake": "@example.com", "lorem": ".", "jsonpath": "Чай зеленый", "regex": "3h", "redact": "Authorization: [SECRET-1]",
+    "cert": "shop.example.com, www.example.com", "hash": "5d41402abc4b2a76b9719d911017c592", "password": "Стойкость", "uuid": "-4", "fake": "@example.com", "steps": "[SECRET-1]", "lorem": ".", "jsonpath": "Чай зеленый", "regex": "3h", "redact": "Authorization: [SECRET-1]",
     "xsd": "это не число", "image": "байт", "vision": "Протанопия"}
 # Плохой ввод и слова ошибки.
 WRONG = {
@@ -79,6 +79,7 @@ def run(c, home):
 
     # Одна часть при отладке: TIM_PART=inventing check.py --tools
     parts = {"matches": lambda: matches(c, home, js, ok, wait, click, put, go, out), "cleaning": lambda: cleaning(c, home, js, ok, wait, click, put, go, out),
+             "chaining": lambda: chaining(c, home, js, ok, wait, click, put, go, out),
              "inventing": lambda: inventing(c, home, js, ok, wait, click, put, go, knob, out)}
     only = os.environ.get("TIM_PART")
     if only:
@@ -385,6 +386,89 @@ def cleaning(c, home, js, ok, wait, click, put, go, out):
     ok("обезличивание: IP можно оставить", wait("text('.res') === 'password=[SECRET-1] from 192.0.2.17'"), js(out))
 
 
+def chaining(c, home, js, ok, wait, click, put, go, out):
+    """Цепочка: шаги, промежуточный результат, рецепты вместе с терминалом."""
+    book = home / ".config/tim/tool-recipes.json"
+    res = "text('.res')"
+    pick = lambda q, v: js(f"(s => (s.value = {json.dumps(v)}, s.dispatchEvent(new Event('input', {{bubbles: true}})), 1))($({json.dumps(q)}))")
+    cli = lambda *a: subprocess.run([str(home / "tim-cli"), "tool", *a], capture_output=True, text=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"}, stdin=subprocess.DEVNULL)
+    subprocess.run(["go", "build", "-o", str(home / "tim-cli"), "."], cwd=c.HERE.parent, check=True)
+    go("steps")
+    click("[data-t=sample]")
+    ok("цепочка: пример в три шага", wait(f"{res}.includes('\"token\": \"[SECRET-1]\"') && document.querySelectorAll('li.step').length === 3"), js(out))
+    c.shot("steps")
+    c.shot("steps-light", light=True)
+    click("[data-t=row-until][data-i='0']")
+    ok("цепочка: виден результат первого шага", wait(f"{res}.startsWith('{{\"user\":\"anna@') && {out}.includes('шаг 1 из 3')"), js(out))
+    click("[data-t=row-until][data-i='0']")
+    ok("цепочка: снова весь результат", wait(f"{res}.includes('[SECRET-1]') && !{out}.includes('промежуточный')"), js(out))
+    click("[data-t=row-up][data-i='1']")
+    ok("цепочка: после перестановки ошибка с номером шага", wait("text('.fault').startsWith('Шаг 1, JSON')"), js(out))
+    click("[data-t=row-down][data-i='0']")
+    pick("li[data-i='1'] [data-cell=indent]", "none")
+    ok("цепочка: настройка шага", wait(f"{res} === '{{\"user\":\"[EMAIL-1]\",\"token\":\"[SECRET-1]\",\"ip\":\"[IP-1]\"}}'"), js(out))
+    whole = js(res)
+    raw = js("$('#t-text').value")
+    ok("рецепт: без имени не сохранить", js("$('[data-t=r-save]').disabled") is True and not book.exists())
+    put("#r-name", "Разбор")
+    click("[data-t=r-save]")
+    ok("рецепт сохранен", wait("text('#toast') === 'Рецепт сохранен' && $('#r-pick').value === 'Разбор' && text('[data-t=r-save]') === 'Обновить'"), js("text('#toast')"))
+    ok("рецепт: данных в файле нет", raw not in book.read_text() and "anna" not in book.read_text() and (book.stat().st_mode & 0o777) == 0o600)
+    (home / "in.txt").write_text(raw)
+    ran = cli("steps", "--recipe", "разбор", str(home / "in.txt"))
+    ok("рецепт из окна работает в терминале так же", ran.stdout == json.dumps(whole, ensure_ascii=False, separators=(",", ":")) + "\n" if not isinstance(whole, str) else ran.stdout.rstrip("\n") == whole, ran.stdout + ran.stderr)
+
+    ok("терминал правит рецепт", cli("steps", "--step", "json sort", "--save", "Разбор", "--replace").returncode == 0)
+    click("[data-t=row-drop][data-i='2']")
+    click("[data-t=r-save]")
+    ok("устаревшая правка окна отклонена, шаги на экране целы", wait("text('#toast').includes('уже изменен')") and js("document.querySelectorAll('li.step').length") == 2 and "json sort" in cli("recipes").stdout, js("text('#toast')"))
+    click("[data-t=r-save]")
+    ok("занятое имя не перезаписывается", wait("text('#toast').includes('уже есть')") and "json sort" in cli("recipes").stdout, js("text('#toast')"))
+    ok("терминал удалил и создал заново", cli("recipes", "rm", "Разбор", "-y").returncode == 0 and cli("steps", "--step", "xml", "--save", "Второй").returncode == 0)
+    js("window.dispatchEvent(new Event('focus')) && 1")
+    ok("окно увидело новый список", wait("[...$('#r-pick').options].map(o => o.value).join() === ',Второй'"), js("$('#r-pick').innerHTML"))
+    pick("#r-pick", "Второй")
+    ok("несохраненные шаги защищены вопросом", wait("text('.ask').includes('Открыть другой рецепт')"), js("text('#over')"))
+    click(".ask [data-yes]")
+    ok("рецепт из терминала открыт в окне", wait("document.querySelectorAll('li.step').length === 1 && $('[data-cell=tool]').value === 'xml' && $('#r-name').value === 'Второй'"), js("$('#t-rows').innerText"))
+    click("[data-t=r-drop]")
+    wait("text('.ask').includes('Удалить рецепт')")
+    c.shot("steps-drop")
+    c.key("Escape")
+    ok("отказ оставляет рецепт", "Второй" in book.read_text())
+    click("[data-t=r-drop]")
+    wait("!!$('.ask [data-yes]')")
+    click(".ask [data-yes]")
+    ok("рецепт удален, шаги на экране", wait("text('#toast') === 'Рецепт удален'") and "Второй" not in book.read_text() and js("document.querySelectorAll('li.step').length") == 1, js("text('#toast')"))
+
+    good = js("[...$('[data-cell=tool]').options].map(o => o.value)")
+    refused = []
+    for tool in good:
+        pick("[data-cell=tool]", tool)
+        put("#t-text", "[1]")
+        wait("!text('#t-state').includes('Считаю')")
+        time.sleep(.35)
+        if js(f"/цепочк|настройка|не сказано/.test({out})"):
+            refused.append(tool)
+    ok("все действия окна приняты ядром", len(good) == 12 and not refused, str(refused))
+    book.write_text("{")
+    js("window.dispatchEvent(new Event('focus')) && 1")
+    ok("битый файл назван", wait("text('#r-note').includes('не разобрать')"), js("text('#t-recipes')"))
+    put("#r-name", "Новый")
+    click("[data-t=r-save]")
+    time.sleep(.3)
+    ok("битый файл не перезаписан", book.read_text() == "{")
+    book.unlink()
+    click("[data-t=wipe]")
+    click("[data-t=sample]")
+    wait(f"{res}.includes('[SECRET-1]')")
+    c.tool("window_control", action="set_size", width=980, height=560)
+    time.sleep(.3)
+    ok("цепочка: 980x560 без прокрутки вбок", js("document.documentElement.scrollWidth <= innerWidth && $('#t-rows').scrollWidth <= $('#t-rows').clientWidth && [...document.querySelectorAll('#t-cap > button')].every(b => b.getBoundingClientRect().right <= innerWidth)") is True)
+    c.shot("steps-980")
+    c.tool("window_control", action="set_size", width=1080, height=680)
+
+
 def inventing(c, home, js, ok, wait, click, put, go, knob, out):
     """Генератор: поля, порядок, форматы, целый файл."""
     go("fake")
@@ -469,7 +553,7 @@ def privacy(c, home, js, ok, wait, click, put, go, knob, out, trap):
         ("xsd", f'<a xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="{trap}/hint.xsd">{MARK}</a>', f'<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:include schemaLocation="{trap}/inc.xsd"/><xs:import namespace="u" schemaLocation="{trap}/imp.xsd"/><xs:element name="a"/></xs:schema>'),
         ("yaml", f'{{"$ref": "{trap}/ref", "m": "{MARK}"}}', ""), ("json", f'{{"$schema": "{trap}/schema", "m": "{MARK}"}}', ""), ("url", f"{trap}/open?m={MARK}", ""), ("html", f'<img src="{trap}/h.png">{MARK}', ""),
         ("table", f'[{{"a": "=WEBSERVICE(\\"{trap}/x\\")", "m": "{MARK}"}}]', ""), ("diff", f"<img src={trap}/d>{MARK}", "b"), ("lists", MARK, MARK), ("text", MARK, ""), ("escape", MARK, ""), ("base64", MARK, ""), ("gzip", MARK, ""),
-        ("qr", f"{trap}/qr?{MARK}", ""), ("hash", MARK, ""), ("sql", f"select '{MARK}'", ""), ("regex", MARK, "M+"), ("redact", f"{trap}/r password={MARK}-1", ""), ("jsonpath", f'["{MARK}"]', "$[0]"), ("cert", MARK, ""), ("time", MARK, ""), ("cron", MARK, ""), ("number", MARK, ""),
+        ("qr", f"{trap}/qr?{MARK}", ""), ("hash", MARK, ""), ("sql", f"select '{MARK}'", ""), ("regex", MARK, "M+"), ("redact", f"{trap}/r password={MARK}-1", ""), ("steps", MARK, ""), ("steps", base64.b64encode(json.dumps({"m": MARK, "u": trap}).encode()).decode(), ""), ("jsonpath", f'["{MARK}"]', "$[0]"), ("cert", MARK, ""), ("time", MARK, ""), ("cron", MARK, ""), ("number", MARK, ""),
         # Заголовок {"alg":"RS256","jku":".../jwks"}: ключ по ссылке из токена не берется.
         ("jwt", c.token({"alg": "RS256", "jku": f"{trap}/jwks", "x5u": f"{trap}/x5u"}, {"m": MARK}), "-----BEGIN PUBLIC KEY-----")):
         go(tool)

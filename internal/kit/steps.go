@@ -115,7 +115,7 @@ func runSteps(ctx context.Context, q Request) (Result, error) {
 			return Result{}, stopped(ctx)
 		}
 		e, _ := Find(s.Tool)
-		where := fmt.Sprintf("шаг %d, %s: ", i+1, e.Title)
+		where := fmt.Sprintf("Шаг %d, %s: ", i+1, e.Title)
 		if i > 0 && len(text) > MaxText {
 			return Result{}, errors.New(where + "на вход пришло больше 2 МБ")
 		}

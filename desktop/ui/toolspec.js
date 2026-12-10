@@ -1,6 +1,6 @@
 // Каталог раздела "Инструменты": чем инструменты отличаются друг от друга. Сами преобразования - в Go, пакет kit.
 
-import { fields } from "./rows.js";
+import { fields, steps } from "./rows.js";
 
 /** @import { Rows } from "./rows.js" */
 /** Настройка: of - выбор, on - флажок, min и max - число, hold - строка с подсказкой. flip - флажок наоборот: стоит, когда значение пустое. when - видна при таком значении другой настройки. */
@@ -10,7 +10,7 @@ import { fields } from "./rows.js";
 /** @typedef {{ id: string, group: number, title: string, hint: string, words: string, view: "edit" | "diff" | "image" | "make",
  *  input?: string, hold?: string, more?: string, moreHold?: string, line?: boolean, secret?: boolean, file?: string, lang?: string, about?: string, rows?: Rows, knobs: Knob[],
  *  needs?: Record<string, "text" | "file" | "both">, noMore?: string[], swap?: [string, string],
- *  sample: { text?: string, more?: string, opts?: Record<string, string>, picture?: boolean, made?: boolean } }} Tool */
+ *  sample: { text?: string, more?: string, opts?: Record<string, string>, picture?: boolean, made?: boolean, rows?: Record<string, string>[] } }} Tool */
 
 /** Название и значок. @type {[string, string][]} */
 export const groups = [["Форматирование", "indent"], ["Преобразования", "swap"], ["Текст", "report"], ["Кодирование", "code"], ["Генераторы", "spark"], ["Проверки", "check"], ["Графика", "image"]];
@@ -50,6 +50,8 @@ export const tools = [
   { id: "redact", group: 2, title: "Обезличить лог", hint: "Секреты, почта, IP", words: "анонимизировать маскировать redact mask log журнал секреты ip email персональные", view: "edit", input: "Лог", hold: "Вставь лог или настройки", about: "Одинаковые значения получают одну метку",
     knobs: [{ id: "keep-secrets", label: "Секреты", flip: true }, { id: "keep-mail", label: "Почта", flip: true }, { id: "keep-ip", label: "IP-адреса", flip: true }],
     sample: { text: "2026-12-23 10:14:02 login anna@example.com from 192.0.2.17\nAuthorization: Bearer abc.def.ghi\nCookie: sid=SECRET; theme=dark\nDB_PASSWORD=\"two words\"\nconnect postgres://user:p%40ss@example.invalid/db\n{\"password\":\"abc\\\"def\",\"client\":\"2001:db8::17\"}\n2026-12-23 10:15:40 logout anna@example.com from 192.0.2.17" } },
+  { id: "steps", group: 2, title: "Цепочка", hint: "Несколько шагов подряд", words: "рецепт pipeline шаги последовательность автоматизация recipe", view: "edit", input: "Текст", hold: "Вставь данные для первого шага", rows: steps(() => tools), knobs: [],
+    sample: { text: "eyJ1c2VyIjoiYW5uYUBleGFtcGxlLmNvbSIsInRva2VuIjoiZGVtby0xNyIsImlwIjoiMTkyLjAuMi4xNyJ9", rows: [{ tool: "base64", mode: "off" }, { tool: "json" }, { tool: "redact" }] } },
   { id: "escape", group: 2, title: "Экранирование", hint: "Кавычки, переносы", words: "escape unescape backslash слэш", view: "edit", input: "Текст", hold: "Вставь текст", knobs: [mode(["on", "Экранировать"], ["off", "Восстановить"]), { id: "ascii", label: "Не-ASCII как \\u", when: ["mode", "on"] }], swap: ["on", "off"], sample: { text: 'Путь: C:\\temp\nСказал: "привет"\tи ушел' } },
   { id: "markdown", group: 2, title: "Markdown", hint: "Превью и HTML", words: "маркдаун md preview превью readme", view: "edit", input: "Markdown", hold: "Вставь Markdown", knobs: [{ id: "show", label: "Показать", of: [["page", "Превью"], ["html", "HTML"]] }], lang: "xml",
     sample: { text: "# Выпуск 2.4\n\nЧто нового:\n\n- **Инструменты** прямо в окне\n- [ ] документация, [черновик](https://example.com/draft)\n- [x] проверки\n\n| Раздел | Готово |\n|---|---|\n| Текст | да |\n| Графика | почти |\n\n> Данные никуда не уходят.\n\n```\nmake check\n```" } },
