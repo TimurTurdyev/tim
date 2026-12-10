@@ -20,6 +20,22 @@ func TestRedact(t *testing.T) {
 		`{"password":"abc\\","n":1}`:                                                                 `{"password":"[SECRET-1]","n":1}`,
 		`{"m":"{\"password\":\"a\\\"b\",\"n\":1}"}`:                                                  `{"m":"{\"password\":\"[SECRET-1]\",\"n\":1}"}`,
 		`{"token":12345,"pwd":null,"api_key":["a","b"]}`:                                             `{"token":"[SECRET-1]","pwd":null,"api_key":"[SECRET-2]"}`,
+		`{"token":{"value":"M1","b":["}",{"c":"\"]"}]},"n":1}`:                                       `{"token":"[SECRET-1]","n":1}`,
+		`{"token":["a]b","M2"],"n":1}`:                                                               `{"token":"[SECRET-1]","n":1}`,
+		`{"m":"{\"token\":{\"v\":\"}M\"},\"pwd\":7}","n":1}`:                                         `{"m":"{\"token\":\"[SECRET-1]\",\"pwd\":\"[SECRET-2]\"}","n":1}`,
+		`{"m":"{\"token\":{\"v\":\"cut","n":1}`:                                                      `{"m":"{\"token\":\"[SECRET-1]\"","n":1}`,
+		"{'token': {'v': 'M x'}, 'n': 1}":                                                            "{'token': '[SECRET-1]', 'n': 1}",
+		`{"token":{"v":"cut` + "\nnext":                                                              `{"token":"[SECRET-1]"`,
+		"token: {\n  v: 'M x'\n}\nn: 1":                                                              "token: [SECRET-1]\nn: 1",
+		"PASSWORD=[a]b [c\nB=1":                                                                      "PASSWORD=[SECRET-1] [c\nB=1",
+		"token:\n  value: M\n  other: N\nn: 1":                                                       "token:\n  [SECRET-1]\nn: 1",
+		"- name: DB_PASSWORD\n  value: |\n    M\n  n: 1":                                             "- name: DB_PASSWORD\n  value: |\n    [SECRET-1]\n  n: 1",
+		`{"password":"false","pwd":false} password=null`:                                             `{"password":"[SECRET-1]","pwd":false} password=[SECRET-2]`,
+		`PASSWORD=prefix"hello WORLD"tail x`:                                                         "PASSWORD=[SECRET-1] x",
+		"PASSWORD=pre'a b'\"c\nd\" x":                                                                "PASSWORD=[SECRET-1] x",
+		`sh -c "PASSWORD=pre\"a b\" run" x="1"`:                                                      `sh -c "PASSWORD=[SECRET-1] run" x="1"`,
+		`{"m":"password=don't","n":1}`:                                                               `{"m":"password=[SECRET-1]","n":1}`,
+		`curl -u anna:pre"a b" http://h`:                                                             "curl -u anna:[SECRET-1] http://h",
 		`{"cmd":"curl -H \"Authorization: Bearer x\" u"}`:                                            `{"cmd":"curl -H \"Authorization: [SECRET-1]\" u"}`,
 		`curl -H 'Cookie: a="b"; c=d' -u anna:pw http://h`:                                           `curl -H 'Cookie: [SECRET-1]' -u anna:[SECRET-2] http://h`,
 		`{"password":"M","password_confirmation":"M","passwordConfirm":"N"}`:                         `{"password":"[SECRET-1]","password_confirmation":"[SECRET-1]","passwordConfirm":"[SECRET-2]"}`,
@@ -52,6 +68,8 @@ func TestRedact(t *testing.T) {
 		"логин анна@пример.рф, icon@2x.png git@git.invalid:a":                                        "логин [EMAIL-1], icon@2x.png git@git.invalid:a",
 		"192.0.2.1:443 [2001:DB8::1]:80 2001:db8::1. fe80::1%en0":                                    "[IP-1]:443 [[IP-2]]:80 [IP-2]. [IP-3]",
 		"::ffff:192.0.2.1 192.0.2.1-192.0.2.2 198.51.100.0/24":                                       "[IP-1] [IP-1]-[IP-2] [IP-3]/24",
+		"ip:2001:db8::1 source:2001:db8::1 [2001:db8::2:error] addr:2001:db8:0:0:0:0:0:3:80,":        "ip:[IP-1] source:[IP-1] [[IP-2]:error] addr:[IP-3]:80,",
+		"crate::abc::def1 e::a::b1 face:12:30:45 05:12:30:45:error":                                  "",
 		"v1.2.3.4 Chrome/120.0.0.1 1.2.3 300.1.1.1 1.2.3.4.5 12:30:45 std::x a::b 02:42:ac:11:00:02": "",
 		"tokenizer: x bypass=1 tokens=5 Token::new compass: n password=":                             "",
 		"[SECRET-3] password=pw password=[SECRET-3]":                                                 "[SECRET-3] password=[SECRET-4] password=[SECRET-3]",
@@ -83,13 +101,16 @@ func TestRedactLeavesNoTail(t *testing.T) {
 			}
 		}
 	}
-	start := time.Now()
-	for _, unit := range []string{"token=\"", "token=", "token='x'y", "pass:\n", "token=\\", "a\\\"password:'", "x@", "1.1.1.1:", "aaaa::", "://a:", "curl -u ", "password: |\n ", "cookie: \n "} {
-
-		good(t, do(t, "redact", strings.Repeat(unit, MaxText/8/len(unit)), ""))
+	size := MaxText / 8
+	if raced {
+		size /= 16 // время меряет обычный запуск, здесь только верность
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Error("слишком долго", d)
+	for _, unit := range []string{"token=\"", "token=", "token={\n", "\"token\":{", "\"name\":\"token\",\"value\":[", "token=a\"", "token=a' ", "token={\"a\":1}", "token:\n ", "token='x'y", "pass:\n", "token=\\", "a\\\"password:'", "x@", "1.1.1.1:", "aaaa::", "://a:", "curl -u ", "password: |\n ", "cookie: \n "} {
+		start := time.Now()
+		good(t, do(t, "redact", strings.Repeat(unit, size/len(unit)), ""))
+		if d := time.Since(start); d > time.Second && !raced {
+			t.Errorf("%q: слишком долго, %v", unit, d)
+		}
 	}
 }
 

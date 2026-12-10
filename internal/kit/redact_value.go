@@ -10,11 +10,13 @@ type quotes struct {
 }
 
 // valueKind: whole - до конца строки; fold - с продолжением на строках с отступом; field - поле адреса или формы;
-// json - имя в кавычках; apart - соседние куски не приклеивать; quote и depth - кавычка вокруг всего; line - место имени.
+// json - имя в кавычках; apart - соседние куски не приклеивать; quote и depth - кавычка вокруг всего; line - место имени;
+// spare - сколько байт еще можно просмотреть в поисках скобок, которые не закрыты.
 type valueKind struct {
 	whole, fold, field, json, apart bool
 	quote                           byte
 	depth, line                     int
+	spare                           *int
 }
 
 // near: кавычка, внутри которой стоит имя на месте n, и сколько косых черт перед ней.
@@ -98,20 +100,24 @@ func secretValue(s string, i int, k valueKind) (from, to int, bare bool) {
 		}
 		return open + 1, to, false
 	}
-	if i < len(s) && (s[i] == '|' || s[i] == '>') && k.whole && !k.fold {
+	if i < len(s) && strings.IndexByte("|>\r\n", s[i]) >= 0 && k.whole && !k.fold {
 		if to := block(s, i, k.line); to > 0 {
 			from = i + strings.IndexByte(s[i:], '\n') + 1
 			from += len(s[from:to]) - len(strings.TrimLeft(s[from:to], " \t"))
 			return from, to, false
 		}
 	}
+	inner := i
+	if i < len(s) && (s[i] == '{' || s[i] == '[') && !k.fold && !k.field {
+		end, whole := nested(s, i, k)
+		if k.json {
+			return i, end, true
+		}
+		if whole {
+			inner = end
+		}
+	}
 	if k.json && i < len(s) {
-		if s[i] == '{' {
-			return i, i, false
-		}
-		if s[i] == '[' {
-			return i, min(until(s, i, "]")+1, len(s)), true
-		}
 		return i, until(s, i, ",}] \t\r\n"), true
 	}
 	stop := " \t\r\n"
@@ -121,11 +127,15 @@ func secretValue(s string, i int, k valueKind) (from, to int, bare bool) {
 	if k.field {
 		stop += "&#"
 	}
-	to = i
+	to = inner
 	for to < len(s) && strings.IndexByte(stop, s[to]) < 0 {
 		if s[to] == k.quote && k.quote != 0 && closes(slashes(s[i:], to-i), k.depth) {
 			to = max(i, to-k.depth)
 			return i, to, false
+		}
+		if strings.IndexByte("\"'`", s[to]) >= 0 && !k.whole && !k.field && to+1 < len(s) && strings.IndexByte("\r\n,;)]}", s[to+1]) < 0 {
+			to = past(s, to, slashes(s[i:], to-i), k)
+			continue
 		}
 		if s[to] == '\\' && to+1 < len(s) && (k.quote == 0 || strings.IndexByte("\"'`\\", s[to+1]) < 0) { // HEAD\ TAIL
 			to++
@@ -146,6 +156,59 @@ func secretValue(s string, i int, k valueKind) (from, to int, bare bool) {
 		to--
 	}
 	return i, to, false
+}
+
+// nested: конец объекта или списка вместе со всем, что внутри. Если скобки не закрыты, скрывается все до конца.
+func nested(s string, i int, k valueKind) (end int, whole bool) {
+	if *k.spare <= 0 {
+		return len(s), true
+	}
+	open, run, level := byte(0), 0, 0
+	for n := i; n < len(s); n++ {
+		switch c := s[n]; {
+		case c == '"' || c == '\'':
+			r := slashes(s[i:], n-i)
+			if c == k.quote && (r < k.depth || !k.json && closes(r, k.depth)) {
+				return n, false // кончилась строка, внутри которой все это лежит
+			}
+			if open == 0 {
+				open, run = c, r
+			} else if c == open && closes(r, run) {
+				open = 0
+			}
+		case open != 0:
+		case c == '{' || c == '[':
+			level++
+		case c == '}' || c == ']':
+			if level--; level == 0 {
+				return n + 1, true
+			}
+		}
+	}
+	*k.spare -= len(s) - i
+	return len(s), false
+}
+
+// past: место после куска в кавычках, который приклеен к началу без них: prefix"a b". run - косые перед кавычкой.
+func past(s string, i, run int, k valueKind) int {
+	q := s[i]
+	for n := i + 1; n < len(s); n++ {
+		c := s[n]
+		if c == '\n' && (q != '"' || k.quote != 0) {
+			return n
+		}
+		if c != q && (c != k.quote || k.quote == 0) {
+			continue
+		}
+		r := slashes(s[i+1:], n-i-1)
+		if k.quote != 0 && c == k.quote && closes(r, k.depth) {
+			return n
+		}
+		if c == q && closes(r, run) {
+			return n + 1
+		}
+	}
+	return until(s, i, "\r\n")
 }
 
 // glued: конец значения, которое в оболочке склеено из кусков в разных кавычках.

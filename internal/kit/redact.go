@@ -43,11 +43,10 @@ var (
 	coverKinds = []struct{ opt, tag, title string }{{"keep-secrets", "SECRET", "Секреты"}, {"keep-mail", "EMAIL", "Почта"}, {"keep-ip", "IP", "IP-адреса"}}
 )
 
-// cover: кусок текста, который надо скрыть. key - по чему узнаются повторы, quote - вернуть кавычки вокруг метки.
+// cover: кусок текста, который надо скрыть. key - по чему узнаются повторы, wrap - кавычки, которые нужны вокруг метки.
 type cover struct {
 	from, to, kind int
-	key            string
-	quote          bool
+	key, wrap      string
 }
 
 func redactText(ctx context.Context, q Request) (Result, error) {
@@ -102,11 +101,7 @@ func redactText(ctx context.Context, q Request) (Result, error) {
 		}
 		total[c.kind]++
 		b.WriteString(s[at:c.from])
-		if c.quote {
-			b.WriteString(`"` + names[id] + `"`)
-		} else {
-			b.WriteString(names[id])
-		}
+		b.WriteString(c.wrap + names[id] + c.wrap)
 		at = c.to
 	}
 	b.WriteString(s[at:])
@@ -145,26 +140,28 @@ func join(list, more []cover) []cover {
 
 func findSecrets(s string) []cover {
 	var list []cover
-	add := func(from, to int, quote bool) {
+	add := func(from, to int, wrap string) {
 		if from < 0 || to <= from {
 			return
 		}
 		v := s[from:to]
-		switch strings.ToLower(v) {
-		case "null", "none", "nil", "true", "false", "undefined":
-			return
+		if wrap != "" { // в кавычках или в env это может быть и пароль
+			switch strings.ToLower(v) {
+			case "null", "none", "nil", "true", "false", "undefined":
+				return
+			}
 		}
 		if m := reMasked.FindStringIndex(v); m != nil && m[0] == 0 && m[1] == len(v) {
 			return
 		}
-		list = append(list, cover{from: from, to: to, quote: quote})
+		list = append(list, cover{from: from, to: to, wrap: wrap})
 	}
 	each := func(re *regexp.Regexp, do func(m []int)) {
 		for _, m := range re.FindAllStringSubmatchIndex(s, -1) {
 			do(m)
 		}
 	}
-	around := &quotes{s: s}
+	around, spare := &quotes{s: s}, 16*MaxText
 	done := 0 // внутри уже закрытого значения без кавычек второй раз до его конца не идем
 	each(reKey, func(m []int) {
 		name, wrap := strings.ToLower(s[m[2]:m[3]]), s[m[4]:m[5]]
@@ -178,34 +175,50 @@ func findSecrets(s string) []cover {
 		q, depth := around.near(m[2])
 		whole := header || s[m[6]:m[7]] == ":" && leads(s, m[2])
 		field := m[2] > 0 && (s[m[2]-1] == '?' || s[m[2]-1] == '&')
-		from, to, bare := secretValue(s, m[1], valueKind{whole: whole, fold: header, field: field, json: strings.ContainsAny(wrap, `"'`) && !strings.HasSuffix(wrap, "]"), quote: q, depth: depth, line: m[2], apart: m[1] < done})
-		add(from, to, bare)
+		from, to, bare := secretValue(s, m[1], valueKind{whole: whole, fold: header, field: field, json: strings.ContainsAny(wrap, `"'`) && !strings.HasSuffix(wrap, "]"), quote: q, depth: depth, line: m[2], apart: m[1] < done, spare: &spare})
+		if bare {
+			wrap = strings.Repeat(`\`, depth) + wrap[len(wrap)-1:]
+		} else {
+			wrap = ""
+		}
+		add(from, to, wrap)
 		done = max(done, to)
 	})
 	around = &quotes{s: s}
 	each(reFlag, func(m []int) {
 		if m[1] < len(s) && s[m[1]] != '-' {
 			q, depth := around.near(m[1])
-			from, to, _ := secretValue(s, m[1], valueKind{quote: q, depth: depth, line: m[1]})
-			add(from, to, false)
+			from, to, _ := secretValue(s, m[1], valueKind{quote: q, depth: depth, line: m[1], spare: &spare})
+			add(from, to, "")
 		}
 	})
+	done = 0
 	each(reNamed, func(m []int) {
-		json := strings.ContainsAny(s[m[0]:m[0]+1], `"'`)
-		from, to, bare := secretValue(s, m[1], valueKind{whole: !json, json: json, line: m[1]})
-		add(from, to, bare)
+		if m[1] < done {
+			return
+		}
+		wrap := strings.Trim(s[m[0]:m[0]+1], "nNkK")
+		from, to, bare := secretValue(s, m[1], valueKind{whole: wrap == "", json: wrap != "", line: m[0] + strings.LastIndex(strings.ToLower(s[m[0]:m[1]]), "value"), spare: &spare})
+		if !bare {
+			wrap = ""
+		}
+		add(from, to, wrap)
+		done = max(done, to)
 	})
 	each(reTag, func(m []int) {
 		if m[2] >= 0 {
-			add(m[2], m[3], false)
+			add(m[2], m[3], "")
 		} else {
 			v := strings.TrimSpace(s[m[4]:m[5]])
 			from := m[4] + strings.Index(s[m[4]:m[5]], v)
-			add(from, from+len(v), false)
+			add(from, from+len(v), "")
 		}
 	})
-	each(reSQL, func(m []int) { from, to, _ := secretValue(s, m[2], valueKind{line: m[2]}); add(from, to, false) })
-	each(rePEM, func(m []int) { add(m[0], m[1], false) })
+	each(reSQL, func(m []int) {
+		from, to, _ := secretValue(s, m[2], valueKind{line: m[2], spare: &spare})
+		add(from, to, "")
+	})
+	each(rePEM, func(m []int) { add(m[0], m[1], "") })
 	each(reScheme, func(m []int) {
 		v := s[m[4]:m[5]]
 		if strings.EqualFold(s[m[2]:m[3]], "basic") {
@@ -215,21 +228,23 @@ func findSecrets(s string) []cover {
 		} else if !strings.ContainsAny(v, "0123456789.") {
 			return
 		}
-		add(m[4], m[5], false)
+		add(m[4], m[5], "")
 	})
+	around = &quotes{s: s}
 	each(reCurl, func(m []int) {
-		to := until(s, m[1], " \t\r\n")
+		q, depth := around.near(m[1])
+		from, to, _ := secretValue(s, m[1], valueKind{quote: q, depth: depth, line: m[1], spare: &spare})
 		if q := s[m[2]:m[3]]; q != "" {
-			to = until(s, m[1], q)
+			from, to = m[1], until(s, m[1], q)
 		}
-		add(m[1], to, false)
+		add(from, to, "")
 	})
 	each(reURL, func(m []int) {
 		from, to := userinfo(strings.ToLower(s[m[2]:m[3]]), s[m[4]:m[5]])
-		add(m[4]+from, m[4]+to, false)
+		add(m[4]+from, m[4]+to, "")
 	})
-	each(reDSN, func(m []int) { add(m[2], m[3], false) })
-	each(reKnown, func(m []int) { add(m[0], m[1], false) })
+	each(reDSN, func(m []int) { add(m[2], m[3], "") })
+	each(reKnown, func(m []int) { add(m[0], m[1], "") })
 
 	slices.SortStableFunc(list, func(a, b cover) int { return a.from - b.from })
 	out := list[:0]
@@ -296,17 +311,20 @@ func findAddresses(s string) []cover {
 		return from > 0 && (letter(s[from-1]) || s[from-1] == '.') || to < len(s) && letter(s[to])
 	}
 	for _, m := range reV6.FindAllStringIndex(s, -1) {
-		v := s[m[0]:m[1]]
-		a, err := netip.ParseAddr(v)
-		if err != nil && strings.HasSuffix(v, ":") {
-			v = v[:len(v)-1]
-			a, err = netip.ParseAddr(v)
+		// К адресу через двоеточие прилипают имя слева и слово справа: source:2001:db8::1:error.
+		left, right := m[0]+strings.IndexByte(s[m[0]:m[1]], ':')+1, m[0]+strings.LastIndexByte(s[m[0]:m[1]], ':')
+		for _, at := range [][2]int{{m[0], m[1]}, {m[0], right}, {left, m[1]}, {left, right}} {
+			if at[0] >= at[1] || inside(at[0], at[1]) {
+				continue
+			}
+			v := s[at[0]:at[1]]
+			a, err := netip.ParseAddr(v)
+			if err != nil || v == "::" || strings.Count(v, ":") < 3 && !strings.ContainsAny(v, "0123456789") {
+				continue
+			}
+			six = append(six, cover{from: at[0], to: at[1], kind: 2, key: a.Unmap().String()})
+			break
 		}
-		to := m[0] + len(v)
-		if err != nil || v == "::" || inside(m[0], to) || strings.Count(v, ":") < 3 && !strings.ContainsAny(v, "0123456789") {
-			continue
-		}
-		six = append(six, cover{from: m[0], to: to, kind: 2, key: a.Unmap().String()})
 	}
 	for _, m := range reV4.FindAllStringIndex(s, -1) {
 		a, err := netip.ParseAddr(s[m[0]:m[1]])
