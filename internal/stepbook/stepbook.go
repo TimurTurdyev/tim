@@ -109,6 +109,20 @@ func Save(name string, steps []kit.Step, rev string) (Recipe, error) {
 	})
 }
 
+// Check: пройдет ли Save с этой версией, без записи.
+func Check(name, rev string) error {
+	r, err := Find(name)
+	switch {
+	case errors.Is(err, ErrNone) && rev == "":
+		return nil
+	case errors.Is(err, ErrNone) || err == nil && rev != "" && r.Rev != rev:
+		return ErrStale
+	case err == nil && rev == "":
+		return ErrBusy
+	}
+	return err
+}
+
 // Delete убирает именно ту версию, которую видели.
 func Delete(name, rev string) error {
 	return change(func(list []Recipe) ([]Recipe, error) {

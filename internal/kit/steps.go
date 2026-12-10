@@ -8,12 +8,17 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
 	MaxSteps      = 12
 	MaxStepsBytes = 64 << 10
-	stepsSample   = `[{"tool":"base64","opt":{"mode":"off"}},{"tool":"json"},{"tool":"redact"}]`
+	// NoteCut: на экране начало текста, весь он в File.
+	NoteCut     = "Показаны первые 2 МБ, целиком - в файле"
+	stepsSample = `[{"tool":"base64","opt":{"mode":"off"}},{"tool":"json"},{"tool":"redact"}]`
 )
 
 // stepTools: что можно поставить в цепочку - только текст в текст, без файлов, сети, ключей и выражений.
@@ -97,7 +102,7 @@ func ParseSteps(data string) ([]Step, error) {
 	return CheckSteps(steps)
 }
 
-// StrictJSON: ровно одно значение без незнакомых полей. Decoder.More лишние ] и } после значения не замечает.
+// StrictJSON: ровно одно значение без незнакомых и повторных полей. Decoder.More лишние ] и } после значения не замечает.
 func StrictJSON(data []byte, v any) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
@@ -107,7 +112,40 @@ func StrictJSON(data []byte, v any) error {
 	if _, err := d.Token(); err != io.EOF {
 		return errors.New("после значения есть лишнее")
 	}
-	return nil
+	return noTwins(json.NewDecoder(bytes.NewReader(data)))
+}
+
+// noTwins: из повторных полей encoding/json молча берет последнее, а регистр имен не различает.
+func noTwins(d *json.Decoder) error {
+	t, err := d.Token()
+	if err != nil || t != json.Delim('{') && t != json.Delim('[') {
+		return err
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if t == json.Delim('{') {
+			name, err := d.Token()
+			if err != nil {
+				return err
+			}
+			key := strings.Map(func(r rune) rune {
+				low := r
+				for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+					low = min(low, f)
+				}
+				return low
+			}, name.(string))
+			if seen[key] {
+				return errors.New("поле повторяется")
+			}
+			seen[key] = true
+		}
+		if err := noTwins(d); err != nil {
+			return err
+		}
+	}
+	_, err = d.Token()
+	return err
 }
 
 // runSteps выполняет цепочку внутри одного запуска: срок, отмена и место в очереди у нее общие.
@@ -143,14 +181,22 @@ func runSteps(ctx context.Context, q Request) (Result, error) {
 		if err != nil {
 			return Result{}, stepFault(where, err, i == 0)
 		}
+		size := len(r.Text)
 		if r.Partial {
-			return Result{}, errors.New(where + "получились байты, а не текст: дальше их не передать")
+			data := r.File.Data
+			if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+				return Result{}, errors.New(where + "получились байты, а не текст: дальше их не передать")
+			}
+			if i+1 < last {
+				return Result{}, errors.New(where + "получилось больше 2 МБ: следующему шагу столько не передать")
+			}
+			out.Partial, out.File, size = true, &File{Data: data}, len(data)
 		}
-		if total += len(r.Text); total > maxOut {
+		if total += size; total > maxOut {
 			return Result{}, errors.New(where + "результаты шагов вместе больше 32 МБ")
 		}
 		for _, n := range r.Notes {
-			if n.Level != "info" {
+			if n.Level != "info" && n.Text != NoteCut {
 				out.Notes = append(out.Notes, Note{Level: n.Level, Text: where + n.Quiet()})
 			}
 		}
@@ -161,7 +207,12 @@ func runSteps(ctx context.Context, q Request) (Result, error) {
 	if last == len(steps) && steps[last-1].Tool == "json" {
 		name = "data.json"
 	}
-	out.File = &File{Name: name}
+	if out.Partial {
+		out.File.Name = name
+		out.Notes = append(out.Notes, note("warn", NoteCut))
+	} else {
+		out.File = &File{Name: name}
+	}
 	if last < len(steps) {
 		out.Notes = append([]Note{note("info", "Показан промежуточный результат: шаг %d из %d", last, len(steps))}, out.Notes...)
 	}

@@ -28,12 +28,20 @@ func TestSteps(t *testing.T) {
 	}
 	for list, say := range map[string]string{
 		`[]`: "нет шагов", `[{"tool":"image"}]`: "шаг 1", `[{"tool":"steps"}]`: "шаг 1", `[{"tool":"json","opt":{"x":"y"}}]`: "шаг 1", `[{"tool":"json","opt":{"indent":"9"}}]`: "шаг 1",
-		`[{"tool":"json"},{"tool":"base64"}]`: "шаг 2", `[{"tool":"json","text":"x"}]`: "не разобрать", `[{"tool":"json"}] 1`: "не разобрать", `[{"tool":"json"}]]`: "не разобрать", `[{"tool":"json"}]}`: "не разобрать",
+		`[{"tool":"json"},{"tool":"base64"}]`: "шаг 2", `[{"tool":"json","text":"x"}]`: "не разобрать", `[{"tool":"json"}] 1`: "не разобрать", `[{"tool":"json"}]]`: "не разобрать", `[{"tool":"json"}]}`: "не разобрать", `[{"tool":"xml","Tool":"json"}]`: "не разобрать",
 		"[" + strings.Repeat(`{"tool":"json"},`, MaxSteps) + `{"tool":"json"}]`: "до 12", strings.Repeat(" ", MaxStepsBytes) + "[]": "64 КБ",
 	} {
 		if f := steps(t, "1", list).Fault; f == nil || !strings.Contains(f.Text, say) {
 			t.Errorf("%.60s: %+v", list, f)
 		}
+	}
+	big := strings.Repeat("a", MaxText+1)
+	zip := base64.StdEncoding.EncodeToString(good(t, Run(context.Background(), Request{Tool: "gzip", File: []byte(big), Opt: map[string]string{}})).File.Data)
+	if r := good(t, steps(t, zip, `[{"tool":"gzip","opt":{"mode":"off"}}]`)); !r.Partial || string(r.File.Data) != big || len(r.Text) != MaxText {
+		t.Error("большой текст последнего шага отдан не весь", r.Partial, len(r.Text))
+	}
+	if f := steps(t, zip, `[{"tool":"gzip","opt":{"mode":"off"}},{"tool":"json"}]`).Fault; f == nil || !strings.Contains(f.Text, "Шаг 1") || !strings.Contains(f.Text, "2 МБ") {
+		t.Errorf("%+v", f)
 	}
 	back := `[{"tool":"base64","opt":{"mode":"off"}},{"tool":"json"}]`
 	if f := steps(t, "AAEC/w==", back).Fault; f == nil || !strings.Contains(f.Text, "Шаг 1") || !strings.Contains(f.Text, "байты") {

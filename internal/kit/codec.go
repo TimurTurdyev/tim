@@ -244,7 +244,7 @@ func handleGzip(ctx context.Context, q Request) (Result, error) {
 	if len(r.Text) > MaxText {
 		r.File.Data, r.Partial = out, true
 		r.Text = strings.ToValidUTF8(r.Text[:MaxText], "")
-		r.Notes = append(r.Notes, note("warn", "Показаны первые 2 МБ, целиком - в файле"))
+		r.Notes = append(r.Notes, note("warn", NoteCut))
 	}
 	return r, nil
 }

@@ -326,7 +326,7 @@ func (j *job) explain(r kit.Result, bad string) {
 	for _, n := range r.Notes {
 		text := n.Quiet()
 		switch {
-		case text == bad, j.entry.ID == "gzip" && n.Level == "info", r.Partial && n.Level == "warn":
+		case text == bad, text == kit.NoteCut, j.entry.ID == "gzip" && n.Level == "info", r.Partial && n.Level == "warn" && j.entry.ID != "steps":
 		case n.Level == "warn" || n.Level == "bad":
 			ui.Aside(ui.Warn, text)
 		case chatty:

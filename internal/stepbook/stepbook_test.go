@@ -63,7 +63,7 @@ func TestBrokenFileStays(t *testing.T) {
 	r, err := Save("a", one, "")
 	must(t, r, err)
 	good, _ := os.ReadFile(path)
-	for _, bad := range []string{"", "{", string(good) + "x", string(good) + "]", string(good) + "}\n", string(good) + string(good), strings.Replace(string(good), "tool-recipes/1", "tool-recipes/2", 1), strings.Replace(string(good), `"recipes"`, `"extra": 1, "recipes"`, 1)} {
+	for _, bad := range []string{"", "{", string(good) + "x", string(good) + "]", string(good) + "}\n", string(good) + string(good), strings.Replace(string(good), "tool-recipes/1", "tool-recipes/2", 1), strings.Replace(string(good), `"recipes"`, `"extra": 1, "recipes"`, 1), strings.TrimSuffix(string(good), "}\n") + `,"recipes":[]}`, strings.TrimSuffix(string(good), "}\n") + `,"Recipe\u017f":[]}`} {
 		if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
 			t.Fatal(err)
 		}

@@ -22,6 +22,7 @@ import (
 type stepsFlags struct {
 	list         []string
 	recipe, save string
+	rev          string
 	replace      bool
 	until        int
 }
@@ -31,7 +32,8 @@ func (s *stepsFlags) bind(c *cobra.Command) {
 	f.StringArrayVar(&s.list, "step", nil, `шаг, например "base64 decode"; флаг повторяется, порядок важен`)
 	f.StringVar(&s.recipe, "recipe", "", "взять шаги из сохраненного рецепта")
 	f.StringVar(&s.save, "save", "", "сохранить шаги рецептом с этим именем и ничего не выполнять")
-	f.BoolVar(&s.replace, "replace", false, "с --save: заменить рецепт, который уже есть")
+	f.BoolVar(&s.replace, "replace", false, "с --save: заменить рецепт, который уже есть; нужна --rev")
+	f.StringVar(&s.rev, "rev", "", "с --replace: какую версию заменить, ее печатает recipes show")
 	f.IntVar(&s.until, "until", 0, "остановиться после шага с этим номером и показать его результат")
 	_ = c.RegisterFlagCompletionFunc("recipe", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return recipeNames(), cobra.ShellCompDirectiveNoFileComp
@@ -72,6 +74,9 @@ func (s *stepsFlags) steps() ([]kit.Step, error) {
 
 // use готовит задание: шаги, предел и правила для крайних переносов строки, как у крайних инструментов.
 func (s *stepsFlags) use(j *job) error {
+	if s.replace || s.rev != "" {
+		return errors.New("--replace и --rev нужны только вместе с --save")
+	}
 	steps, err := s.steps()
 	if err != nil {
 		return err
@@ -101,25 +106,31 @@ func (s *stepsFlags) store(args []string) error {
 	if err != nil {
 		return err
 	}
-	rev, done := "", "Сохранено"
+	name := shellq.Quote(strings.TrimSpace(s.save))
+	done := "Сохранено"
+	if !s.replace && s.rev != "" {
+		return errors.New("--rev работает вместе с --replace")
+	}
 	if s.replace {
-		old, err := stepbook.Find(s.save)
-		if err != nil {
-			return err
+		if s.rev == "" {
+			return errors.New("--replace заменяет только ту версию, которую ты видел: добавь --rev. Готовая команда: tim tool recipes show " + name)
 		}
-		rev, done = old.Rev, "Заменено"
+		done = "Заменено"
 	}
 	if runner.DryRun {
+		if err := stepbook.Check(s.save, s.rev); err != nil {
+			return err
+		}
 		ui.Aside(ui.Dim, "Рецепт был бы записан: "+stepsLine(steps))
 		return nil
 	}
-	if _, err = stepbook.Save(s.save, steps, rev); errors.Is(err, stepbook.ErrBusy) {
-		return errors.New("рецепт с таким именем уже есть: заменить - добавь --replace")
+	if _, err = stepbook.Save(s.save, steps, s.rev); errors.Is(err, stepbook.ErrBusy) {
+		return errors.New("рецепт с таким именем уже есть. Посмотреть и заменить: tim tool recipes show " + name)
 	}
 	if err != nil {
 		return err
 	}
-	ui.Aside(ui.Dim, done+". Выполнить: tim tool steps --recipe "+shellq.Quote(strings.TrimSpace(s.save))+" файл")
+	ui.Aside(ui.Dim, done+". Выполнить: tim tool steps --recipe "+name+" файл")
 	return nil
 }
 
@@ -267,7 +278,7 @@ tim tool steps --recipe 'Разбор ответа' answer.txt`,
 				ui.Println(stepWords(s))
 				line += " --step " + shellq.Quote(stepWords(s))
 			}
-			ui.Aside(ui.Dim, "Изменить: "+line+" --save "+shellq.Quote(r.Name)+" --replace")
+			ui.Aside(ui.Dim, "Изменить: "+line+" --save "+shellq.Quote(r.Name)+" --replace --rev "+shellq.Quote(r.Rev))
 			return nil
 		},
 	}))
