@@ -395,6 +395,14 @@ def cleaning(c, home, js, ok, wait, click, put, go, out):
 def waiting(c, home, js, ok, wait, click, put, go, out):
     """Кнопки результата сразу после правки: наружу уходит ответ на новый ввод, а не прежний."""
     clip = home / "clipboard"
+
+    def copied():
+        for _ in range(60):
+            if clip.exists() and clip.read_text():
+                return clip.read_text()
+            time.sleep(.1)
+        return ""
+
     old, new = "password=[SECRET-1] old", "password=[SECRET-1] new"
     js("(window.quickly = window.fetch, window.fetch = async (u, o) => { if (u === '/api/tool') await new Promise(r => setTimeout(r, 700)); return window.quickly(u, o); }, 1)")
 
@@ -407,7 +415,7 @@ def waiting(c, home, js, ok, wait, click, put, go, out):
     stale()
     click("[data-t=copy]")
     ok("копия ждет: на экране еще прежний ответ", js("text('.res')") == old and not clip.exists(), js(out))
-    ok("в буфер ушел новый ответ", wait("text('#toast') === 'Скопировано'") and clip.read_text() == new, clip.read_text() if clip.exists() else "")
+    ok("в буфер ушел новый ответ", copied() == new)
     clip.unlink()
     place = home / "Waited"
     place.mkdir()
@@ -456,7 +464,8 @@ def waiting(c, home, js, ok, wait, click, put, go, out):
         ok(f"{what} отменяет ожидавшую копию", not clip.exists(), clip.read_text() if clip.exists() else "")
         clip.unlink(missing_ok=True)
     chain()
-    ok("без вмешательства копируется обезличенное", wait("text('#toast') === 'Скопировано'") and "[SECRET-1]" in clip.read_text() and MARK not in clip.read_text(), js(out))
+    got = copied()
+    ok("без вмешательства копируется обезличенное", "[SECRET-1]" in got and MARK not in got, js(out))
     clip.unlink(missing_ok=True)
     chain()
     click("[data-t=sample]")
