@@ -139,7 +139,13 @@ func (j *job) run(ctx context.Context) error {
 		return errStopped
 	}
 	if r.Fault != nil {
-		return fault(r.Fault)
+		if err := fault(r.Fault); j.entry.ID != "vision" || !r.Fault.Large {
+			return err
+		}
+		if j.opt["to"] == "png" {
+			return ui.Verdictf("%s: добавь --side 1920 или --to jpeg", r.Fault.Quiet())
+		}
+		return ui.Verdictf("%s: добавь --side 1920", r.Fault.Quiet())
 	}
 	bad, silent := j.verdict(r)
 	if !silent {

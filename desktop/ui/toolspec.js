@@ -6,9 +6,9 @@ import { fields, steps } from "./rows.js";
 /** Настройка: of - выбор, on - флажок, min и max - число, hold - строка с подсказкой. flip - флажок наоборот: стоит, когда значение пустое. when - видна при таком значении другой настройки. */
 /** @typedef {{ id: string, label: string, of?: [string, string][], on?: boolean, flip?: boolean, min?: number, max?: number, range?: boolean, hold?: string, def?: string, when?: [string, ...string[]], secret?: boolean }} Knob */
 /** view: edit - ввод и результат, diff - два ввода над результатом, image - картинка, make - только результат.
- * secret - второе поле или настройка скрыты, пока их не попросят показать. more - второе поле: line - строка, иначе область. swap - значения mode туда и обратно. file - что принимает выбор файла. about - строка под настройками. rows - слева список, а не поле ввода. */
+ * secret - второе поле или настройка скрыты, пока их не попросят показать. more - второе поле: line - строка, иначе область. swap - значения mode туда и обратно. file - что принимает выбор файла. about - строка под настройками. rows - слева список, а не поле ввода. later - файл готовит программа по кнопке, настройки на показ не влияют. */
 /** @typedef {{ id: string, group: number, title: string, hint: string, words: string, view: "edit" | "diff" | "image" | "make",
- *  input?: string, hold?: string, more?: string, moreHold?: string, line?: boolean, secret?: boolean, file?: string, lang?: string, about?: string, rows?: Rows, knobs: Knob[],
+ *  input?: string, hold?: string, more?: string, moreHold?: string, line?: boolean, secret?: boolean, file?: string, lang?: string, about?: string, rows?: Rows, later?: boolean, knobs: Knob[],
  *  needs?: Record<string, "text" | "file" | "both">, noMore?: string[], swap?: [string, string],
  *  sample: { text?: string, more?: string, opts?: Record<string, string>, picture?: boolean, made?: boolean, rows?: Record<string, string>[] } }} Tool */
 
@@ -82,7 +82,7 @@ export const tools = [
     sample: { text: '<order id="17">\n  <customer>Анна</customer>\n  <total>дорого</total>\n</order>', more: '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">\n  <xs:element name="order">\n    <xs:complexType>\n      <xs:sequence>\n        <xs:element name="customer" type="xs:string"/>\n        <xs:element name="total" type="xs:decimal"/>\n      </xs:sequence>\n      <xs:attribute name="id" type="xs:integer" use="required"/>\n    </xs:complexType>\n  </xs:element>\n</xs:schema>' } },
 
   { id: "image", group: 6, title: "Сжать картинку", hint: "Формат, качество", words: "изображение конвертер png jpg jpeg webp gif compress image формат фото", view: "image", file: pictures, knobs: [{ id: "to", label: "Формат", of: [["webp", "WebP"], ["jpeg", "JPEG"], ["png", "PNG"], ["gif", "GIF"], ["bmp", "BMP"], ["tiff", "TIFF"], ["same", "Как был"]] }, { id: "quality", label: "Качество", min: 1, max: 100, def: "80", range: true, when: ["to", "webp", "jpeg", "same"] }, { id: "side", label: "Длинная сторона", hold: "как есть" }, { id: "exact", label: "Без потерь", when: ["to", "webp"] }], sample: { picture: true } },
-  { id: "vision", group: 6, title: "Цветовое зрение", hint: "Дальтонизм", words: "дальтонизм color blind доступность протанопия", view: "image", file: pictures, knobs: [{ id: "kind", label: "Сохранить вариант", of: [["protan", "Протанопия"], ["deutan", "Дейтеранопия"], ["tritan", "Тританопия"], ["gray", "Ахроматопсия"]] }], sample: { picture: true } },
+  { id: "vision", group: 6, title: "Цветовое зрение", hint: "Дальтонизм", words: "дальтонизм color blind доступность протанопия", view: "image", file: pictures, later: true, knobs: [{ id: "kind", label: "Сохранить вариант", of: [["protan", "Протанопия"], ["deutan", "Дейтеранопия"], ["tritan", "Тританопия"], ["gray", "Ахроматопсия"]] }, { id: "to", label: "Формат", of: [["png", "PNG"], ["jpeg", "JPEG"]] }, { id: "side", label: "Размер", of: [["", "Исходный"], ["1920", "До 1920"]] }], sample: { picture: true } },
 ];
 
 /** Подходит ли запрос из Cmd+K или фильтра. @param {Tool} t @param {string[]} words */

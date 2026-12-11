@@ -1,6 +1,6 @@
 """Раздел "Инструменты": каждый на примере, работа в редакторе, очистка, сохранение и приватность.
 Данные только выдуманные. Сторожевой адрес слышит любое обращение, даже без самих данных."""
-import base64, gzip, http.server, json, os, pathlib, subprocess, threading, time
+import base64, gzip, http.server, json, os, pathlib, struct, subprocess, threading, time, zlib
 
 MARK = "MARKER-7f3a91"
 # Что должно быть в результате примера.
@@ -80,6 +80,7 @@ def run(c, home):
     # Одна часть при отладке: TIM_PART=inventing check.py --tools
     parts = {"matches": lambda: matches(c, home, js, ok, wait, click, put, go, out), "cleaning": lambda: cleaning(c, home, js, ok, wait, click, put, go, out),
              "waiting": lambda: waiting(c, home, js, ok, wait, click, put, go, out),
+             "seeing": lambda: seeing(c, home, js, ok, wait, click, go, knob, out),
              "chaining": lambda: chaining(c, home, js, ok, wait, click, put, go, out),
              "inventing": lambda: inventing(c, home, js, ok, wait, click, put, go, knob, out)}
     only = os.environ.get("TIM_PART")
@@ -636,6 +637,107 @@ def photo(c, js, ok, wait, click, go, knob, out):
     wait("document.querySelectorAll('.fault button').length === 2", 5)
     click("[data-t=jpeg]")
     ok("\"Оставить JPEG\" отдает исходный размер", wait(f"{out}.includes('7733 x 5158') && !$('.fault')", 12) and js(fmt) == "jpeg", js(out))
+
+
+def corner(path):
+    """Размер PNG и цвет первой точки: у нее соседей слева и сверху нет, поэтому фильтр строки ее не меняет."""
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", path.name
+    w, h, body, at = *struct.unpack(">II", data[16:24]), b"", 8
+    while at < len(data):
+        n = struct.unpack(">I", data[at:at + 4])[0]
+        if data[at + 4:at + 8] == b"IDAT":
+            body += data[at + 8:at + 8 + n]
+        at += n + 12
+    return (w, h), tuple(zlib.decompressobj().decompress(body, 64)[1:4])
+
+
+def seeing(c, home, js, ok, wait, click, go, knob, out):
+    """Цветовое зрение: снимок 39,9 Мп виден сразу, полный файл готовится по кнопке и только для выбранного."""
+    place = home / "Seen"
+    place.mkdir()
+    save_to, hold = home / "save-to", home / "save-hold"
+    save_to.write_text(str(place))
+    # Лишние запросы видны по счетчику, подготовку файла можно придержать.
+    js("(window.asked = [], window.plain = window.fetch, window.fetch = (u, o) => { window.asked.push(u); return window.plain(u, o); }, 1)")
+    asked = lambda: js("window.asked.filter(u => u.startsWith('/api/tool')).join()")
+
+    def give(name, color, w=7733, h=5158, noise=False):
+        fill = f"for (let y = 0; y < {h}; y += 500) {{ const d = g.createImageData({w}, 500), p = new Uint32Array(d.data.buffer); for (let i = 0; i < p.length; i++) p[i] = 0xff000000 | (Math.random() * 256 | 0) * 0x10101; g.putImageData(d, 0, y); }}" if noise else ""
+        js(f"""(() => {{ const k = document.createElement('canvas'); k.width = {w}; k.height = {h}; const g = k.getContext('2d', {{willReadFrequently: true}});
+            g.fillStyle = '{color}'; g.fillRect(0, 0, {w}, {h}); for (let i = 0; i < 400; i++) {{ g.fillStyle = `hsl(${{i}} 60% 50%)`; g.fillRect(200 + i * 97 % {w}, 200 + i * 61 % {h}, 90, 90); }} {fill}
+            k.toBlob(b => {{ const d = new DataTransfer(); d.items.add(new File([b], '{name}', {{type: 'image/jpeg'}})); $('#t-file').files = d.files; window.given = performance.now(); $('#t-file').dispatchEvent(new Event('change', {{bubbles: true}})); k.width = 0; }}, 'image/jpeg', {.5 if noise else .8}); return 1; }})()""")
+
+    shown = lambda size: wait(f"{out}.includes('Оригинал, {size}') && document.querySelectorAll('.gallery img').length === 5", 15)
+    files = lambda: sorted(p.name for p in place.iterdir())
+    near = lambda a, b: all(abs(x - y) <= 6 for x, y in zip(a, b))
+    toast = lambda: js("text('#toast')")
+    go("vision")
+    give("red.jpg", "#ff0000")
+    ok("зрение: снимок 7733x5158 показан во всех вариантах", shown("7733 x 5158"), js(out))
+    print("   показ 7733x5158:", js("text('#t-state')"))
+    c.shot("vision")
+    c.shot("vision-light", light=True)
+    js("(window.asked = [], 1)")
+    click("[data-kind=gray]")
+    js("($('[data-kind=tritan]').focus(), 1)")
+    c.key("Enter")
+    click("[data-kind=deutan]")
+    ok("зрение: выбор варианта ничего не пересчитывает", js("$('.gallery .on').dataset.kind") == "deutan" and js("$('[data-knob=kind]').value") == "deutan" and asked() == "", asked())
+    began = time.time()
+    click("[data-t=save]")
+    ok("зрение: выбранный вариант сохранен в полном размере", wait("text('#toast').includes('vision-deutan.png, 7733 x 5158')", 20), toast())
+    print(f"   сохранение 7733x5158: {time.time() - began:.1f} с")
+    size, first = corner(place / "vision-deutan.png")
+    ok("зрение: в файле нужный вариант", size == (7733, 5158) and near(first, (163, 144, 0)), str((size, first)))
+    ok("зрение: полный размер в страницу не приходил", asked() == "/api/tool/make", asked())
+
+    hold.touch()
+    click("[data-t=save]")
+    wait("text('#t-state').includes('Готовлю')")
+    time.sleep(2.5)
+    click("[data-kind=gray]")
+    hold.unlink()
+    time.sleep(.6)
+    ok("зрение: смена варианта отменяет сохранение даже при открытом выборе места", files() == ["vision-deutan.png"], str(files()))
+    click("[data-t=save]")
+    give("blue.jpg", "#0000ff", 7001, 5003)
+    ok("зрение: показан второй снимок", shown("7001 x 5003"), js(out))
+    time.sleep(1)
+    ok("зрение: сохранение прежнего снимка отменено", files() == ["vision-deutan.png"], str(files()))
+    click("[data-t=save]")
+    ok("зрение: второй снимок сохраняется", wait("text('#toast').includes('vision-gray.png, 7001 x 5003')", 20), toast())
+    size, first = corner(place / "vision-gray.png")
+    ok("зрение: в файле второй снимок", size == (7001, 5003) and near(first, (76, 76, 76)), str((size, first)))
+    js("(document.querySelector('[data-t=save]').click(), document.querySelector('[data-t=stop]').click(), 1)")
+    time.sleep(2)
+    ok("зрение: остановка сразу после нажатия", len(files()) == 2 and "Готовлю" not in js("text('#t-state')"), str(files()))
+    save_to.unlink()
+    click("[data-t=save]")
+    ok("зрение: закрытый выбор места ничего не пишет", wait("!text('#t-state').includes('Готовлю')", 20) and len(files()) == 2)
+    save_to.write_text(str(place))
+    click("[data-t=save]")
+    ok("зрение: после отказа можно повторить, прежний файл цел", wait("text('#toast').includes('vision-gray 2.png')", 20) and len(files()) == 3, toast())
+
+    give("noise.jpg", "#888888", noise=True)
+    ok("зрение: шумный снимок показан", shown("7733 x 5158"), js(out))
+    click("[data-t=save]")
+    ok("зрение: слишком большой PNG объяснен, варианты на месте", wait("text('.refused').includes('больше 32 МБ')", 20) and js("document.querySelectorAll('.gallery img').length") == 5 and js("$('.refused button').dataset.t") == "make-small", js(out))
+    c.shot("vision-refused")
+    c.tool("window_control", action="set_size", width=980, height=560)
+    time.sleep(.3)
+    ok("зрение: 980x560, все на месте", js("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#t-cap button, .refused button, .gallery button')].every(b => { const r = b.getBoundingClientRect(); return r.right <= innerWidth && r.height > 15; }) && $('.gallery').lastElementChild.getBoundingClientRect().bottom <= $('footer').getBoundingClientRect().top + 1") is True)
+    c.shot("vision-980")
+    c.tool("window_control", action="set_size", width=1080, height=680)
+    click("[data-t=make-small]")
+    ok("зрение: уменьшение сохраняет сразу", wait("text('#toast').includes('1920 x 1280')", 20) and js("$('[data-knob=side]').value === '1920'") is True and not js("!!$('.refused')"), toast())
+    click("[data-t=save]")
+    click("[data-t=wipe]")
+    was = files()
+    time.sleep(2)
+    ok("зрение: очистка отменяет сохранение и убирает снимок", files() == was and not js("!!$('.gallery')"), str(files()))
+    js("(window.fetch = window.plain, 1)")
+    save_to.unlink()
 
 
 def privacy(c, home, js, ok, wait, click, put, go, knob, out, trap):

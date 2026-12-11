@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,9 @@ import (
 const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; " +
 	"connect-src 'self'%s; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
+// makeMark: в номере сохранения, которое готовит файл. Остаток номера случайный и не повторяется.
+const makeMark = "make-"
+
 const maxBody = 2*kit.MaxText*6 + kit.MaxPhoto // текст в JSON бывает до шести раз длиннее
 
 // desktopTools: разделу "Инструменты" от окна нужны буфер и выбор места. Данные здесь не остаются.
@@ -31,6 +35,7 @@ type desktopTools struct {
 
 	mu   sync.Mutex
 	stop map[string]context.CancelFunc
+	gone []string // отмененные сохранения, запрос которых еще не дошел
 }
 
 func (t *desktopTools) api(mux *http.ServeMux) {
@@ -61,6 +66,7 @@ func (t *desktopTools) api(mux *http.ServeMux) {
 		}
 	})
 	mux.HandleFunc("POST /api/tool/save", t.save)
+	mux.HandleFunc("POST /api/tool/make", t.make)
 	mux.HandleFunc("POST /api/tool/sample", func(w http.ResponseWriter, r *http.Request) {
 		var q kit.Request
 		if _, err := open(w, r, &q); err != nil {
@@ -73,7 +79,15 @@ func (t *desktopTools) api(mux *http.ServeMux) {
 }
 
 // halt останавливает одну операцию.
-func (t *desktopTools) halt(id string) { t.haltIf(func(k string) bool { return k == id }) }
+func (t *desktopTools) halt(id string) {
+	t.mu.Lock()
+	if _, on := t.stop[id]; !on && strings.Contains(id, makeMark) {
+		t.gone = append(t.gone, id)
+		t.gone = t.gone[max(0, len(t.gone)-50):]
+	}
+	t.mu.Unlock()
+	t.haltIf(func(k string) bool { return k == id })
+}
 
 func (t *desktopTools) haltIf(mine func(id string) bool) {
 	t.mu.Lock()
@@ -98,19 +112,68 @@ func (t *desktopTools) run(w http.ResponseWriter, r *http.Request) {
 	if len(file) > 0 {
 		q.File = file
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+	ctx, done := t.begin(r.Context(), q.ID)
+	defer done()
+	answer(w, kit.Run(ctx, q.Request))
+}
+
+// begin заводит операцию, которую можно остановить по номеру.
+func (t *desktopTools) begin(parent context.Context, id string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
 	t.mu.Lock()
+	defer t.mu.Unlock()
+	if i := slices.Index(t.gone, id); i >= 0 {
+		t.gone = slices.Delete(t.gone, i, i+1)
+		cancel()
+	}
 	if t.stop == nil {
 		t.stop = map[string]context.CancelFunc{}
 	}
-	t.stop[q.ID] = cancel
-	t.mu.Unlock()
+	t.stop[id] = cancel
+	return ctx, func() {
+		cancel()
+		t.mu.Lock()
+		delete(t.stop, id)
+		t.mu.Unlock()
+	}
+}
+
+// made: чем кончилась подготовка файла. Сам файл в страницу не идет.
+type made struct {
+	saved
+	Size  string     `json:"size,omitempty"`
+	Fault *kit.Fault `json:"fault,omitempty"`
+}
+
+// make готовит файл, спрашивает место и пишет. Отмена действует до самой записи, даже пока открыто окно выбора.
+func (t *desktopTools) make(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		kit.Request
+		ID string `json:"id"`
+	}
+	file, err := open(w, r, &q)
+	if err != nil {
+		answer(w, made{saved: saved{Error: err.Error()}})
+		return
+	}
+	ctx, done := t.begin(r.Context(), q.ID)
+	defer done()
+	if q.Opt == nil {
+		q.Opt = map[string]string{}
+	}
+	q.File, q.Opt["do"] = file, "save"
 	res := kit.Run(ctx, q.Request)
-	t.mu.Lock()
-	delete(t.stop, q.ID)
-	t.mu.Unlock()
-	answer(w, res)
+	if res.Fault != nil || res.File == nil || ctx.Err() != nil {
+		answer(w, made{Fault: res.Fault})
+		return
+	}
+	out := made{saved: t.place(ctx, res.File.Name, res.File.Data)}
+	for _, f := range res.Facts {
+		if f.Key == "Размер" {
+			out.Size = f.Value
+		}
+	}
+	answer(w, out)
 }
 
 // open читает тело: четыре байта длины, описание в JSON, за ним файл.
@@ -147,21 +210,22 @@ func (t *desktopTools) save(w http.ResponseWriter, r *http.Request) {
 		answer(w, saved{Error: err.Error()})
 		return
 	}
-	path, err := t.ask(filepath.Base(q.Name))
+	answer(w, t.place(context.Background(), q.Name, data))
+}
+
+// place спрашивает место и пишет новый файл; пустой ответ - передумали.
+func (t *desktopTools) place(ctx context.Context, name string, data []byte) saved {
+	path, err := t.ask(filepath.Base(name))
 	if err != nil {
-		answer(w, saved{Error: "окно выбора не открылось"})
-		return
+		return saved{Error: "окно выбора не открылось"}
 	}
-	if path == "" {
-		answer(w, saved{})
-		return
+	if path == "" || ctx.Err() != nil {
+		return saved{}
 	}
-	path, err = writeNew(path, data)
-	if err != nil {
-		answer(w, saved{Error: "не сохранено: " + cause(err)})
-		return
+	if path, err = writeNew(path, data); err != nil {
+		return saved{Error: "не сохранено: " + cause(err)}
 	}
-	answer(w, saved{Path: path})
+	return saved{Path: path}
 }
 
 // writeNew создает только новый файл: занятое имя, в том числе ссылкой, получает номер.

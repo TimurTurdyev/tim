@@ -5,12 +5,12 @@ import { bytes, count, esc, icon } from "./html.js";
 import * as recipes from "./recipes.js";
 import * as rows from "./rows.js";
 import { fits, groups, guess, tools } from "./toolspec.js";
-import { outcome, paintWarn } from "./toolview.js";
+import { outcome, paintWarn, refusal } from "./toolview.js";
 
 /** @import { Tool, Knob } from "./toolspec.js" */
 /** @import { ToolResult } from "./types.js" */
 /** Что разделу нужно от окна. @typedef {{ alone?: boolean, open: (id: string) => void, home: () => void, ask: (title: string, text: string, yes: string, run: () => void) => void, toast: (text: string) => void }} Host */
-/** Открытый инструмент: после ухода или очистки он заменяется новым, и запоздалый ответ узнает об этом. @typedef {{ tool: Tool, opts: Record<string, string>, file: File | null, busy: string, again: boolean, result: ToolResult | null, urls: string[], took: number, chosen?: boolean, rows: import("./rows.js").Row[], until: number }} Open */
+/** Открытый инструмент: после ухода или очистки он заменяется новым, и запоздалый ответ узнает об этом. @typedef {{ tool: Tool, opts: Record<string, string>, file: File | null, busy: string, making: string, again: boolean, result: ToolResult | null, urls: string[], took: number, chosen?: boolean, rows: import("./rows.js").Row[], until: number }} Open */
 
 const wait = 200;
 /** @type {Host} */
@@ -78,6 +78,7 @@ function drop() {
   clearTimeout(timer);
   clearTimeout(slow);
   if (open?.busy) halt(open.busy);
+  unmake();
   kept = false;
   wanted = null;
   recipes.leave();
@@ -139,7 +140,7 @@ const sizes = (k) => `<label data-for="side"><span>${k.label}</span><select data
 
 /** @param {Knob} k */
 function knob(k) {
-  if (k.id === "side") return sizes(k);
+  if (k.id === "side" && !k.of) return sizes(k);
   const id = `data-knob="${k.id}"`, was = open?.opts[k.id] ?? "";
   if (k.of) return `<label data-for="${k.id}"><span>${k.label}</span><select ${id}>${k.of.map(([v, t]) => `<option value="${esc(v)}" ${v === was ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>`;
   if (k.range) return `<label data-for="${k.id}"><span>${k.label}</span><input type="range" ${id} min="${k.min}" max="${k.max}" value="${was}"><output>${was}</output></label>`;
@@ -154,7 +155,7 @@ const start = (tool) => Object.fromEntries(tool.knobs.map((k) => [k.id, k.def ??
 /** @param {Tool} tool */
 function mount(tool) {
   if (!root) return;
-  open = { tool, opts: start(tool), file: null, busy: "", again: false, result: null, urls: [], took: 0, rows: tool.rows?.start() ?? [], until: 0 };
+  open = { tool, opts: start(tool), file: null, busy: "", making: "", again: false, result: null, urls: [], took: 0, rows: tool.rows?.start() ?? [], until: 0 };
   /** @param {string} id @param {string} title @param {string} hold @param {boolean} [line] */
   const box = (id, title, hold, line) => `<div class="pane ${line ? "line" : ""}" id="${id}-pane"><div class="cap"><h2>${title}</h2><span class="grow"></span>${id === "t-text" && tool.file ? '<button class="quiet" data-t="pick">Выбрать файл</button>' : ""}${id === "t-more" && tool.secret ? peek : ""}</div>${line
     ? `<input id="${id}" class="mono" placeholder="${esc(hold)}" aria-label="${title}" spellcheck="false" autocomplete="off" autocapitalize="off">`
@@ -286,6 +287,7 @@ function set(id, v) {
 function run(after = wait) {
   edits++;
   wanted = null;
+  unmake();
   clearTimeout(timer);
   timer = setTimeout(work, after);
 }
@@ -351,14 +353,19 @@ function render(r) {
   const at = document.activeElement, held = at instanceof HTMLElement && cap.contains(at) ? at.id ? `#${at.id}` : at.dataset.t ? `[data-t="${at.dataset.t}"]` : "select" : "", query = field("#t-in")?.value ?? "";
   cap.innerHTML = `<h2>${tool.view === "diff" ? "Изменения" : "Результат"}</h2>${tool.view === "image" && open.file ? `<span class="dim cut">${esc(open.file.name)}</span><button data-t="pick">Другой файл</button>` : ""}${tool.view === "diff" && body ? (r.facts ?? []).map((f) => `<span class="dim">${f.key.toLowerCase()} <b>${f.value}</b></span>`).join("") : ""}<span class="grow"></span>` + (body ? `${plain && text.split("\n", 13).length > 12 ? '<input id="t-in" placeholder="Найти" aria-label="Найти в результате" spellcheck="false" autocomplete="off"><span id="t-hits" class="dim"></span>' : ""}
     ${tool.view === "make" ? '<button data-t="again">Другие</button>' : ""}${tool.swap && text && open.opts.mode !== "parse" ? `<button data-t="swap" class="only" title="Обратно: результат станет вводом" aria-label="Обратно: результат станет вводом">${icon("swap")}</button>` : ""}${next.length ? `<select data-next title="Открыть результат в другом инструменте" aria-label="Открыть результат в другом инструменте"><option value="">Дальше</option>${next.map((t) => `<option value="${t.id}">${esc(t.title)}</option>`).join("")}</select>` : ""}
-    ${r.file ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}${tool.id === "steps" ? "<span>В файл</span>" : '<span class="lbl">Сохранить</span>'}</button>` : ""}${text && whole ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
+    ${r.file || tool.later ? `<button data-t="save" title="Сохранить новым файлом" aria-label="Сохранить новым файлом">${icon("save")}${tool.id === "steps" ? "<span>В файл</span>" : '<span class="lbl">Сохранить</span>'}</button>` : ""}${text && whole ? '<button class="main" data-t="copy">Скопировать</button>' : ""}` : "");
   if (picture() && !r) out.innerHTML = many() && album.scanning() || album.invite(!!host.alone);
   else out.replaceChildren(outcome(tool, open.opts, r, open.urls));
   paintWarn(root);
   const find = field("#t-in");
   if (find && query) { find.value = query; seek(0); }
   if (held) $(`#t-cap ${held}`)?.focus();
-  status(body ? `${text ? `${count([...text].length, "символ", "символа", "символов")}, ` : ""}${Math.max(1, Math.round(open.took))} мс` : "");
+  spent();
+}
+
+function spent() {
+  const r = open?.result, text = r?.text ?? "";
+  status(open && r && !r.fault ? `${text ? `${count([...text].length, "символ", "символа", "символов")}, ` : ""}${Math.max(1, Math.round(open.took))} мс` : "");
 }
 
 /** @param {number} by */
@@ -404,7 +411,7 @@ function seek(by) {
 /** @param {File | null | undefined} f */
 function take(f) {
   if (!open || !f) return;
-  const most = open?.tool.id === "image" ? 32 : 16;
+  const most = open.tool.id === "image" || open.tool.later ? 32 : 16;
   if (f.size > most << 20) return host.toast(`Файл больше ${most} МБ: столько окно не обрабатывает`);
   if (many() && album.on()) return album.drop(() => take(f));
   open.file = f;
@@ -484,6 +491,51 @@ async function save() {
   if (done.error || done.path) host.toast(done.error ?? `Сохранено: ${done.path?.split("/").at(-1)}`);
 }
 
+/** Снимок уходит программе, она готовит файл, спрашивает место и пишет: полный размер на странице не бывает. */
+async function store() {
+  const now = open, file = now?.file;
+  if (!now?.result || !file || now.making) return;
+  const id = `${host.alone ? "q" : ""}make-${[...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("")}`, opt = { ...now.opts };
+  now.making = id;
+  $(".refused")?.remove();
+  status('Готовлю файл... <button class="quiet" data-t="stop">Остановить</button>');
+  /** @type {{ path?: string, error?: string, size?: string, fault?: ToolResult["fault"] }} */
+  let done;
+  try {
+    const data = new Uint8Array(await file.arrayBuffer());
+    if (now.making !== id) return;
+    done = await send("/api/tool/make", { id, tool: now.tool.id, opt, name: file.name }, data);
+  } catch {
+    done = { error: "файл не прочитан или данные не поместились" };
+  }
+  if (open !== now || now.making !== id) return;
+  now.making = "";
+  spent();
+  if (done.path) kept = true;
+  if (done.fault) $("#t-out")?.prepend(refusal(done.fault.text, !!done.fault.large, opt.to === "png"));
+  else if (done.error || done.path) host.toast(done.error ?? `Сохранено: ${done.path?.split("/").at(-1)}, ${done.size}`);
+}
+
+/** Любая правка отменяет начатое сохранение: оно было про другой снимок или вариант. */
+function unmake() {
+  if (!open?.making) return;
+  halt(open.making);
+  open.making = "";
+  spent();
+}
+
+/** Другой вариант или вид файла: снимки уже посчитаны, меняется только отметка. */
+function chose() {
+  unmake();
+  kept = false;
+  $(".refused")?.remove();
+  for (const x of root?.querySelectorAll(".gallery [data-kind]") ?? []) {
+    const on = /** @type {HTMLElement} */ (x).dataset.kind === open?.opts.kind;
+    x.classList.toggle("on", on);
+    x.setAttribute("aria-pressed", String(on));
+  }
+}
+
 /** @param {string} text */
 async function copy(text) {
   const edit = counted;
@@ -522,7 +574,7 @@ const does = {
   wipe: () => many() && album.busy() ? album.drop(wipe) : wipe(),
   pick: () => $("#t-file")?.click(),
   unpick: () => { if (open) open.file = null; adapt(); run(0); },
-  stop: () => { wanted = null; if (open?.busy) halt(open.busy); },
+  stop: () => { wanted = null; unmake(); if (open?.busy) halt(open.busy); },
   again: () => { if (open?.tool.id === "fake") set("seed", String((Number(open.opts.seed) + 1) % 2 ** 31)); run(0); },
   ...recipes.does,
   "row-until": (el) => {
@@ -541,7 +593,9 @@ const does = {
     const label = (/** @type {Element} */ x) => x.closest("dd")?.previousElementSibling?.textContent, want = label(el), all = () => /** @type {HTMLElement[]} */ ([...(root?.querySelectorAll("[data-t=value]") ?? [])]), same = () => all().filter((x) => label(x) === want), at = same().indexOf(el);
     fresh(() => { const now = same()[at]; if (now) return copy(now.dataset.value ?? ""); });
   },
-  save: () => fresh(save),
+  save: () => fresh(open?.tool.later ? store : save),
+  "make-small": () => { set("side", "1920"); chose(); store(); },
+  "make-jpeg": () => { set("to", "jpeg"); chose(); store(); },
   paste,
   ...album.does,
   swap: () => fresh(() => {
@@ -574,7 +628,7 @@ const does = {
   },
   shrink: () => { set("side", "1920"); run(0); },
   jpeg: () => { if (open) open.chosen = true; set("to", "jpeg"); run(0); },
-  kind: (el) => { set("kind", el.dataset.kind ?? ""); run(0); },
+  kind: (el) => { set("kind", el.dataset.kind ?? ""); chose(); },
 };
 
 /** Открывает инструмент из каталога и несет в него вставку. @param {string} id */
@@ -625,6 +679,7 @@ export function listen(main) {
       if (el.nextElementSibling instanceof HTMLOutputElement) el.nextElementSibling.value = el.value;
       adapt();
       if (many() && album.on()) return album.tuned();
+      if (open.tool.later) return chose();
     }
     run();
   });

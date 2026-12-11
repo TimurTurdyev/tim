@@ -143,7 +143,7 @@ func Run(ctx context.Context, q Request) Result {
 		return failed(fmt.Errorf("файл больше %d МБ: столько tim не обрабатывает", most>>20))
 	}
 	term := limit
-	if q.Tool == "image" && bigPhoto(q.File) {
+	if (q.Tool == "image" || q.Tool == "vision") && bigPhoto(q.File) || q.Tool == "vision" && q.Opt["do"] == "save" {
 		term = photoTime
 	}
 	if q.Time > 0 {

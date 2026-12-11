@@ -13,7 +13,6 @@ import (
 	"image/png"
 	"path"
 	"runtime"
-	"runtime/debug"
 	"strings"
 
 	"github.com/deepteams/webp"
@@ -26,6 +25,8 @@ const (
 	maxPreview = 1400
 	maxGIF     = 10_000_000 // подбор 256 цветов на большей картинке не укладывается в срок
 )
+
+var errHeavy = errors.New("файл вышел бы больше 32 МБ: уменьши длинную сторону или выбери JPEG или WebP")
 
 // photo: раскрытая картинка и то, что при пересохранении теряется.
 type photo struct {
@@ -298,7 +299,7 @@ func encodeImage(ctx context.Context, img image.Image, to string, quality int, e
 		return nil, nil, errors.New("такого формата нет")
 	}
 	if b.full {
-		return nil, nil, errors.New("файл вышел бы больше 32 МБ: уменьши длинную сторону или выбери JPEG или WebP")
+		return nil, nil, errHeavy
 	}
 	if ctx.Err() != nil {
 		return nil, nil, stopped(ctx)
@@ -325,17 +326,11 @@ func extOf(kind string) string {
 
 func convertImage(ctx context.Context, q Request) (Result, error) {
 	big := bigPhoto(q.File)
-	if big {
-		select {
-		case heavy <- struct{}{}:
-		case <-ctx.Done():
-			return Result{}, stopped(ctx)
-		}
-		defer func() {
-			debug.FreeOSMemory() // окно живет долго, и сотни мегабайт за ним остаться не должны
-			<-heavy
-		}()
+	leave, err := alone(ctx, big)
+	if err != nil {
+		return Result{}, err
 	}
+	defer leave()
 	p, err := readPhoto(ctx, q.File, true)
 	if err != nil {
 		return Result{}, err

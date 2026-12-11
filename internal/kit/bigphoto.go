@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"io"
 	"math"
+	"runtime/debug"
 )
 
 const (
@@ -20,9 +21,25 @@ const (
 // heavy: большие снимки раскрываются по одному, иначе память складывается.
 var heavy = make(chan struct{}, 1)
 
+// alone занимает очередь больших снимков; leave возвращает место и память.
+func alone(ctx context.Context, big bool) (leave func(), err error) {
+	if !big {
+		return func() {}, nil
+	}
+	select {
+	case heavy <- struct{}{}:
+	case <-ctx.Done():
+		return nil, stopped(ctx)
+	}
+	return func() {
+		debug.FreeOSMemory() // окно живет долго, и сотни мегабайт за ним остаться не должны
+		<-heavy
+	}, nil
+}
+
 // FileLimit: предел файла у инструмента.
 func FileLimit(tool string) int {
-	if tool == "image" {
+	if tool == "image" || tool == "vision" {
 		return MaxPhoto
 	}
 	return MaxFile

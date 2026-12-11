@@ -119,10 +119,21 @@ function stage(r, urls) {
 function gallery(r, kind, urls) {
   const kinds = ["", "protan", "deutan", "tritan", "gray"];
   return el("div", "gallery", ...(r.shots ?? []).map((s, i) => {
-    const x = el("button", kinds[i] === kind ? "on" : "", image(s.png, s.title, urls), el("span", "cut", s.title));
-    if (kinds[i]) { x.dataset.t = "kind"; x.dataset.kind = kinds[i]; } else x.setAttribute("disabled", "");
+    const x = el("button", kinds[i] === kind ? "on" : "", image(s.png, s.title, urls), el("span", "cut", i ? s.title : `${s.title}, ${s.width} x ${s.height}`));
+    x.title = s.title;
+    if (kinds[i]) { x.dataset.t = "kind"; x.dataset.kind = kinds[i]; x.setAttribute("aria-pressed", String(kinds[i] === kind)); } else x.setAttribute("disabled", "");
     return x;
   }));
+}
+
+/** Файл не вышел, а показ остается: что с этим сделать тут же. @param {string} text @param {boolean} large @param {boolean} png */
+export function refusal(text, large, png) {
+  const line = el("div", "fault refused", el("b", "", text));
+  /** @param {string} t @param {string} label */
+  const way = (t, label) => { const b = el("button", "quiet", label); b.dataset.t = t; line.append(b); };
+  if (large) way("make-small", "Сохранить до 1920");
+  if (large && png) way("make-jpeg", "Сохранить в JPEG");
+  return line;
 }
 
 /** @param {ToolResult} r */
@@ -162,7 +173,7 @@ export function outcome(tool, opts, r, urls) {
     if (tool.view === "image") {
       const pick = el("button", "main", "Выбрать картинку");
       pick.dataset.t = "pick";
-      box.append(el("div", "invite", pick, el("span", "dim", "или перетащи ее сюда. Исходный файл не изменится"), el("span", "small dim", "PNG, JPEG, WebP, GIF, BMP, TIFF до 16 МБ и 20 мегапикселей")));
+      box.append(el("div", "invite", pick, el("span", "dim", "или перетащи ее сюда. Исходный файл не изменится"), el("span", "small dim", "JPEG до 32 МБ и 64 мегапикселей. PNG, WebP, GIF, BMP, TIFF до 16 МБ и 20 мегапикселей")));
     } else box.append(el("div", "empty", tool.view === "diff" ? "Вставь два текста, покажу разницу" : "Здесь появится результат"));
     return box;
   }

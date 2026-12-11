@@ -36,6 +36,12 @@ func (a *desk) newTools() *desktopTools {
 			if err != nil {
 				return "", nil
 			}
+			for range 100 { // окно выбора "открыто", пока лежит этот файл
+				if _, err := os.Stat(paths.Home() + "/save-hold"); err != nil {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
 			return strings.TrimSpace(string(dir)) + "/" + name, nil
 		},
 	}
