@@ -107,6 +107,8 @@ def run(c, home):
     c.tool("window_control", "quick", action="set_size", width=620, height=400)
     time.sleep(.3)
     ok("зрение: 620x400, варианты и сохранение достижимы", q("document.documentElement.scrollWidth <= innerWidth && $('[data-t=save]').getBoundingClientRect().right <= innerWidth && [...document.querySelectorAll('.gallery button')].every(b => { const r = b.getBoundingClientRect(); return r.height > 40 && r.bottom <= innerHeight; })") is True, q("[...document.querySelectorAll('.gallery button')].map(b => Math.round(b.getBoundingClientRect().height) + ':' + Math.round(b.getBoundingClientRect().bottom)).join()"))
+    wait("!$('#toast').classList.contains('on')", 10)
+    time.sleep(.4)
     c.shot("quick-vision", window="quick")
     c.tool("window_control", "quick", action="set_size", width=720, height=520)
     (home / "save-to").write_text(str(home))

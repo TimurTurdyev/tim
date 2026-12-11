@@ -119,8 +119,10 @@ function stage(r, urls) {
 function gallery(r, kind, urls) {
   const kinds = ["", "protan", "deutan", "tritan", "gray"];
   return el("div", "gallery", ...(r.shots ?? []).map((s, i) => {
-    const x = el("button", kinds[i] === kind ? "on" : "", image(s.png, s.title, urls), el("span", "cut", i ? s.title : `${s.title}, ${s.width} x ${s.height}`));
+    const [name, what] = s.title.split(":"), caption = el("span", "cut", name ?? "", i ? el("span", "what", `:${what}`) : `, ${s.width} x ${s.height}`);
+    const x = el("button", kinds[i] === kind ? "on" : "", image(s.png, s.title, urls), caption);
     x.title = s.title;
+    x.setAttribute("aria-label", s.title);
     if (kinds[i]) { x.dataset.t = "kind"; x.dataset.kind = kinds[i]; x.setAttribute("aria-pressed", String(kinds[i] === kind)); } else x.setAttribute("disabled", "");
     return x;
   }));
@@ -129,9 +131,9 @@ function gallery(r, kind, urls) {
 /** Файл не вышел, а показ остается: что с этим сделать тут же. @param {string} text @param {boolean} large @param {boolean} png */
 export function refusal(text, large, png) {
   const line = el("div", "fault refused", el("b", "", text));
-  /** @param {string} t @param {string} label */
-  const way = (t, label) => { const b = el("button", "quiet", label); b.dataset.t = t; line.append(b); };
-  if (large) way("make-small", "Сохранить до 1920");
+  /** @param {string} t @param {string} label @param {string} [cls] */
+  const way = (t, label, cls = "") => { const b = el("button", cls, label); b.dataset.t = t; line.append(b); };
+  if (large) way("make-small", "Сохранить до 1920", "main");
   if (large && png) way("make-jpeg", "Сохранить в JPEG");
   return line;
 }

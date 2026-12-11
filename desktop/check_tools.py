@@ -690,6 +690,13 @@ def seeing(c, home, js, ok, wait, click, go, knob, out):
     c.key("Enter")
     click("[data-kind=deutan]")
     ok("зрение: выбор варианта ничего не пересчитывает", js("$('.gallery .on').dataset.kind") == "deutan" and js("$('[data-knob=kind]').value") == "deutan" and asked() == "", asked())
+    # Скрытое окно кадров не рисует: меряется клик вместе с раскладкой, без самой отрисовки.
+    js("""(() => { const all = [...document.querySelectorAll('.gallery [data-kind]')], imgs = [...document.querySelectorAll('.gallery img')], spent = []; let kept = true;
+        for (let i = 0; i < 20; i++) { const b = all[i % all.length]; b.focus(); const at = performance.now(); b.click(); b.getBoundingClientRect(); spent.push(performance.now() - at); kept &&= document.activeElement === b && b.classList.contains('on'); }
+        window.picks = { kept, same: imgs.every((x, i) => x === document.querySelectorAll('.gallery img')[i]), most: Math.max(...spent).toFixed(1) }; return 1; })()""")
+    ok("зрение: 20 переключений без пересоздания картинок, потери фокуса и запросов", js("window.picks.kept && window.picks.same") is True and asked() == "", str(js("JSON.stringify(window.picks)")) + asked())
+    print("   20 переключений: клик с раскладкой до", js("window.picks.most"), "мс")
+    click("[data-kind=deutan]")
     began = time.time()
     click("[data-t=save]")
     ok("зрение: выбранный вариант сохранен в полном размере", wait("text('#toast').includes('vision-deutan.png, 7733 x 5158')", 20), toast())
