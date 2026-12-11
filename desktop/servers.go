@@ -25,6 +25,7 @@ type server struct {
 	Busy     bool             `json:"busy"`
 	At       int64            `json:"at"` // когда сняты данные, 0 - никогда
 	Error    string           `json:"error,omitempty"`
+	Tried    int64            `json:"tried,omitempty"` // когда не ответил
 	OS       string           `json:"os"`
 	Uptime   int64            `json:"uptime"`
 	Disk     int              `json:"disk"`
@@ -37,7 +38,6 @@ type server struct {
 	Findings []report.Finding `json:"findings"`
 	News     []string         `json:"news"` // новое с прошлого раза, еще не отмеченное своим
 
-	tried int64  // когда не ответил
 	login string // чьи это данные
 }
 
@@ -108,8 +108,8 @@ func (a *desk) listServers() {
 				continue
 			}
 			// Не ответивший остается таким, пока кто-нибудь не снял с него данные позже.
-			if old.Group == serverSilent && s.At <= old.tried {
-				list[i].Group, list[i].Error, list[i].tried = old.Group, old.Error, old.tried
+			if old.Group == serverSilent && s.At <= old.Tried {
+				list[i].Group, list[i].Error, list[i].Tried = old.Group, old.Error, old.Tried
 			}
 			list[i].Busy = old.Busy
 		}
@@ -153,10 +153,10 @@ func (a *desk) putServer(alias, login string, asked time.Time, why string, round
 		}
 		one := &v.Servers[i]
 		busy := one.Busy && !round
-		if ok && fresh.login == one.login && fresh.At >= one.At && (why == "" || fresh.At > tried) && fresh.At > one.tried {
+		if ok && fresh.login == one.login && fresh.At >= one.At && (why == "" || fresh.At > tried) && fresh.At > one.Tried {
 			*one = fresh
 		} else if why != "" && (login == "" || login == one.login) && one.At <= tried {
-			one.Group, one.Error, one.tried = serverSilent, why, max(tried, one.tried)
+			one.Group, one.Error, one.Tried = serverSilent, why, max(tried, one.Tried)
 		}
 		one.Busy = busy
 	})

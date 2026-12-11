@@ -282,21 +282,30 @@ export function loginGroups(list) {
 }
 
 /** @param {Login} l */
-const role = (l) => l.git ? "не опрашивается" : l.off ? "отключен" : l.polled ? "опрашивается" : "запасной";
+const role = (l) => l.git ? "не опрашивается" : l.off ? "отключен" : l.polled ? "основной" : "запасной";
 /** @param {Login} l @param {boolean} on */
-export const loginRow = (l, on) => `<div class="row login ${on ? "on" : ""} ${l.off || l.git ? "down" : ""}" data-row="${esc(l.alias)}"><i class="dot ${l.polled ? "ok" : "skip"}"></i><span class="cut">${
+export const loginRow = (l, on) => `<div class="row login ${on ? "on" : ""} ${l.off || l.git ? "down" : ""}" data-row="${esc(l.alias)}"><span class="cut">${
   esc(l.alias)}</span><span class="dim cut">${esc(l.user || "?")}</span><span class="dim cut">${role(l)}</span></div>`;
 
-/** Что меняет только tim, отдельно от того, что записано в самом ssh. @param {Login} l @param {Login[]} all */
-export function loginCard(l, all) {
+/** Чем кончилась последняя проверка через этот вход. Почему ssh не подключился, tim не различает. @param {Server} [s] */
+function outcome(s) {
+  if (!s?.at && !s?.error) return `<div class="dim">${s?.busy ? "Опрашиваю впервые..." : "Нет данных о проверке через этот вход"}</div>`;
+  const last = s.error ? `<div class="warn">Не ответил${s.tried ? ` ${ago(s.tried)}` : ""}</div><div class="small sel wrap">${esc(s.error)}</div>` : `<div>Ответил ${ago(s.at)}</div>`;
+  return last + (s.error ? `<div class="dim small">${s.at ? `Прошлый ответ ${ago(s.at)}` : "Прошлых ответов нет"}</div>` : "") + (s.busy ? '<div class="dim small">Опрашиваю снова...</div>' : "");
+}
+
+/** Что меняет только tim, отдельно от того, что записано в самом ssh. @param {Login} l @param {Login[]} all @param {Server[]} servers */
+export function loginCard(l, all, servers) {
   const via = beside(l, all).find((x) => x.polled), rest = beside(l, all).filter((x) => !x.off);
   const state = l.git ? "Это доступ к git, а не сервер: tim его не опрашивает."
     : l.off ? via ? `Отключен. Сервер опрашивается через ${via.alias}.` : "Отключен. Других включенных входов на этот сервер нет, в опросе его нет."
-    : l.polled ? `Сервер опрашивается через этот вход.${rest.length ? ` Если отключить, опрос пойдет через ${rest.find((x) => x.user === "root")?.alias ?? rest[0]?.alias}.` : ""}`
+    : l.polled ? `Основной: tim опрашивает сервер через этот вход.${rest.length ? ` Если отключить, опрос пойдет через ${rest.find((x) => x.user === "root")?.alias ?? rest[0]?.alias}.` : ""}`
     : `Запасной: сервер опрашивается через ${via?.alias ?? "другой вход"}.`;
   const why = l.hand || l.handDrop, open = button("Открыть в редакторе", "open", "login-open", [l.alias]);
-  return `<div><h1 class="sel wrap">${esc(l.alias)}</h1><div class="dim small">вход SSH</div></div><div class="part"><h2>Опрос в tim</h2><div class="wrap">${esc(state)}</div>${
+  return `<div><h1 class="sel wrap">${esc(l.alias)}</h1><div class="dim small">вход SSH</div></div><div class="part"><h2>Настройка опроса</h2><div class="wrap">${esc(state)}</div>${
+    l.polled && !rest.length ? '<div class="warn wrap">Других включенных входов на этот сервер нет. Если отключить этот, сервер уйдет из автоматических проверок.</div>' : ""}${
     l.git ? "" : `<div>${l.off ? button("Опрашивать снова", "refresh", "login-on", [l.alias], "main") : button("Не опрашивать", "hide", "login-off", [l.alias])}</div><div class="dim small">Меняется только tim. Запись в SSH и tim ssh ${esc(l.alias)} остаются как есть.</div>`}</div>` +
+    (l.git ? "" : `<div class="part"><h2>Последняя проверка</h2>${l.polled ? outcome(servers.find((s) => s.name === l.alias)) : '<div class="dim wrap">Для автоматических проверок этот вход не используется</div>'}</div>`) +
     `<div class="part"><h2>Запись в SSH</h2>${facts([["адрес", l.host || "записан не просто"], ["пользователь", l.user || "записан не просто"], ["порт", l.port || "записан не просто"], ["где", `~/.ssh/config, строка ${l.line}`]])}${
     (l.notes ?? []).map((n) => `<div class="warn small wrap">${esc(n)}</div>`).join("")}${why ? `<div class="dim small wrap">${l.hand ? "Правится" : "Удаляется"} руками: ${esc(why)}.</div>` : ""}<div class="more">${
     l.hand ? "" : `<button data-login="edit" data-id="${esc(l.alias)}">${icon("code")}Поправить...</button>`}${open}${button("Скопировать путь и строку", "copy", "copy", [`~/.ssh/config:${l.line}`])}${

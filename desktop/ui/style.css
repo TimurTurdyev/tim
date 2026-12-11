@@ -46,7 +46,7 @@ footer a { display: flex; align-items: center; gap: 8px; border-radius: 4px; } f
 .row { display: grid; align-items: center; gap: 12px; height: 32px; padding: 0 12px; border-radius: 6px; font-variant-numeric: tabular-nums; } .row:hover { background: var(--soft); } .row.on { background: var(--on); } .down { opacity: .6; } .busy { opacity: .6; }
 .trouble { grid-template-columns: 8px minmax(0, 2fr) minmax(0, 3fr); } .port { grid-template-columns: 48px minmax(0, 1fr) 96px 72px 48px; } .port b { color: var(--accent); } .port b.warn { color: var(--amber); }
 .site { grid-template-columns: 8px minmax(0, 1fr) 88px 88px 72px 72px; } .server { grid-template-columns: 8px minmax(0, 1fr) 88px 88px 88px; } .place { grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) 72px 64px; }
-.login { grid-template-columns: 8px minmax(0, 1fr) 112px 112px; }
+.login { grid-template-columns: minmax(0, 1fr) 112px 112px; }
 .cols { font-size: 11px; color: var(--dim); padding: 8px 20px 0; display: grid; gap: 12px; } .cols:empty { display: none; }
 .cols.tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 12px 16px 0; color: var(--text); font-size: 13px; }
 .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; } .tile:hover { background: var(--soft); } .tile:active { background: var(--press); } .tile b { font-size: 17px; line-height: 24px; font-variant-numeric: tabular-nums; }

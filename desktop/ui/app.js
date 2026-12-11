@@ -212,8 +212,8 @@ function section() {
   }
   if (at === "logins") {
     const l = data.logins?.find((x) => x.alias === id);
-    return { note: "", cols: data.logins?.length ? "<i></i><span>вход</span><span>пользователь</span><span>опрос в tim</span>" : "", empty: data.loginsError ? "Входы не прочитаны" : data.loginsKnown ? "В ~/.ssh/config нет записей Host" : "Читаю ~/.ssh/config...",
-      card: l ? views.loginCard(l, data.logins ?? []) : "", hint: "Выбери вход слева", foot: "~/.ssh/config", error: data.loginsError };
+    return { note: "", cols: data.logins?.length ? "<span>вход</span><span>пользователь</span><span>роль в tim</span>" : "", empty: data.loginsError ? "Входы не прочитаны" : data.loginsKnown ? "В ~/.ssh/config нет записей Host" : "Читаю ~/.ssh/config...",
+      card: l ? views.loginCard(l, data.logins ?? [], servers) : "", hint: "Выбери вход слева", foot: "~/.ssh/config", error: data.loginsError };
   }
   const s = servers.find((x) => x.name === id), off = !servers.length && data.logins?.some((l) => l.off);
   const fine = servers.length ? `${[`в порядке ${servers.filter((x) => x.group === 2).length} из ${servers.length}`, ...views.serverGaps(servers)].join(", ")}; ` : "";

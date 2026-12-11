@@ -8,7 +8,7 @@ export interface Port {
 }
 export interface Finding { area?: string; level?: Level; text: string; why?: string; fix?: string }
 export interface Server {
-  name: string; group: number; busy: boolean; at: number; error?: string; os: string; uptime: number;
+  name: string; group: number; busy: boolean; at: number; error?: string; tried?: number; os: string; uptime: number;
   disk: number; memory: number; load: number; loads: number[]; memUsed: number; memTotal: number;
   disks: { mount: string; used: number; size: number }[] | null; findings: Finding[] | null; news: string[] | null;
 }
