@@ -526,3 +526,31 @@ func TestRegexBounds(t *testing.T) {
 		t.Errorf("ограничение: %d строк", len(r.Table.Rows))
 	}
 }
+
+func TestPlainRepeat(t *testing.T) {
+	for in, want := range map[string]string{
+		`\D{,3}`: "3", `A{,3}`: "3", `(a|b){,12}?`: "12", `[a-z]{,2}`: "2", `[]{,2}]{,4}`: "4", `[^]{,2}]{,4}`: "4", `[a-z-[aeiou]]{,5}`: "5", `\\{,3}`: "3", `\[{,3}`: "3",
+		`\D{0,3}`: "", `a{3}`: "", `a{3,}`: "", `a{,}`: "", `a\{,3}`: "", `[{,3}]`: "", `[^{,3}]`: "", `[\]{,3}]`: "", `[a-z-[{,3}]]`: "", ``: "", `[{,3}`: "", `a{,x}`: "",
+	} {
+		if got := plainRepeat(in, false); got != want {
+			t.Errorf("%s: %q, нужно %q", in, got, want)
+		}
+	}
+	if plainRepeat("a # {,3}\nb", true) != "" || plainRepeat("a # x\nb{,3}", true) != "3" {
+		t.Error("комментарий при флаге x")
+	}
+	for _, whole := range []bool{false, true} {
+		r := good(t, Run(context.Background(), Request{Tool: "regex", Text: "hello x{,3}", More: `x{,3}`, Opt: map[string]string{}, Whole: whole}))
+		if r.Text != "x{,3}\n" || strings.Contains(joined(r.Notes), "{0,3}") == whole {
+			t.Errorf("%v %q %v", whole, r.Text, r.Notes)
+		}
+	}
+}
+
+func joined(list []Note) string {
+	var b strings.Builder
+	for _, n := range list {
+		b.WriteString(n.Text + "\n")
+	}
+	return b.String()
+}

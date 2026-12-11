@@ -366,6 +366,12 @@ def matches(c, home, js, ok, wait, click, put, go, out):
     put("#t-text", "hello42\nмир 👍")
     ok("регулярное: цифры, перенос и эмодзи", wait(f"{marks} === '[h][e][l][l][o][][][\\n][м][и][р][ ][👍][]' && $('.found').textContent === $('#t-text').value"), js(marks))
     c.shot("regex-lines")
+    put("#t-text", "hello")
+    put("#t-more", "\\D{,3}")
+    ok("регулярное: {,3} объяснен, замены нет", wait(f"{out}.includes('Повтор пишется {{0,3}}') && {out}.includes('Совпадений нет')") and js("$('#t-more').value") == "\\D{,3}", js(out))
+    c.shot("regex-upto")
+    put("#t-more", "\\D{0,3}")
+    ok("регулярное: с {0,3} подсказки нет", wait(f"!{out}.includes('Повтор пишется')"), js(out))
     put("#t-more", "zzz")
     ok("регулярное: совпадений нет", wait(f"{out}.includes('Совпадений нет') && !$('mark')"), js(out))
 

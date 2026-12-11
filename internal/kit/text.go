@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -329,6 +330,40 @@ func makeText(_ context.Context, q Request) (Result, error) {
 	return Result{Text: s, File: &File{Name: "text.txt"}}, nil
 }
 
+var reUpTo = regexp.MustCompile(`^\{,([0-9]{1,9})\}`)
+
+// plainRepeat находит {,3}: в PHP это повтор, а здесь обычный текст. Экранированное и то, что в [классе], не считается.
+func plainRepeat(s string, loose bool) string {
+	class, first := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case class > 0 && c == '[' && s[i-1] == '-': // вычитание [a-z-[aeiou]]
+			class++
+		case class > 0:
+			if c == ']' && i > first {
+				class--
+			}
+		case c == '[':
+			class, first = 1, i+1
+			if strings.HasPrefix(s[first:], "^") {
+				first++
+				i++
+			}
+		case loose && c == '#':
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+		case c == '{':
+			if m := reUpTo.FindStringSubmatch(s[i:]); m != nil {
+				return m[1]
+			}
+		}
+	}
+	return ""
+}
+
 func matchRegex(ctx context.Context, q Request) (Result, error) {
 	if q.More == "" {
 		return Result{}, errors.New("нужно выражение")
@@ -350,6 +385,9 @@ func matchRegex(ctx context.Context, q Request) (Result, error) {
 	slow := errors.New("выражение слишком долго ищет: упрости вложенные повторы вида (a+)+")
 	text := []rune(q.Text)
 	var r Result
+	if most := plainRepeat(q.More, q.on("x")); most != "" && !q.Whole {
+		r.Notes = append(r.Notes, note("info", "Здесь {,%s} ищется как текст, а не повтор. Повтор пишется {0,%s}", most, most))
+	}
 	t := &Table{Head: []string{"Место", "Совпадение"}}
 	names := re.GetGroupNames()[1:]
 	if len(names) > maxGroups && !q.Whole {
