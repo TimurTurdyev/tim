@@ -672,7 +672,7 @@ def seeing(c, home, js, ok, wait, click, go, knob, out):
         fill = f"for (let y = 0; y < {h}; y += 500) {{ const d = g.createImageData({w}, 500), p = new Uint32Array(d.data.buffer); for (let i = 0; i < p.length; i++) p[i] = 0xff000000 | (Math.random() * 256 | 0) * 0x10101; g.putImageData(d, 0, y); }}" if noise else ""
         js(f"""(() => {{ const k = document.createElement('canvas'); k.width = {w}; k.height = {h}; const g = k.getContext('2d', {{willReadFrequently: true}});
             g.fillStyle = '{color}'; g.fillRect(0, 0, {w}, {h}); for (let i = 0; i < 400; i++) {{ g.fillStyle = `hsl(${{i}} 60% 50%)`; g.fillRect(200 + i * 97 % {w}, 200 + i * 61 % {h}, 90, 90); }} {fill}
-            k.toBlob(b => {{ const d = new DataTransfer(); d.items.add(new File([b], '{name}', {{type: 'image/jpeg'}})); $('#t-file').files = d.files; window.given = performance.now(); $('#t-file').dispatchEvent(new Event('change', {{bubbles: true}})); k.width = 0; }}, 'image/jpeg', {.5 if noise else .8}); return 1; }})()""")
+            k.toBlob(b => {{ const d = new DataTransfer(); d.items.add(new File([b, '{MARK}'], '{name}', {{type: 'image/jpeg'}})); $('#t-file').files = d.files; window.given = performance.now(); $('#t-file').dispatchEvent(new Event('change', {{bubbles: true}})); k.width = 0; }}, 'image/jpeg', {.5 if noise else .8}); return 1; }})()""")
 
     shown = lambda size: wait(f"{out}.includes('Оригинал, {size}') && document.querySelectorAll('.gallery img').length === 5", 15)
     files = lambda: sorted(p.name for p in place.iterdir())
