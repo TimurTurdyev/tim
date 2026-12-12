@@ -30,8 +30,7 @@ func (c *CertInfo) Leaf() *x509.Certificate { return c.Chain[0] }
 // Cert снимает сертификат; при ошибке проверки цепочки повторяет без проверки, чтобы показать, что там.
 func Cert(host, port string) (*CertInfo, error) {
 	addr := net.JoinHostPort(host, port)
-	dialer := webnet.Dialer(Timeout)
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: host})
+	st, err := handshake(host, addr, false)
 	var verifyErr error
 	if err != nil {
 		var cv *tls.CertificateVerificationError
@@ -39,14 +38,33 @@ func Cert(host, port string) (*CertInfo, error) {
 			return nil, err
 		}
 		verifyErr = err
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: host, InsecureSkipVerify: true})
-		if err != nil {
+		if st, err = handshake(host, addr, true); err != nil {
 			return nil, err
 		}
 	}
-	defer func() { _ = conn.Close() }()
-	st := conn.ConnectionState()
 	return &CertInfo{Version: tls.VersionName(st.Version), Chain: st.PeerCertificates, VerifyErr: verifyErr}, nil
+}
+
+// handshake: соединение и рукопожатие вместе укладываются в Timeout.
+func handshake(host, addr string, insecure bool) (tls.ConnectionState, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
+	defer cancel()
+	raw, err := webnet.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return tls.ConnectionState{}, err
+	}
+	conn := tls.Client(raw, webnet.TLS(host, insecure))
+	defer func() { _ = conn.Close() }()
+	if err := conn.HandshakeContext(ctx); err != nil {
+		return tls.ConnectionState{}, err
+	}
+	return conn.ConnectionState(), nil
+}
+
+// TimedOut: ответа не дождались - что на той стороне, неизвестно.
+func TimedOut(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout()
 }
 
 // CertReason: почему сертификат не прошёл проверку, словами.

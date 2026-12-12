@@ -139,12 +139,22 @@ func ParseIPRouteGet(out string) Route {
 	return Route{Gateway: fieldAfter(f, "via"), Iface: fieldAfter(f, "dev")}
 }
 
+// RouteOf спрашивает систему, куда она сейчас отправит адрес, IPv4 или IPv6.
 func RouteOf(addr string) Route {
+	six := strings.Contains(addr, ":")
 	if runtime.GOOS == "linux" {
-		out, _ := runner.Output("ip", "-4", "route", "get", addr)
+		family := "-4"
+		if six {
+			family = "-6"
+		}
+		out, _ := runner.Output("ip", family, "route", "get", addr)
 		return ParseIPRouteGet(out)
 	}
-	out, _ := runner.Output("route", "-n", "get", addr)
+	args := []string{"-n", "get", addr}
+	if six {
+		args = []string{"-n", "get", "-inet6", addr}
+	}
+	out, _ := runner.Output("route", args...)
 	return ParseRouteGet(out)
 }
 

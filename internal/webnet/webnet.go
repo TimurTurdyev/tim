@@ -5,8 +5,10 @@ package webnet
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"sync"
 	"syscall"
@@ -29,6 +31,10 @@ type Net struct {
 	Proxy func(*http.Request) (*url.URL, error)
 	// Redirect: можно ли идти по редиректу, как http.Client.CheckRedirect; nil - как у Go, до 10.
 	Redirect func(req *http.Request, via []*http.Request) error
+	// Dial, Lookup и Roots: подставная сеть проверок вместо системной; nil - настоящие.
+	Dial   func(ctx context.Context, network, address string) (net.Conn, error)
+	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
+	Roots  *x509.CertPool
 }
 
 // state: сеть и её транспорты - общие, чтобы соединения переиспользовались, а не копились.
@@ -47,6 +53,38 @@ func Use(n Net) {
 // Dialer: соединение с таймаутом через общий вход.
 func Dialer(timeout time.Duration) *net.Dialer {
 	return &net.Dialer{Timeout: timeout, ControlContext: get().net.Control}
+}
+
+// DialContext: соединение через общий вход; сколько ждать, решает ctx.
+func DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return dialer(get().net, 0)(ctx, network, address)
+}
+
+// Lookup: адреса имени в том порядке, в каком их отдал резолвер.
+func Lookup(ctx context.Context, host string) ([]netip.Addr, error) {
+	if l := get().net.Lookup; l != nil {
+		return l(ctx, host)
+	}
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+// TLS: настройки рукопожатия с именем host. insecure - не проверять сертификат.
+func TLS(host string, insecure bool) *tls.Config {
+	return &tls.Config{ServerName: host, RootCAs: get().net.Roots, InsecureSkipVerify: insecure} //nolint:gosec // так смотрят сертификат, уже признанный битым
+}
+
+// ProxyFor: прокси, через который пошел бы обычный запрос к address; nil - напрямую.
+func ProxyFor(address string) *url.URL {
+	proxy := get().net.Proxy
+	if proxy == nil {
+		return nil
+	}
+	req, err := http.NewRequest(http.MethodGet, address, nil)
+	if err != nil {
+		return nil
+	}
+	u, _ := proxy(req)
+	return u
 }
 
 // Dial: TCP или UDP с таймаутом через общий вход.
@@ -89,13 +127,13 @@ func Pinned(timeout time.Duration, insecure bool, known map[string][]string) *ht
 		if err != nil || len(known[host]) == 0 {
 			return dial(ctx, network, address)
 		}
-		return dialAny(ctx, dial, network, known[host], port)
+		return DialAny(ctx, dial, network, known[host], port)
 	}
 	return &http.Client{Timeout: timeout, Transport: t, CheckRedirect: n.Redirect}
 }
 
-// dialAny: первое удавшееся соединение; следующий адрес пробуется, если прежний отказал или медлит.
-func dialAny(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), network string, ips []string, port string) (net.Conn, error) {
+// DialAny: первое удавшееся соединение; следующий адрес пробуется, если прежний отказал или медлит.
+func DialAny(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), network string, ips []string, port string) (net.Conn, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type result struct {
@@ -156,18 +194,25 @@ func get() *state {
 	return current
 }
 
+func dialer(n Net, timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	if n.Dial != nil {
+		return n.Dial
+	}
+	return (&net.Dialer{Timeout: timeout, ControlContext: n.Control}).DialContext
+}
+
 func build(n Net) *state {
 	transport := func(insecure bool) *http.Transport {
 		t := &http.Transport{
 			Proxy:               n.Proxy,
-			DialContext:         (&net.Dialer{Timeout: 10 * time.Second, ControlContext: n.Control}).DialContext,
+			DialContext:         dialer(n, 10*time.Second),
 			ForceAttemptHTTP2:   true,
 			MaxIdleConns:        50,
 			IdleConnTimeout:     30 * time.Second,
 			TLSHandshakeTimeout: 10 * time.Second,
 		}
-		if insecure {
-			t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // сертификат уже признан битым
+		if insecure || n.Roots != nil {
+			t.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecure, RootCAs: n.Roots} //nolint:gosec // сертификат уже признан битым
 		}
 		return t
 	}

@@ -24,6 +24,9 @@ func SiteCheck(status int, err error) Check {
 	c := Check{Name: "сайт", Level: level.OK}
 	if err != nil {
 		c.Level, c.Text, c.Detail = level.Bad, "нет ответа", "сайт не отвечает: "+ui.ShortErr(err)
+		if inspect.TimedOut(err) {
+			c.Detail = "сайт не ответил за " + ui.Short(inspect.Timeout)
+		}
 		return c
 	}
 	c.Text = strconv.Itoa(status)
@@ -68,7 +71,7 @@ func Site(url string) Check {
 func SiteOf(url string, page *inspect.Page, err error) Check {
 	if err != nil {
 		c := SiteCheck(0, err)
-		c.Fix = "на каком шаге рвётся - DNS, соединение, TLS: tim http " + url
+		c.Fix = "на каком шаге рвётся - DNS, соединение, TLS: tim site steps " + strings.TrimPrefix(url, "https://")
 		return c
 	}
 	c := SiteCheck(page.Status, nil)
@@ -93,8 +96,12 @@ func Cert(host string) Check {
 // CertOf: то же по уже полученному сертификату.
 func CertOf(host string, info *inspect.CertInfo, err error) Check {
 	if err != nil {
-		return Check{Name: "сертификат", Level: level.Bad, Text: "нет", Detail: "сертификат не получен: " + ui.ShortErr(err),
-			Fix: "что не так - tim cert " + host}
+		why := ui.ShortErr(err)
+		if inspect.TimedOut(err) {
+			why = "сервер не ответил за " + ui.Short(inspect.Timeout) + ", какой у него сертификат, неизвестно"
+		}
+		return Check{Name: "сертификат", Level: level.Bad, Text: "не получен", Detail: "сертификат не получен: " + why,
+			Fix: "где обрывается - tim site steps " + host}
 	}
 	c := Deadline("сертификат", info.Leaf().NotAfter, CertWarnDays, CertBadDays)
 	if c.Level >= level.Warn {
