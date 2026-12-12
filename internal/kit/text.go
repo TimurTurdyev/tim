@@ -16,7 +16,10 @@ import (
 	"github.com/dlclark/regexp2"
 )
 
-var reUpTo = regexp.MustCompile(`^\{,([0-9]{1,9})\}`)
+var (
+	reUpTo  = regexp.MustCompile(`^\{,([0-9]{1,9})\}`)
+	reLoose = regexp.MustCompile(`(?i)^\(\?[a-z]*x[a-z]*(-[a-z]*)?[:)]`)
+)
 
 const (
 	maxMatches  = 1000
@@ -332,7 +335,8 @@ func makeText(_ context.Context, q Request) (Result, error) {
 	return Result{Text: s, File: &File{Name: "text.txt"}}, nil
 }
 
-// plainRepeat находит {,3}: в PHP это повтор, а здесь обычный текст. Экранированное и то, что в [классе], не считается.
+// plainRepeat находит {,3}: в PHP это повтор, а здесь обычный текст. Экранированное и то, что в [классе] или комментарии, не считается. Где
+// кончается (?x), не разбирается: лучше промолчать, чем подсказать зря.
 func plainRepeat(s string, loose bool) string {
 	class, first := 0, 0
 	for i := 0; i < len(s); i++ {
@@ -351,6 +355,12 @@ func plainRepeat(s string, loose bool) string {
 				first++
 				i++
 			}
+		case strings.HasPrefix(s[i:], "(?#"):
+			for i < len(s) && s[i] != ')' {
+				i++
+			}
+		case c == '(' && reLoose.MatchString(s[i:]):
+			loose = true
 		case loose && c == '#':
 			for i < len(s) && s[i] != '\n' {
 				i++
