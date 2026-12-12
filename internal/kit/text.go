@@ -16,6 +16,8 @@ import (
 	"github.com/dlclark/regexp2"
 )
 
+var reUpTo = regexp.MustCompile(`^\{,([0-9]{1,9})\}`)
+
 const (
 	maxMatches  = 1000
 	maxWhole    = 100_000 // совпадений и ошибок, когда результат нужен целиком
@@ -329,8 +331,6 @@ func makeText(_ context.Context, q Request) (Result, error) {
 	}
 	return Result{Text: s, File: &File{Name: "text.txt"}}, nil
 }
-
-var reUpTo = regexp.MustCompile(`^\{,([0-9]{1,9})\}`)
 
 // plainRepeat находит {,3}: в PHP это повтор, а здесь обычный текст. Экранированное и то, что в [классе], не считается.
 func plainRepeat(s string, loose bool) string {
