@@ -672,7 +672,7 @@ def seeing(c, home, js, ok, wait, click, go, knob, out):
         fill = f"for (let y = 0; y < {h}; y += 500) {{ const d = g.createImageData({w}, 500), p = new Uint32Array(d.data.buffer); for (let i = 0; i < p.length; i++) p[i] = 0xff000000 | (Math.random() * 256 | 0) * 0x10101; g.putImageData(d, 0, y); }}" if noise else ""
         js(f"""(() => {{ const k = document.createElement('canvas'); k.width = {w}; k.height = {h}; const g = k.getContext('2d', {{willReadFrequently: true}});
             g.fillStyle = '{color}'; g.fillRect(0, 0, {w}, {h}); for (let i = 0; i < 400; i++) {{ g.fillStyle = `hsl(${{i}} 60% 50%)`; g.fillRect(200 + i * 97 % {w}, 200 + i * 61 % {h}, 90, 90); }} {fill}
-            k.toBlob(b => {{ const d = new DataTransfer(); d.items.add(new File([b, '{MARK}'], '{name}', {{type: 'image/jpeg'}})); $('#t-file').files = d.files; window.given = performance.now(); $('#t-file').dispatchEvent(new Event('change', {{bubbles: true}})); k.width = 0; }}, 'image/jpeg', {.5 if noise else .8}); return 1; }})()""")
+            k.toBlob(b => {{ const d = new DataTransfer(); d.items.add(new File([b, '{MARK}'], '{name}', {{type: 'image/jpeg'}})); $('#t-file').files = d.files; window.photo = d.files[0]; window.given = performance.now(); $('#t-file').dispatchEvent(new Event('change', {{bubbles: true}})); k.width = 0; }}, 'image/jpeg', {.5 if noise else .8}); return 1; }})()""")
 
     shown = lambda size: wait(f"{out}.includes('Оригинал, {size}') && document.querySelectorAll('.gallery img').length === 5", 15)
     files = lambda: sorted(p.name for p in place.iterdir())
@@ -742,6 +742,10 @@ def seeing(c, home, js, ok, wait, click, go, knob, out):
     ok("зрение: 980x560, все на месте", js("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#t-cap button, .refused button, .gallery button')].every(b => { const r = b.getBoundingClientRect(); return r.right <= innerWidth && r.height > 15; }) && $('.gallery').lastElementChild.getBoundingClientRect().bottom <= $('footer').getBoundingClientRect().top + 1") is True)
     c.shot("vision-980")
     c.tool("window_control", action="set_size", width=1080, height=680)
+    js("(window.asked = [], (b => { const d = new DataTransfer(); d.items.add(window.photo); $('#t-file').files = d.files; $('#t-file').dispatchEvent(new Event('change', {bubbles: true})); b.click(); })($('[data-t=make-small]')), 1)")
+    ok("зрение: другой снимок сразу убирает прежний отказ, старая кнопка ничего не сохраняет", js("!$('.refused')") is True and wait("text('#t-state').endsWith('мс')", 15) and "make" not in asked(), asked())
+    click("[data-t=save]")
+    wait("!!$('.refused')", 20)
     click("[data-t=make-small]")
     ok("зрение: уменьшение сохраняет сразу", wait("text('#toast').includes('1920 x 1280')", 20) and js("$('[data-knob=side]').value === '1920'") is True and not js("!!$('.refused')"), toast())
     click("[data-t=save]")

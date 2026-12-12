@@ -288,6 +288,7 @@ function run(after = wait) {
   edits++;
   wanted = null;
   unmake();
+  $(".refused")?.remove();
   clearTimeout(timer);
   timer = setTimeout(work, after);
 }
@@ -494,7 +495,7 @@ async function save() {
 /** Снимок уходит программе, она готовит файл, спрашивает место и пишет: полный размер на странице не бывает. */
 async function store() {
   const now = open, file = now?.file;
-  if (!now?.result || !file || now.making) return;
+  if (!now?.result || !file || now.making || counted !== edits) return;
   const id = `${host.alone ? "q" : ""}make-${[...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(36)).join("")}`, opt = { ...now.opts };
   now.making = id;
   $(".refused")?.remove();
