@@ -10,6 +10,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/health"
+	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/runner"
 	"github.com/TimurTurdyev/tim/internal/tui"
@@ -47,7 +48,7 @@ func SitesScreen(env *app.Env) tui.Screen {
 				rows, at = savedSites(env.Cfg)
 			}
 			if fresh || rows == nil {
-				rows, at = checkRows(siteHosts(env.Cfg, nil), nil), time.Now()
+				rows, at = checkRows(env.Cfg, siteHosts(env.Cfg, nil), nil, history.CLI), time.Now()
 			}
 			return sitesData(rows, at)
 		},

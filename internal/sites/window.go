@@ -23,16 +23,12 @@ func Last(host string) (health.Row, time.Time, bool) {
 }
 
 // Each проверяет сайты и отдает каждый по готовности: медленный не держит остальных. Проверка, на которую
-// ответа не было, остается прошлой. fn зовется из разных горутин.
-func Each(hosts []string, fn func(health.Row)) {
+// ответа не было, остается прошлой. fn зовется из разных горутин, err - ответ есть, но в журнал он не записан.
+func Each(hosts []string, from string, fn func(host string, asked time.Time, err error)) {
 	var shared DomainChecks
 	par.Map(hosts, par.Limit, func(h string) struct{} {
-		r := SiteRow(h, &shared)
-		health.SaveRows([]health.Row{r})
-		if kept, _, ok := Last(h); ok {
-			r = kept
-		}
-		fn(r)
+		asked := time.Now()
+		fn(h, asked, keepRow(SiteRow(h, &shared), from))
 		return struct{}{}
 	})
 }

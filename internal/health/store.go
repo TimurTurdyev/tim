@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/cache"
+	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/paths"
@@ -60,6 +61,18 @@ func lock() (unlock func()) { return cache.Lock(checksDir()) }
 
 func checksDir() string { return paths.State("checks") }
 
+// Stamp: когда проверки последний раз записывали.
+func Stamp() time.Time {
+	st, err := os.Stat(checksDir())
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime()
+}
+
+// Forget: сайт убран из списка, ответы на уже заданные вопросы о нем не запоминать.
+func Forget(name string) error { return history.Remove(name, checksDir()) }
+
 // SaveRows запоминает проверки; в dry-run ничего не пишет. Несделанная проверка оставляет прежний
 // ответ, а проверки, которых в строке больше нет (git, секреты), из кэша уходят.
 func SaveRows(rows []Row) {
@@ -68,12 +81,18 @@ func SaveRows(rows []Row) {
 	}
 	defer lock()()
 	for _, r := range rows {
+		if history.Removed(r.Name, r.asked()) {
+			continue
+		}
 		if old, ok := SavedRow(r.Name); ok {
 			r = merge(old, r)
 		}
 		_ = cache.Store(cache.Path(checksDir(), r.Name), r, 0o644)
 	}
 }
+
+// asked: когда спросили сам сайт; у серверов и прежних записей времени нет.
+func (r Row) asked() time.Time { return r.Get("сайт").At }
 
 func merge(old Saved, fresh Row) Row {
 	out := Row{Name: fresh.Name}
@@ -156,12 +175,15 @@ func join(a, b Check) Check {
 }
 
 // SaveCheck запоминает одну проверку, сделанную отдельно: остальные и их давность не меняются. Возвращает то, что
-// теперь записано: более новый прежний ответ остается.
-func SaveCheck(name string, c Check) Check {
+// теперь записано: более новый прежний ответ остается. asked - когда спросили: у ответа из кэша реестра время свое.
+func SaveCheck(name string, c Check, asked time.Time) Check {
 	if runner.DryRun || c.At.IsZero() {
 		return c
 	}
 	defer lock()()
+	if history.Removed(name, asked) {
+		return c
+	}
 	path := cache.Path(checksDir(), name)
 	old, ok := SavedRow(name)
 	if !ok {

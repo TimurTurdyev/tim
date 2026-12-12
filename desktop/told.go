@@ -89,7 +89,7 @@ func (a *desk) keep(args []string, asked time.Time, res cmd.Result, err error) [
 		return aboutSites(args, hosts, state, why)
 	}
 	var out []told
-	for _, k := range sites.Keep(hosts, res.Answers) {
+	for _, k := range sites.Keep(hosts, res.Answers, asked) {
 		t := told{From: fromSite, Ref: k.Host, Check: k.Check.Name, State: k.State, Level: k.Check.Level, Text: k.Check.Text}
 		out = append(out, t)
 	}

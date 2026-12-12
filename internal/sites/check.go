@@ -10,6 +10,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/health"
+	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/machine"
 	"github.com/TimurTurdyev/tim/internal/netinfo"
@@ -72,7 +73,11 @@ func check(env *app.Env, args []string, o checkOptions) error {
 	if len(hosts) == 0 && len(aliases) == 0 && !off && blind == nil {
 		return ui.Errorf("проверять нечего: сайтов нет - добавь их в конфиг: sites = [\"example.com\"]; серверы - tim check --servers")
 	}
-	rows := checkRows(hosts, aliases)
+	from := history.CLI
+	if o.notify {
+		from = history.Daily
+	}
+	rows := checkRows(env.Cfg, hosts, aliases, from)
 	domains := roundDomains(hosts)
 	watchDomains(domains)
 	if o.notify {
@@ -115,20 +120,31 @@ func siteHosts(cfg *config.Config, args []string) []string {
 	return out
 }
 
-// checkRows: сайты и серверы параллельно; итог сайтов - в кэш для Сайтов и главного.
-func checkRows(hosts, aliases []string) []health.Row {
+// checkRows: сайты и серверы параллельно; итог сайтов - в кэш для Сайтов и главного, а своих - и в журнал.
+func checkRows(cfg *config.Config, hosts, aliases []string, from string) []health.Row {
 	var shared DomainChecks
-	rows := par.Map(hosts, par.Limit, func(h string) health.Row { return SiteRow(h, &shared) })
+	mine := siteHosts(cfg, nil)
+	rows := par.Map(hosts, par.Limit, func(h string) health.Row {
+		r := SiteRow(h, &shared)
+		if !slices.Contains(mine, h) {
+			health.SaveRows([]health.Row{r})
+		} else if err := keepRow(r, from); err != nil {
+			ui.Aside(ui.Warn, "журнал проверок не записан: "+err.Error())
+		}
+		return r
+	})
+	var checked []health.Row
 	for _, r := range par.Map(aliases, 6, func(a string) []health.Row {
 		if servers.Off(a) { // отключили, пока шла очередь
 			return nil
 		}
 		return []health.Row{ServerRow(a)}
 	}) {
-		rows = append(rows, r...)
+		checked = append(checked, r...)
 	}
+	health.SaveRows(checked)
+	rows = append(rows, checked...)
 	health.Sort(rows)
-	health.SaveRows(rows)
 	return rows
 }
 

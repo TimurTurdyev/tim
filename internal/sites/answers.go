@@ -123,15 +123,15 @@ func regAnswer(domain string, d *inspect.Domain, err error) []Answer {
 	return []Answer{{Domain: domain, Check: c}}
 }
 
-// Keep запоминает ответы у сайтов, чья проверка смотрит то же самое.
-func Keep(hosts []string, answers []Answer) []Kept {
+// Keep запоминает ответы у сайтов, чья проверка смотрит то же самое. asked - когда спросили.
+func Keep(hosts []string, answers []Answer, asked time.Time) []Kept {
 	var out []Kept
 	for _, a := range answers {
 		for _, h := range hosts {
 			if !a.about(h) {
 				continue
 			}
-			k := Kept{Host: h, Check: health.SaveCheck(h, a.Check), State: Taken}
+			k := Kept{Host: h, Check: health.SaveCheck(h, a.Check, asked), State: Taken}
 			switch {
 			case a.Check.Level == level.Skip && len(a.Check.Parts) == 0:
 				k.State = Unknown

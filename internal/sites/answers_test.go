@@ -69,7 +69,7 @@ func TestCertAnswers(t *testing.T) {
 		time.Sleep(time.Millisecond)
 		for _, a := range Answers(r, c.err) {
 			a.Check.At = time.Now()
-			Keep(hosts, []Answer{a})
+			Keep(hosts, []Answer{a}, time.Now())
 		}
 		if got := levelOf("example.com", "сертификат"); got != c.want {
 			t.Errorf("%s: %v, жду %v", name, got, c.want)
@@ -88,7 +88,7 @@ func TestRegAnswers(t *testing.T) {
 	path := cache.Path(paths.State("whois"), "example.com")
 	keep := func(d *inspect.Domain, err error) []string {
 		var out []string
-		for _, k := range Keep(hosts, regAnswer("example.com", d, err)) {
+		for _, k := range Keep(hosts, regAnswer("example.com", d, err), time.Now()) {
 			out = append(out, k.Host+" "+k.State)
 		}
 		return out

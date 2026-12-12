@@ -1,0 +1,103 @@
+package sites
+
+import (
+	"context"
+	"encoding/json"
+	"net/netip"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/TimurTurdyev/tim/internal/config"
+	"github.com/TimurTurdyev/tim/internal/health"
+	"github.com/TimurTurdyev/tim/internal/history"
+	"github.com/TimurTurdyev/tim/internal/level"
+	"github.com/TimurTurdyev/tim/internal/reach"
+	"github.com/TimurTurdyev/tim/internal/webnet"
+	"github.com/TimurTurdyev/tim/internal/webnet/fakenet"
+)
+
+func row(asked time.Time, l level.Level, text string) health.Row {
+	return health.Row{Name: "shop.invalid", Checks: []health.Check{{Name: "сайт", Level: l, Text: text, At: asked}}}
+}
+
+// Ответ на вопрос, заданный раньше, не заменяет карточку, а в журнал попадает на свое место. После удаления сайта его
+// ответы не нужны никому.
+func TestLateRow(t *testing.T) {
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	now := time.Now()
+	for _, r := range []health.Row{row(now, level.OK, "200"), row(now.Add(-time.Minute), level.Bad, "503"), row(now.Add(time.Second), level.Skip, "-")} {
+		if err := keepRow(r, history.App); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, _ := health.SavedRow("shop.invalid"); s.Get("сайт").Text != "200" {
+		t.Errorf("в карточке %+v", s.Get("сайт"))
+	}
+	list, err := history.List("shop.invalid")
+	if err != nil || len(list) != 3 || list[0].Items[0].Text != "-" || list[2].Items[0].Text != "503" {
+		t.Fatalf("%+v %v", list, err)
+	}
+	if err := health.Forget("shop.invalid"); err != nil {
+		t.Fatal(err)
+	}
+	if err := keepRow(row(now.Add(-time.Second), level.Bad, "500"), history.App); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := health.SavedRow("shop.invalid"); s.Get("сайт").Text != "200" {
+		t.Error("ответ прежней записи попал в карточку новой")
+	}
+	if list, _ := history.List("shop.invalid"); len(list) != 3 {
+		t.Error("ответ прежней записи попал в журнал")
+	}
+}
+
+// Проверка по шагам не трогает общую, помнит прошлые удачные ответы и не пишет в журнал путь и параметры.
+func TestStepsApart(t *testing.T) {
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	site := fakenet.Site{Addrs: []string{"192.0.2.17"}, Status: 302, Location: "https://login.shop.invalid/in?token=secret"}
+	n, err := fakenet.New(func() map[string]fakenet.Site { return map[string]fakenet.Site{"shop.invalid": site} }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webnet.Use(n)
+	t.Cleanup(func() { webnet.Use(webnet.Net{}) })
+	was := time.Now().Add(-3 * time.Hour)
+	_ = keepRow(row(was, level.OK, "200"), history.App)
+	before, _ := health.SavedRow("shop.invalid")
+	cfg := &config.Config{Sites: []string{"shop.invalid"}, Hosts: []config.Host{{Addr: "192.0.2.0/24"}}}
+	if _, err := Steps(context.Background(), cfg, "shop.invalid", history.App, nil); err != nil {
+		t.Fatal(err)
+	}
+	site.TCP = fakenet.Refused
+	if _, err := Steps(context.Background(), cfg, "shop.invalid", history.App, nil); err != nil {
+		t.Fatal(err)
+	}
+	last, good := LastSteps("shop.invalid")
+	if last.Stop != reach.TCP || !strings.HasPrefix(good[reach.HTTP].Text, "302") || good[reach.Route].Rule != "обход VPN настроен: 192.0.2.0/24" {
+		t.Errorf("%+v %+v", last, good)
+	}
+	if after, _ := health.SavedRow("shop.invalid"); !after.At.Equal(before.At) || after.Get("сайт").Text != "200" {
+		t.Error("проверка по шагам задела общую")
+	}
+	list, _ := history.List("shop.invalid")
+	if text, _ := json.Marshal(list); len(list) != 3 || strings.Contains(string(text), "token") || strings.Contains(string(text), "/in") {
+		t.Errorf("%s", text)
+	}
+	if _, err := Steps(context.Background(), &config.Config{Sites: []string{}}, "shop.invalid", history.CLI, nil); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := history.List("shop.invalid"); len(list) != 3 {
+		t.Error("чужой сайт попал в журнал")
+	}
+}
+
+func TestBypassRule(t *testing.T) {
+	peer := netip.MustParseAddr("192.0.2.17")
+	for addr, want := range map[string]string{"shop.invalid": "настроен: shop", "192.0.2.17": "настроен: 192", "192.0.2.0/24": "настроен: 192.0.2.0/24",
+		"other.invalid": "не настроен", "as:64500": "не сверялись"} {
+		if got := bypassRule([]config.Host{{Addr: addr}}, "shop.invalid", peer); !strings.Contains(got, want) {
+			t.Errorf("%s: %s", addr, got)
+		}
+	}
+}

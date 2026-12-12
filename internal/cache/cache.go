@@ -4,6 +4,8 @@ package cache
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,9 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/runner"
 )
+
+// holdFor: сколько ждать чужой замок, прежде чем отказаться от записи.
+const holdFor = 5 * time.Second
 
 // Entry: значение и когда его получили.
 type Entry[T any] struct {
@@ -45,6 +50,31 @@ func Lock(dir string) (unlock func()) {
 	}
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
 	return func() { _ = f.Close() }
+}
+
+// Hold как Lock, но без замка не отпускает писать: занят дольше holdFor или недоступен - ошибка.
+func Hold(dir string) (unlock func(), err error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDONLY|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	for end := time.Now().Add(holdFor); ; time.Sleep(20 * time.Millisecond) {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		switch {
+		case err == nil:
+			return func() { _ = f.Close() }, nil
+		case !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR):
+		case time.Now().Before(end):
+			continue
+		default:
+			err = errors.New("занято другим tim")
+		}
+		_ = f.Close()
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
 }
 
 // Load читает запись; ok=false - файла нет, он битый, пустой или в старом формате без value:

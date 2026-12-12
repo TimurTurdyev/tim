@@ -51,7 +51,7 @@ func TestSaveCheck(t *testing.T) {
 	} {
 		name := "s" + strconv.Itoa(i)
 		start(name)
-		SaveCheck(name, c.fresh)
+		SaveCheck(name, c.fresh, time.Now())
 		got, _ := SavedRow(name)
 		if got.Get("почта").Text != c.want || !got.At.Equal(round) || got.Get("сайт").Text != "503" {
 			t.Errorf("%s: %+v в %v", c.name, got.Checks, got.At)
@@ -60,13 +60,13 @@ func TestSaveCheck(t *testing.T) {
 
 	// Запись прежней версии: у почты своего времени нет, верна давность всей записи.
 	SaveRows([]Row{{Name: "legacy", Checks: []Check{{Name: "почта", Level: level.OK, Text: "ок"}}}})
-	SaveCheck("legacy", mail(level.Bad, "нет SPF", later))
+	SaveCheck("legacy", mail(level.Bad, "нет SPF", later), time.Now())
 	if got, _ := SavedRow("legacy"); got.Get("почта").Text != "ок" {
 		t.Errorf("запоздалый разбор стер свежий обход: %+v", got.Checks)
 	}
 
 	start("round")
-	SaveCheck("round", mail(level.OK, "ок", later))
+	SaveCheck("round", mail(level.OK, "ок", later), time.Now())
 	SaveRows([]Row{{Name: "round", Checks: []Check{{Name: "сайт", Level: level.OK, Text: "200"}, mail(level.Bad, "нет SPF", later.Add(-time.Minute))}}})
 	if got, _ := SavedRow("round"); got.Get("почта").Text != "ок" || got.Get("сайт").Text != "200" {
 		t.Errorf("обход, начатый раньше разбора: %+v", got.Checks)
@@ -83,7 +83,7 @@ func TestSaveCheckTogether(t *testing.T) {
 	SaveRows([]Row{{Name: "shop", Checks: []Check{{Name: "сайт", Level: level.OK, Text: "200"}}}})
 	var wg sync.WaitGroup
 	for i := range 40 {
-		wg.Go(func() { SaveCheck("shop", Check{Name: strconv.Itoa(i), Level: level.OK, At: time.Now()}) })
+		wg.Go(func() { SaveCheck("shop", Check{Name: strconv.Itoa(i), Level: level.OK, At: time.Now()}, time.Now()) })
 	}
 	wg.Wait()
 	if got, _ := SavedRow("shop"); len(got.Checks) != 41 {
