@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/TimurTurdyev/tim/cmd"
-	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/servers"
 	"github.com/TimurTurdyev/tim/internal/sites"
 	"github.com/TimurTurdyev/tim/report"
@@ -93,14 +92,15 @@ func (a *desk) keep(args []string, asked time.Time, res cmd.Result, err error) [
 		t := told{From: fromSite, Ref: k.Host, Check: k.Check.Name, State: k.State, Level: k.Check.Level, Text: k.Check.Text}
 		out = append(out, t)
 	}
-	a.listSites()
+	_, _ = a.listSites()
 	return out
 }
 
+// siteNames: без прочитанного списка ответы разбора отдавать некому.
 func (a *desk) siteNames() []string {
-	cfg, err := config.Load()
+	cfg, err := a.readConfig()
 	if err != nil {
-		cfg = a.env.Cfg
+		return nil
 	}
 	return sites.Hosts(cfg)
 }

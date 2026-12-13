@@ -1,12 +1,15 @@
 package main
 
 import (
+	"cmp"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/health"
+	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/sites"
 	"github.com/TimurTurdyev/tim/report"
 )
@@ -19,14 +22,40 @@ const (
 	siteUnknown // еще ни разу не проверяли или ответили не на все
 )
 
+const (
+	checkOpen = "сайт"
+	checkMail = "почта"
+)
+
 // site: строка списка сайтов и ее карточка.
 type site struct {
-	Name   string  `json:"name"`
-	Mail   string  `json:"mail"` // домен, чью почту показывает проверка
-	Group  int     `json:"group"`
-	Busy   bool    `json:"busy"`
-	At     int64   `json:"at"` // когда проверен, 0 - никогда
-	Checks []check `json:"checks"`
+	Name   string     `json:"name"`
+	Mail   string     `json:"mail"` // домен, чью почту показывает проверка
+	Group  int        `json:"group"`
+	Busy   bool       `json:"busy"`
+	At     int64      `json:"at"` // когда проверен, 0 - никогда
+	Checks []check    `json:"checks"`
+	Open   *opened    `json:"open,omitempty"`
+	Steps  *stepsView `json:"steps,omitempty"`
+
+	turn int // какая проверка сейчас идет
+}
+
+// opened: открывается ли сайт с этой машины - по самому новому из ответов. From - обычная проверка, шаги или наблюдение.
+type opened struct {
+	Level report.Level `json:"level"`
+	Text  string       `json:"text"`
+	At    int64        `json:"at"`
+	From  string       `json:"from"`
+}
+
+// part: одна запись почты домена.
+type part struct {
+	Name  string       `json:"name"`
+	Level report.Level `json:"level"`
+	Why   string       `json:"why,omitempty"`
+	At    int64        `json:"at,omitempty"`
+	Old   bool         `json:"old,omitempty"` // последний раз не прочитана, это прежний ответ
 }
 
 type check struct {
@@ -40,6 +69,7 @@ type check struct {
 	Part  bool         `json:"part,omitempty"` // прочитано не все
 	// Unread: на что не ответили и прежнего ответа тоже нет.
 	Unread string `json:"unread,omitempty"`
+	Parts  []part `json:"parts,omitempty"`
 }
 
 // unsure: по этой проверке нельзя сказать, что все хорошо. Срок домена многие зоны не отдают вовсе.
@@ -59,12 +89,13 @@ func siteOf(r health.Row, at time.Time) site {
 	}
 	for _, c := range r.Checks {
 		one := check{Name: c.Name, Level: c.Level, Text: c.Text, Why: strings.TrimPrefix(c.Detail, c.Name+": "), Fix: c.Fix, Unread: c.Unread}
-		if !c.At.IsZero() {
-			one.At = c.At.UnixMilli()
-		}
-		one.Part = c.Name == "почта" && c.Incomplete()
+		one.At = millis(c.At)
+		one.Part = c.Name == checkMail && c.Incomplete()
 		if one.Part && !at.IsZero() {
 			s.Group = siteUnknown
+		}
+		for _, p := range c.Parts {
+			one.Parts = append(one.Parts, part{p.Name, p.Level, strings.Join(p.Why, "; "), millis(p.At), p.Old()})
 		}
 		if c.Retry != nil {
 			one.Retry = &retry{c.Retry.Unread, c.Retry.Since.UnixMilli()}
@@ -73,84 +104,183 @@ func siteOf(r health.Row, at time.Time) site {
 	}
 	// После одного разбора известна только часть проверок: о непроверенном молчать нельзя.
 	if !at.IsZero() {
-		for _, name := range []string{"сайт", "сертификат", "почта"} {
+		for _, name := range []string{checkOpen, "сертификат", checkMail} {
 			if !slices.ContainsFunc(s.Checks, func(c check) bool { return c.Name == name }) {
 				s.Checks = append(s.Checks, check{Name: name, Text: "-"})
 				s.Group = siteUnknown
 			}
 		}
 	}
-	switch r.Level() {
+	return s
+}
+
+// judgeSite: где строке стоять. Почта к тому, открывается ли сайт, отношения не имеет: ее беда - замечание.
+func judgeSite(s *site) {
+	for _, o := range []*opened{ofCheck(s), ofSteps(s.Steps)} {
+		if o != nil && (s.Open == nil || o.At > s.Open.At) {
+			s.Open = o
+		}
+	}
+	worst := report.Skip
+	if s.Open != nil {
+		worst = s.Open.Level
+	}
+	for _, c := range s.Checks {
+		switch c.Name {
+		case checkOpen:
+		case checkMail:
+			worst = max(worst, min(c.Level, report.Warn))
+		default:
+			worst = max(worst, c.Level)
+		}
+	}
+	switch worst {
 	case report.Bad:
 		s.Group = siteBad
 	case report.Warn:
 		s.Group = siteWarn
 	}
-	return s
 }
 
-// listSites: сайты из конфига с последней проверкой, в сеть не ходит. Конфиг читается заново: сайт могли добавить.
-func (a *desk) listSites() []string {
+func ofCheck(s *site) *opened {
+	i := slices.IndexFunc(s.Checks, func(c check) bool { return c.Name == checkOpen })
+	if i < 0 || s.At == 0 || s.Checks[i].Level == report.Skip {
+		return nil
+	}
+	c := s.Checks[i]
+	return &opened{c.Level, c.Text, cmp.Or(c.At, s.At), "check"}
+}
+
+// readConfig: конфиг заново - список могли поправить. Не прочитался - прежний список остается на экране, но проверять
+// по нему нельзя.
+func (a *desk) readConfig() (*config.Config, error) {
+	cfg, err := config.Load()
+	why := ""
+	if err != nil {
+		why = "Список сайтов не прочитан: " + err.Error()
+	}
+	a.mu.Lock()
+	known := a.view.SitesError == why
+	a.mu.Unlock()
+	if !known {
+		a.change(func(v *view) { v.SitesError = why })
+	}
+	return cfg, err
+}
+
+// listSites: сайты из конфига с последней проверкой, в сеть не ходит.
+func (a *desk) listSites() ([]string, error) {
 	a.sitesMu.Lock()
 	defer a.sitesMu.Unlock()
-	cfg, err := config.Load()
+	cfg, err := a.readConfig()
 	if err != nil {
-		cfg = a.env.Cfg
+		return nil, err
 	}
 	hosts := sites.Hosts(cfg)
 	list := make([]site, 0, len(hosts))
 	for _, h := range hosts {
-		r, at, _ := sites.Last(h)
-		r.Name = h
-		list = append(list, siteOf(r, at))
+		list = append(list, a.savedSite(h))
 	}
 	slices.SortFunc(list, func(x, y site) int { return strings.Compare(x.Name, y.Name) })
 	news := sites.DomainAttention(cfg)
+	logs := history.Stamp().UnixMilli()
 	a.change(func(v *view) {
-		for i, s := range list {
-			if j := slices.IndexFunc(v.Sites, func(o site) bool { return o.Name == s.Name }); j >= 0 {
-				list[i].Busy = v.Sites[j].Busy
+		for i := range list {
+			if j := siteAt(v, list[i].Name); j >= 0 {
+				list[i].Busy, list[i].turn = v.Sites[j].Busy, v.Sites[j].turn
 			}
 		}
-		v.Sites, v.SitesKnown, v.domainNews = list, true, news
+		a.dropGone(hosts)
+		v.Sites, v.SitesKnown, v.SitesLog, v.domainNews = list, true, logs, news
 	})
-	return hosts
+	return hosts, nil
+}
+
+// savedSite: все, что о сайте уже известно.
+func (a *desk) savedSite(host string) site {
+	r, at, _ := sites.Last(host)
+	r.Name = host
+	s := siteOf(r, at)
+	s.Steps = a.stepsOf(host)
+	judgeSite(&s)
+	return s
+}
+
+// showSite обновляет одну строку. turn - чья это проверка: ответ прежней не снимает отметку с новой.
+func (a *desk) showSite(host string, turn int) {
+	a.sitesMu.Lock()
+	defer a.sitesMu.Unlock()
+	fresh, logs := a.savedSite(host), history.Stamp().UnixMilli()
+	a.change(func(v *view) {
+		i := siteAt(v, host)
+		if i < 0 {
+			return
+		}
+		fresh.Busy, fresh.turn = v.Sites[i].Busy && v.Sites[i].turn != turn, v.Sites[i].turn
+		v.Sites[i], v.SitesLog = fresh, logs
+	})
+}
+
+func siteAt(v *view, host string) int {
+	return slices.IndexFunc(v.Sites, func(s site) bool { return s.Name == host })
 }
 
 func (a *desk) isSite(name string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return slices.ContainsFunc(a.view.Sites, func(s site) bool { return s.Name == name })
+	return siteAt(&a.view, name) >= 0
 }
 
-// loadSites проверяет все сайты или один названный.
+// loadSites проверяет все сайты или один названный. Без прочитанного списка не проверяет ничего.
 func (a *desk) loadSites(only string) {
-	hosts := a.listSites()
+	since := time.Now()
+	hosts, err := a.listSites()
+	if err != nil {
+		a.say("Проверка не начата. Список сайтов не прочитан: " + err.Error())
+		return
+	}
 	if only != "" {
 		hosts = slices.DeleteFunc(hosts, func(h string) bool { return h != only })
 	}
+	turns := map[string]int{}
 	a.change(func(v *view) {
 		// Сайт, который уже проверяется, второй раз не спрашивается.
 		hosts = slices.DeleteFunc(hosts, func(h string) bool {
-			i := slices.IndexFunc(v.Sites, func(s site) bool { return s.Name == h })
+			i := siteAt(v, h)
 			if i < 0 || v.Sites[i].Busy {
 				return true
 			}
-			v.Sites[i].Busy = true
+			a.turns++
+			v.Sites[i].Busy, v.Sites[i].turn, turns[h] = true, a.turns, a.turns
 			return false
 		})
 	})
-	sites.Each(hosts, func(r health.Row) {
-		a.sitesMu.Lock()
-		defer a.sitesMu.Unlock()
-		at := time.Now()
-		if kept, was, ok := sites.Last(r.Name); ok {
-			r, at = kept, was
-		}
-		a.change(func(v *view) {
-			if i := slices.IndexFunc(v.Sites, func(s site) bool { return s.Name == r.Name }); i >= 0 {
-				v.Sites[i] = siteOf(r, at)
-			}
-		})
+	sites.Each(hosts, since, history.App, func(host string, err error) {
+		a.showSite(host, turns[host])
+		a.unsaved(err)
 	})
+}
+
+// siteAPI: журнал одного сайта. Большой, поэтому берется, только когда карточка открыта.
+func (a *desk) siteAPI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/site/log", func(w http.ResponseWriter, r *http.Request) {
+		var out struct {
+			List  []history.Event `json:"list"`
+			Error string          `json:"error,omitempty"`
+		}
+		name := r.URL.Query().Get("name")
+		if a.isSite(name) {
+			var err error
+			if out.List, err = history.List(name); err != nil {
+				out.Error = err.Error()
+			}
+		}
+		answer(w, out)
+	})
+}
+
+func (a *desk) unsaved(err error) {
+	if err != nil {
+		a.say("Ответ получен, но в историю не записан: " + err.Error())
+	}
 }

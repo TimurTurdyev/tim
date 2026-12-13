@@ -106,9 +106,6 @@ func collectTroubles(v *view, muted map[string]string) []trouble {
 		add(t, troubleNow)
 	}
 	for _, s := range v.Sites {
-		if s.Group != siteBad && s.Group != siteWarn {
-			continue
-		}
 		t := trouble{ID: "site:" + s.Name, From: fromSite, Ref: s.Name, Title: s.Name}
 		var words []string
 		for _, c := range s.Checks {
@@ -121,6 +118,9 @@ func collectTroubles(v *view, muted map[string]string) []trouble {
 				c.Text += ", прочитано не все"
 			}
 			words = append(words, c.Name+": "+c.Text)
+		}
+		if len(words) == 0 {
+			continue
 		}
 		t.Text = strings.Join(words, ", ")
 		add(t, troubleNote)
@@ -283,7 +283,7 @@ func (a *desk) judge() map[string]string {
 // follow подхватывает то, что проверили без окна: tim check по расписанию, tim server в терминале.
 func (a *desk) follow() {
 	for {
-		a.listSites()
+		_, _ = a.listSites()
 		a.listServers()
 		a.listDisk()
 		time.Sleep(savedTick)

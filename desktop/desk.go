@@ -44,6 +44,8 @@ type view struct {
 	Mods         []*mod    `json:"mods"`
 	Sites        []site    `json:"sites"`
 	SitesKnown   bool      `json:"sitesKnown"` // список из конфига прочитан
+	SitesError   string    `json:"sitesError"`
+	SitesLog     int64     `json:"sitesLog"` // когда менялся журнал проверок
 	Machine      mac       `json:"machine"`
 	Troubles     []trouble `json:"troubles"`
 	Summary      summary   `json:"summary"`
@@ -61,6 +63,9 @@ type desk struct {
 
 	mu   sync.Mutex
 	view view
+
+	probes map[string]*probe // проверки по шагам, под mu
+	turns  int
 
 	muted      map[string]string // скрытые беды: что именно было не так
 	mutedDirty bool
@@ -281,6 +286,10 @@ func (a *desk) do(what string, args []string) {
 		a.loadServers()
 	case "sites":
 		a.loadSites(arg)
+	case "steps":
+		a.runSteps(arg)
+	case "steps-stop":
+		a.stopSteps(arg)
 	case "run":
 		a.runLine(arg, args[1] == "sure")
 	case "disk":

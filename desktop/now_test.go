@@ -69,7 +69,7 @@ func TestMutedTrouble(t *testing.T) {
 		{"сменилось только число", "site:a.test", func(v *view) { v.Sites[0].Checks[1].Text = "19 дн" }, true, false},
 		{"процент в моде", "mod:disk:диск", func(v *view) { v.Mods[0].findings[0].Text = "занят 92%" }, true, false},
 		{"добавилась беда", "site:a.test", func(v *view) { v.Sites[0].Checks[1].Level = report.Bad }, false, true},
-		{"прошла", "site:a.test", func(v *view) { v.Sites[0].Group = siteOK }, false, true},
+		{"прошла", "site:a.test", func(v *view) { v.Sites[0].Checks = nil }, false, true},
 		{"сайты еще не прочитаны", "site:a.test", func(v *view) { v.Sites, v.SitesKnown = nil, false }, false, false},
 		{"мод сломался", "mod:disk:диск", func(v *view) { v.Mods[0].Error = "упал" }, false, false},
 		{"сервер замолчал", "server:alpha", func(v *view) { v.Servers[0].Group = serverSilent }, false, false},

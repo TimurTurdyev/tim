@@ -54,6 +54,13 @@ footer a { display: flex; align-items: center; gap: 8px; border-radius: 4px; } f
 .cols.measuring:not(:empty) { grid-template-columns: minmax(0, 1fr) 160px auto; align-items: center; padding: 12px 20px 4px; color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
 .meter { display: grid; grid-template-columns: 44px 1fr; gap: 6px; align-items: center; } .meter u { height: 4px; border-radius: 2px; background: var(--press); overflow: hidden; } .meter u i { display: block; height: 100%; border-radius: 2px; background: currentColor; min-width: 3px; } .place .meter, .meter.wide { grid-template-columns: 1fr; }
 
+/* Сайты: вторая строка говорит, насколько свеж ответ, шаги проверки стоят под причиной. */
+.row.site { height: 44px; } .site .who { display: grid; min-width: 0; line-height: 18px; } .site .who small { font-size: 11px; line-height: 14px; } .glyph { display: contents; }
+.card { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; width: 100%; } .card > * { max-width: 100%; }
+.hops, .log { width: 100%; border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 4px; justify-items: start; } .hops ol, .log ol { list-style: none; padding: 0; width: 100%; } .log dl { width: 100%; } dt.sub { padding-left: 12px; }
+.hop { display: grid; grid-template-columns: 8px 82px minmax(0, 1fr); gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .hop:first-child { border: 0; } .hop b { font-weight: 500; } .hop .dot, .log li .dot { margin-top: 5px; } .hop.is-wait .dot, .hop.is-skip .dot { background: none; border: 1px solid; }
+.hop.is-ask .dot { animation: pulse 1s ease-in-out infinite alternate; } .log li { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 8px; padding: 4px 0; overflow-wrap: anywhere; }
+
 /* Карточка: причина, главное действие, остальное, факты */
 aside { background: var(--panel); border-left: 1px solid var(--line); padding: 16px; overflow-y: auto; height: 100vh; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; } aside > * { flex: none; max-width: 100%; }
 .stack { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
@@ -98,7 +105,7 @@ dl { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; f
 @media (max-width: 1200px) { header:has(.sum) .lbl { display: none; } header:has(.sum) button:has(.lbl) { padding: 0 8px; flex: none; } }
 @media (max-width: 1320px) { header:has(.sum):has(.back) .lbl { display: none; } header:has(.sum):has(.back) button:has(.lbl) { padding: 0 8px; flex: none; } }
 @media (max-width: 1200px) { header:has(.sum):has(.back) .slash { display: none; } header:has(.sum):has(.back) #filter { width: 80px; } }
-@media (max-width: 1040px) { .site { gap: 8px; grid-template-columns: 8px minmax(0, 1fr) 62px 66px 54px 48px; } #filter { width: 112px; } header .lbl { display: none; } header button:has(.lbl) { padding: 0 8px; } header:has(.back) .slash { display: none; } }
+@media (max-width: 1040px) { .site { gap: 8px; grid-template-columns: 8px minmax(0, 1fr) 84px 66px 54px 48px; } #filter { width: 112px; } header .lbl { display: none; } header button:has(.lbl) { padding: 0 8px; } header:has(.back) .slash { display: none; } }
 
 /* На Mac шапка окна прозрачная: его кнопки лежат поверх меню слева, а двигают окно полоса над меню и шапка раздела. */
 #bar { display: none; }

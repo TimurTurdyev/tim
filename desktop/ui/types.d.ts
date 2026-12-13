@@ -19,8 +19,12 @@ export interface Login {
 }
 export interface LoginPlan { diff: { line: number; sign: string; text: string }[]; code: string; notes?: string[] }
 export interface LoginAnswer { plan?: LoginPlan; done?: { backup: string; restore: string }; note?: string; error?: string; changed?: boolean }
-export interface Check { name: string; level: Level; text: string; why?: string; fix?: string; at?: number; retry?: { unread: string; since: number }; part?: boolean; unread?: string }
-export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null }
+export interface Check { name: string; level: Level; text: string; why?: string; fix?: string; at?: number; retry?: { unread: string; since: number }; part?: boolean; unread?: string; parts?: { name: string; level: Level; why?: string; at?: number; old?: boolean }[] }
+/** was - прошлый удачный ответ, rule - что настроено, а не что было. */
+export interface SiteStep { id: string; name: string; state: "wait" | "ask" | "done" | "fail" | "late" | "skip"; level: Level; text?: string; note?: string; rule?: string; at?: number; was?: { text: string; at: number } }
+export interface Steps { busy: boolean; started: number; ended?: number; list: SiteStep[]; stop?: string; level: Level; text?: string; fix?: string; tunnel?: boolean; redirect?: string; proxy?: boolean }
+export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null; open?: { level: Level; text: string; at: number; from: "check" | "steps" | "watch" }; steps?: Steps }
+export interface SiteEvent { kind: "check" | "steps" | "watch"; from: "app" | "cli" | "daily"; asked: string; at: string; items: { name: string; level: Level; text: string }[]; changes?: string[] }
 export interface Trouble {
   id: string; group: number; level: Level; from: "mac" | "ports" | "sites" | "domain" | "servers" | "mod"; ref?: string;
   title: string; text: string; why?: string; fix?: string; command?: string;
@@ -52,7 +56,7 @@ export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "cal
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
   servers: Server[] | null; serversKnown: boolean; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;
-  sites: Site[] | null; sitesKnown: boolean; troubles: Trouble[] | null; summary: Summary;
+  sites: Site[] | null; sitesKnown: boolean; sitesError: string; sitesLog: number; troubles: Trouble[] | null; summary: Summary;
   runs: Run[] | null; commands: Command[] | null;
   disk: Disk;
   machine: { at: number; disk: number; diskFree: number; memFree: number };

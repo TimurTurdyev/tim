@@ -1,6 +1,7 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
 import { age, ago, bytes, esc, icon, put, span } from "./html.js";
 import * as logins from "./logins.js";
+import * as sites from "./sites.js";
 import * as tools from "./tools.js";
 import { ghosts, noteOf, noteOfRun } from "./told.js";
 import * as views from "./views.js";
@@ -18,7 +19,7 @@ const inMenu = location.search === "?menu";
 
 /** @type {View} */
 let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, logins: null, loginsKnown: false, loginsError: "", mods: null,
-  sites: null, sitesKnown: false, troubles: null, summary: { mood: "asleep", text: "Собираю данные", note: "", slash: "", blink: "" }, runs: null, commands: null,
+  sites: null, sitesKnown: false, sitesError: "", sitesLog: 0, troubles: null, summary: { mood: "asleep", text: "Собираю данные", note: "", slash: "", blink: "" }, runs: null, commands: null,
   disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
   machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
@@ -85,7 +86,7 @@ function groups() {
     return { title, ids: part.map(id), rows: part.map((x) => row(x, id(x) === on).replace("data-row", `tabindex="${id(x) === stop ? 0 : -1}" data-row`)) };
   }).filter((g) => g.ids.length); };
   if (at === "now") return withGhosts(split(views.troubleGroups, (data.troubles ?? []).filter((t) => `${t.title} ${t.text}`.toLowerCase().includes(q)), (t) => t.id, views.troubleRow), q);
-  if (at === "sites") return split(views.siteGroups, (data.sites ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, views.siteRow);
+  if (at === "sites") return sites.found(data, q).map((g) => ({ title: g.title, ids: g.items.map((s) => s.name), rows: [] }));
   if (at === "disk") {
     const list = data.disk.places ?? [], top = Math.max(...list.map((p) => p.size));
     return split((data.disk.groups ?? []).map((g) => `${g.title}, ${bytes(g.total)}`), list.filter((p) => `${p.name} ${p.show ?? ""}`.toLowerCase().includes(q)), (p) => p.id, (p, on) => views.placeRow(p, on, top));
@@ -107,8 +108,9 @@ function draw() {
   if (!mod && !run && !isList()) at = "now";
   fadeReturned();
   if (at === "now") pickTrouble();
-  const app = $("#app"), kind = mod || run ? "mod" : "list";
+  const app = $("#app"), kind = mod || run ? "mod" : at === "sites" ? "sites" : "list";
   if (app && app.dataset.kind !== kind) {
+    if (app.dataset.kind === "sites") sites.leave([$(".scroll"), $("aside")]);
     app.dataset.kind = kind;
     app.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${kind === "mod" ? "" : "<aside></aside>"}</main>`;
   }
@@ -182,15 +184,15 @@ function drawMod(m) {
 
 /** Чем разделы отличаются друг от друга. @returns {{ note: string, cols?: string, empty: string, card: string, hint: string, foot: string, error?: string, tool?: string }} */
 function section() {
-  const servers = data.servers ?? [], sites = data.sites ?? [], id = chosen[at];
-  /** @param {{ busy: boolean, at: number }[]} list @param {string} none */
-  const state = (list, none) => {
-    const waiting = list.filter((x) => x.busy).length;
-    return waiting ? `проверяю, осталось ${waiting}` : list.some((x) => x.at) ? `данные ${ago(views.oldest(list))}` : none;
+  const servers = data.servers ?? [], list = data.sites ?? [], id = chosen[at];
+  /** @param {{ busy: boolean, at: number }[]} some @param {string} none */
+  const state = (some, none) => {
+    const waiting = some.filter((x) => x.busy).length;
+    return waiting ? `проверяю, осталось ${waiting}` : some.some((x) => x.at) ? `данные ${ago(views.oldest(some))}` : none;
   };
   if (at === "now") {
     const t = data.troubles?.find((x) => x.id === id), g = t ? undefined : gone().find((x) => x.id === id);
-    const busy = [...servers, ...sites].some((x) => x.busy);
+    const busy = [...servers, ...list].some((x) => x.busy);
     return { note: "", cols: views.tiles(data), empty: data.summary.mood === "asleep" ? "Собираю данные..." : data.summary.mood === "blank" ? "Срочного нет" : "Замечаний нет", card: t ? views.troubleCard(data, t, note(t.from, t.ref)) : g ? views.ghostCard(data, g, note(g.from, g.ref)) : views.nothing(data.summary, busy), hint: "",
       foot: data.machine.at && data.portsAt ? `эта машина и порты: ${ago(Math.min(data.machine.at, data.portsAt))}` : "смотрю эту машину и порты", error: data.portsError,
       tool: busy ? "<button disabled>Проверяю...</button>" : `<button data-act="outside" data-args="[]" title="Проверить сайты и серверы" aria-label="Проверить сайты и серверы">${icon("refresh")}<span class="lbl">Сайты и серверы</span></button>` };
@@ -200,9 +202,8 @@ function section() {
     return { note: !data.portsAt || data.portsError ? "" : old ? `забытых ${old}` : "забытых нет", empty: data.portsError ? "Порты не прочитаны" : data.portsAt ? "Порты никто не слушает" : "Собираю порты...", card: p ? views.portCard(p) : "", hint: "Выбери порт слева", foot: age(data.portsAt), error: data.portsError };
   }
   if (at === "sites") {
-    const s = sites.find((x) => x.name === id);
-    return { note: [`в порядке ${sites.filter((x) => x.group === 2).length} из ${sites.length}`, views.siteGap(sites)].filter(Boolean).join(", "), cols: sites.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
-      empty: data.sitesKnown ? 'Сайтов нет: добавь их в ~/.config/tim/config.toml - sites = ["example.com"]' : "Читаю конфиг...", card: s ? views.siteCard(s, "", note("sites", s.name)) : "", hint: sites.length ? "Выбери сайт слева" : "", foot: state(sites, "нажми, чтобы проверить") };
+    return { note: [`в порядке ${list.filter((x) => x.group === 2).length} из ${list.length}`, views.siteGap(list)].filter(Boolean).join(", "), cols: list.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
+      empty: data.sitesKnown ? 'Сайтов нет: добавь их в ~/.config/tim/config.toml - sites = ["example.com"]' : "Читаю конфиг...", card: "", hint: list.length ? "Выбери сайт слева" : "", foot: state(list, "проверить все"), error: data.sitesError };
   }
   if (at === "disk") {
     const d = data.disk, p = d.places?.find((x) => x.id === id);
@@ -222,13 +223,16 @@ function section() {
 }
 
 function drawList() {
-  const s = section(), cols = $(".cols"), title = places.find((x) => x.id === at)?.title;
+  const s = section(), cols = $(".cols"), scroll = $(".scroll"), title = places.find((x) => x.id === at)?.title;
   put($("header"), `${backLink()}${at === "now" ? views.summary(data) : `<h1>${title}</h1><span class="grow dim cut">${s.note}</span>`}<input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
   if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : at === "disk" ? "measuring" : at === "logins" ? "login" : "server"}`;
   put(cols, s.cols ?? "");
-  put($(".scroll"), groups().map((g) => `<div class="head">${g.title}<i>${(g.count ?? g.ids.length) || ""}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
+  if (at === "sites" && scroll) sites.drawRows(scroll, sites.found(data, filter.toLowerCase()), chosen.sites, filter ? "Ничего не нашлось" : s.empty);
+  else put(scroll, groups().map((g) => `<div class="head">${g.title}<i>${(g.count ?? g.ids.length) || ""}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
   const aside = $("aside"), card = `${at} ${chosen[at]}`;
-  put(aside, s.card || `<div class="empty">${s.hint}</div>`);
+  const one = data.sites?.find((x) => x.name === chosen.sites);
+  if (at === "sites" && aside) sites.drawCard(aside, one, one ? note("sites", one.name) || null : null, s.hint, data.sitesLog, redraw);
+  else put(aside, s.card || `<div class="empty">${s.hint}</div>`);
   if (aside && aside.dataset.card !== card) { aside.dataset.card = card; aside.scrollTop = 0; }
   put($("footer"), foot(s.foot, s.error));
   stir();
@@ -301,7 +305,7 @@ function hits() {
   const local = tools.search(words).map((t) => /** @type {Hit} */ ({ icon: "tools", title: t.title, note: t.hint, kind: "Инструменты", does: "открыть инструмент", go: ["tools", t.id], near: Math.max(near(t.title, q), t.id === q ? 3 : 0) })).sort((a, b) => (b.near ?? 0) - (a.near ?? 0)).slice(0, 5);
   const own = ["sites", "servers", "ports"];
   const found = [
-    ...(data.sites ?? []).map((s) => thing("sites", s.name, "globe", "сайт", s.name, (views.siteGroups[s.group] ?? "").toLowerCase(), views.troublesOf(s))),
+    ...(data.sites ?? []).map((s) => thing("sites", s.name, "globe", "сайт", s.name, (sites.groups[s.group] ?? "").toLowerCase(), views.troublesOf(s))),
     ...(data.servers ?? []).map((s) => thing("servers", s.name, "server", "сервер", s.name, (views.serverGroups[s.group] ?? "").toLowerCase(), views.troublesOf(s))),
     ...(data.logins ?? []).filter((l) => !data.servers?.some((s) => s.name === l.alias)).map((l) => /** @type {Hit} */ ({ icon: "lock", title: l.alias, note: `вход SSH, ${l.off ? "отключен" : l.git ? "git" : "запасной"}`, kind: "Найдено", does: "открыть запись", text: `${l.alias} ${l.host ?? ""}`, go: ["logins", l.alias] })),
     ...(data.ports ?? []).map((p) => thing("ports", p.id, "plug", `порт ${p.ports[0]}`, p.project, p.kind, views.portText(p))).map((h, i) => ({ ...h, near: data.ports?.[i]?.ports.includes(Number(q)) ? 3 : 0 })),
@@ -546,7 +550,7 @@ async function pull() {
 document.addEventListener("click", (e) => {
   if (!(e.target instanceof Element)) return;
   if (e.target.id === "over") return close();
-  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back],[data-login]");
+  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back],[data-login],[data-log]");
   if (!(t instanceof HTMLElement)) return;
   const d = t.dataset;
   if (d.run) run(d.run);
@@ -554,6 +558,7 @@ document.addEventListener("click", (e) => {
   else if (d.row) { picked = true; chosen[at] = d.row; blur(); draw(); }
   else if (d.go) (t.closest("nav, .back") ? jump : follow)(d.go, d.id);
   else if (d.login) openLogin(d.login, d.id ?? "");
+  else if (d.log) { sites.flip(d.log); draw(); }
   else if ("back" in d) back();
   else if (d.stop) askStop(d.stop);
   else if (d.step) askStep(d.step);

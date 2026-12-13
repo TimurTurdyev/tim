@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
-модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools --logins, --album, --quick или --results."""
+модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools --logins, --album, --quick, --results или --sites."""
 import check_album
 import check_logins
 import check_quick
 import check_results
+import check_sites
 import check_tools
 import base64, contextlib, datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
 
@@ -52,6 +53,33 @@ cat <<J
  {"next": [{"text": "Создать файл", "command": "echo сделано; touch @MARK@"}]}]}
 J
 """
+
+
+# Проверочное окно и все, что оно запускает, живет без внешней сети, расписания и уведомлений. На Linux такой ограды нет,
+# там сеть подменена только внутри окна. mDNSResponder закрыть нельзя: без него WebKit не открывает страницу, поэтому Go
+# в окне ищет имена сам (GODEBUG), а его запросы наружу ограда уже не пускает.
+FENCE = """(version 1)(allow default)
+(deny network-outbound (remote ip "*:*")) (allow network-outbound (remote ip "localhost:*"))
+(deny process-exec (literal "/bin/launchctl") (literal "/usr/bin/osascript"))"""
+FENCED = ["/usr/bin/sandbox-exec", "-p", FENCE] if sys.platform == "darwin" else []
+PROBE = """import socket, subprocess
+def no(f):
+    try: f()
+    except OSError: return True
+def dial(kind):
+    s = socket.socket(socket.AF_INET, kind); s.settimeout(3); s.connect(("192.0.2.1", 443)); s.send(b"x")
+print(no(lambda: dial(socket.SOCK_STREAM)), no(lambda: dial(socket.SOCK_DGRAM)),
+      no(lambda: subprocess.run(["/bin/launchctl", "version"])), no(lambda: subprocess.run(["/usr/bin/osascript", "-e", "1"])))"""
+
+
+def fence():
+    """Ограда проверяется до окна: не держит - дальше нельзя."""
+    if not FENCED:
+        return
+    out = subprocess.run([*FENCED, sys.executable, "-c", PROBE], capture_output=True, text=True).stdout.split()
+    ok("из песочницы нет выхода в сеть, к расписанию и уведомлениям", out == ["True"] * 4, str(out))
+    if out != ["True"] * 4:
+        raise SystemExit("проверочное окно не изолировано")
 
 
 def rpc(method, params):
@@ -458,6 +486,9 @@ def scenario(home, probe, twin, mark):
         wait("!!$('nav')")
         js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
         return check_logins.run(sys.modules[__name__], home)
+    if "--sites" in sys.argv:
+        wait("!!$('nav')")
+        return check_sites.run(sys.modules[__name__], home)
     if "--results" in sys.argv:
         wait("!!$('nav')")
         return check_results.run(sys.modules[__name__], home)
@@ -571,6 +602,7 @@ def scratch():
 
 def main():
     SHOTS.mkdir(parents=True, exist_ok=True)
+    fence()
     with scratch() as tmp:
         home = pathlib.Path(tmp).resolve()
         for d in ("bin", ".ssh", ".config/tim/commands", ".local/state/tim/checks", "Dev/shop"):
@@ -581,7 +613,8 @@ def main():
         saved_site(home, "mail.invalid", "bad")
         saved_site(home, "fine.invalid", "ok")
         (home / "Closed").mkdir(mode=0)
-        files = {"bin/du": DU, "bin/ssh": SSH, "bin/open": '#!/bin/sh\necho "$@" >> "$HOME/open.log"\n', "server.txt": (HERE.parent / "internal/srvinfo/testdata/ubuntu.txt").read_text(),
+        files = {"bin/du": DU, "bin/ssh": SSH, "bin/route": '#!/bin/sh\necho "$@" >> "$HOME/route.log"\necho "  gateway: 198.51.100.1"\necho "interface: utun4"\n',
+                 "bin/osascript": '#!/bin/sh\necho "$@" >> "$HOME/notify.log"\n', "bin/open": '#!/bin/sh\necho "$@" >> "$HOME/open.log"\n', "server.txt": (HERE.parent / "internal/srvinfo/testdata/ubuntu.txt").read_text(),
                  ".config/tim/commands/tim-good": GOOD.replace("@MARK@", str(mark)),
                  ".config/tim/commands/tim-bad": '#!/bin/sh\n# tim: title=Плохой\necho \'{"blocks":[{"chart":1}]}\'\n',
                  ".config/tim/commands/tim-hang": "#!/bin/sh\n# tim: title=Зависший\nsleep 100\n"}
@@ -590,7 +623,7 @@ def main():
             (home / name).chmod(0o755)
         # Окружение чистое: метки того, кто запустил проверку, не должны попасть к пробному процессу.
         env = {k: os.environ[k] for k in KEEP if k in os.environ}
-        env |= {"HOME": str(home), "PATH": f"{home}/bin:{env['PATH']}", "WAILS_MCP_PORT": str(MCP)}
+        env |= {"HOME": str(home), "PATH": f"{home}/bin:{env['PATH']}", "WAILS_MCP_PORT": str(MCP), "GODEBUG": "netdns=go"}
         log = open(HERE / "build/check.log", "w")
         probe = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "--bind", "127.0.0.1"], cwd=home / "Dev/shop", env=env, stdout=log, stderr=log)
         both = free_port()
@@ -599,7 +632,7 @@ def main():
                 for family, addr in (("AF_INET", "127.0.0.1"), ("AF_INET6", "::1"))]
         twin[0].port = both
         global window
-        window = subprocess.Popen([HERE / "build/tim-desktop-check"], env=env, stdout=log, stderr=log)
+        window = subprocess.Popen([*FENCED, HERE / "build/tim-desktop-check"], env=env, stdout=log, stderr=log)
         try:
             for _ in range(80):
                 time.sleep(.25)

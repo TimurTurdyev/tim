@@ -50,7 +50,7 @@ func main() {
 		log.Printf("конфиг %s: %v", config.Path(), err)
 		cfg = config.Default()
 	}
-	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted()}
+	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted(), probes: map[string]*probe{}}
 	a.view.Mac, a.view.started, a.view.Commands = isMac, now(), readers
 	a.judge()
 
@@ -61,6 +61,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", application.AssetFileServerFS(files))
 	a.api(mux)
+	a.siteAPI(mux)
 	a.tools = a.newTools()
 	a.tools.api(mux)
 	recipesAPI(mux)

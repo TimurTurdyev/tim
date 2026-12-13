@@ -13,6 +13,8 @@ import (
 	"github.com/TimurTurdyev/tim/cmd"
 	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/paths"
+	"github.com/TimurTurdyev/tim/internal/webnet"
+	"github.com/TimurTurdyev/tim/internal/webnet/fakenet"
 )
 
 // Проверочная сборка: окно скрыто, рядом с настоящей программой не мешает.
@@ -84,6 +86,7 @@ func (a *desk) newQuickKey() *quickKey {
 // Ответ команды лежит в answers/<команда>.json: сам Result и, если надо, fail - ошибка запуска. Пока рядом файл
 // .hold, команда идет.
 func init() {
+	fake()
 	ready = func(ctx context.Context, args []string) (cmd.Result, bool, error) {
 		var res struct {
 			cmd.Result
@@ -112,4 +115,36 @@ func init() {
 		}
 		return res.Result, true, err
 	}
+}
+
+// fake: вместо сети - сайты из файла net.json домашней папки. Шаг ждет, пока лежит net-hold-<сайт>-<шаг>, а каждый
+// заход дописывается в net-log: настоящей сети у проверки нет ни для одного имени.
+func fake() {
+	path := func(name string) string { return paths.Home() + "/" + name }
+	list := func() map[string]fakenet.Site {
+		out := map[string]fakenet.Site{}
+		data, _ := os.ReadFile(path("net.json"))
+		_ = json.Unmarshal(data, &out)
+		return out
+	}
+	n, err := fakenet.New(list, func(ctx context.Context, host, stage string) error {
+		if f, err := os.OpenFile(path("net-log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.WriteString(stage + " " + host + "\n")
+			_ = f.Close()
+		}
+		for {
+			if _, err := os.Stat(path("net-hold-" + host + "-" + stage)); err != nil {
+				return ctx.Err()
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(30 * time.Millisecond):
+			}
+		}
+	})
+	if err != nil {
+		panic(err)
+	}
+	webnet.Use(n)
 }
