@@ -77,7 +77,7 @@ func TestStops(t *testing.T) {
 			if s.State != Skipped && s.ID != Route {
 				last = s.Text
 			}
-			if s.State == Skipped && s.ID != Route && !strings.HasPrefix(s.Text, "Не проверено") {
+			if s.State == Skipped && s.ID != Route && !strings.HasPrefix(s.Text, "Пропущен") {
 				t.Errorf("%s: пропуск %s не назван: %q", name, s.ID, s.Text)
 			}
 			if !slices.Contains(told, s.ID+" "+s.State) {

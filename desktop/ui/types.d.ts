@@ -23,7 +23,7 @@ export interface Check { name: string; level: Level; text: string; why?: string;
 /** was - прошлый удачный ответ, rule - что настроено, а не что было. */
 export interface SiteStep { id: string; name: string; state: "wait" | "ask" | "done" | "fail" | "late" | "skip"; level: Level; text?: string; note?: string; rule?: string; at?: number; was?: { text: string; at: number } }
 export interface Steps { busy: boolean; started: number; ended?: number; list: SiteStep[]; stop?: string; level: Level; text?: string; fix?: string; tunnel?: boolean; redirect?: string; proxy?: boolean }
-export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null; open?: { level: Level; text: string; at: number; from: "check" | "steps" | "watch" }; steps?: Steps }
+export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null; open?: { level: Level; text: string; brief?: string; at: number; from: "check" | "steps" | "watch" }; steps?: Steps }
 export interface SiteEvent { kind: "check" | "steps" | "watch"; from: "app" | "cli" | "daily"; asked: string; at: string; items: { name: string; level: Level; text: string }[]; changes?: string[] }
 export interface Trouble {
   id: string; group: number; level: Level; from: "mac" | "ports" | "sites" | "domain" | "servers" | "mod"; ref?: string;

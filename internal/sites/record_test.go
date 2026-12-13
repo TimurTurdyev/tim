@@ -77,7 +77,7 @@ func TestStepsApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	last, good := LastSteps("shop.invalid")
-	if last.Stop != reach.TCP || !strings.HasPrefix(good[reach.HTTP].Text, "302") || good[reach.Route].Rule != "обход VPN настроен: 192.0.2.0/24" {
+	if last.Stop != reach.TCP || !strings.HasPrefix(good[reach.HTTP].Text, "302") || good[reach.Route].Rule != "Обход VPN настроен: 192.0.2.0/24" {
 		t.Errorf("%+v %+v", last, good)
 	}
 	if after, _ := health.SavedRow("shop.invalid"); !after.At.Equal(before.At) || after.Get("сайт").Text != "200" {

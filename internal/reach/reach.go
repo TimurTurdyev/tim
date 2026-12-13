@@ -33,7 +33,7 @@ const (
 // Order: шаги и их имена для человека.
 var (
 	Order = []string{DNS, Route, TCP, TLS, HTTP}
-	names = map[string]string{DNS: "DNS", Route: "Маршрут", TCP: "Соединение", TLS: "TLS", HTTP: "Ответ HTTP"}
+	names = map[string]string{DNS: "DNS", Route: "Маршрут", TCP: "Соединение", TLS: "TLS", HTTP: "HTTP"}
 )
 
 // Usual: обычные сроки.
@@ -70,6 +70,7 @@ type Result struct {
 	Canceled bool         `json:"canceled,omitempty"`
 	Level    report.Level `json:"level"`
 	Text     string       `json:"text"`
+	Brief    string       `json:"brief,omitempty"` // то же в паре слов, для строки списка
 	Fix      string       `json:"fix,omitempty"`
 	Addrs    []string     `json:"addrs,omitempty"`
 	Peer     string       `json:"peer,omitempty"` // адрес, с которым соединились

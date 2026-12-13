@@ -105,7 +105,7 @@ dl { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; f
 @media (max-width: 1200px) { header:has(.sum) .lbl { display: none; } header:has(.sum) button:has(.lbl) { padding: 0 8px; flex: none; } }
 @media (max-width: 1320px) { header:has(.sum):has(.back) .lbl { display: none; } header:has(.sum):has(.back) button:has(.lbl) { padding: 0 8px; flex: none; } }
 @media (max-width: 1200px) { header:has(.sum):has(.back) .slash { display: none; } header:has(.sum):has(.back) #filter { width: 80px; } }
-@media (max-width: 1040px) { .site { gap: 8px; grid-template-columns: 8px minmax(0, 1fr) 84px 66px 54px 48px; } #filter { width: 112px; } header .lbl { display: none; } header button:has(.lbl) { padding: 0 8px; } header:has(.back) .slash { display: none; } }
+@media (max-width: 1040px) { .site { gap: 8px; grid-template-columns: 8px minmax(0, 1fr) 82px 70px 60px 60px; } #filter { width: 112px; } header .lbl { display: none; } header button:has(.lbl) { padding: 0 8px; } header:has(.back) .slash { display: none; } }
 
 /* На Mac шапка окна прозрачная: его кнопки лежат поверх меню слева, а двигают окно полоса над меню и шапка раздела. */
 #bar { display: none; }

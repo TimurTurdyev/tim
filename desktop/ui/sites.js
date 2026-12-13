@@ -8,7 +8,7 @@ import { commandIn, lineIcon } from "./views.js";
 /** @import { Note } from "./told.js" */
 /** @typedef {import("./vendor/preact/index.js").ComponentChildren} Kids */
 
-export const groups = ["Беда", "Есть замечания", "В порядке", "Проверены не до конца или еще нет"];
+export const groups = ["Ошибки", "Есть замечания", "В порядке", "Не хватает данных"];
 const lamps = ["bad", "warn", "ok", "skip"];
 const stepLamps = { wait: "skip", ask: "info", done: "ok", fail: "bad", late: "bad", skip: "skip" };
 const cols = ["сайт", "сертификат", "почта", "домен"];
@@ -39,14 +39,18 @@ function pulse(s) {
   return `${s.open.from === "steps" ? "по шагам " : ""}${ago(s.open.at)}`;
 }
 
+/** Ответ старше того, что стоит рядом: без давности он читался бы как свежий. @param {Site} s @param {Check | undefined} c */
+const before = (s, c) => !!c && c.level !== "skip" && !!s.open && (c.at || s.at) < s.open.at - 60_000 ? c.at || s.at : 0;
+
 /** @param {Site} s @param {boolean} on @param {boolean} stop */
 const row = (s, on, stop) => h("div", { key: s.name, class: `row site ${on ? "on" : ""} ${s.group === 3 ? "down" : ""}`, "data-row": s.name, role: "button", tabIndex: stop ? 0 : -1 },
   h("i", { class: `dot ${s.open ? s.open.level : lamps[s.group]} ${s.busy || s.steps?.busy ? "pulse" : ""}` }),
   h("span", { class: "who" }, h("span", { class: "cut", title: s.name }, s.name), h("small", { class: `cut ${s.open && Date.now() - s.open.at > day ? "warn" : "dim"}` }, pulse(s))),
-  h("span", { class: `cut ${ill(s.open?.level) ? s.open?.level : "dim"}`, title: s.open?.text }, s.open?.from === "steps" && s.open.level === "bad" ? "не открылся" : s.open?.text || "-"),
+  h("span", { class: `cut ${ill(s.open?.level) ? s.open?.level : "dim"}`, title: s.open?.text }, s.open?.brief || s.open?.text || "-"),
   cols.slice(1).map((name) => {
-    const c = check(s, name);
-    return h("span", { key: name, class: `cut ${ill(c?.level) ? c?.level : "dim"}`, title: c?.part ? "Прочитано не все" : undefined }, !c || c.level === "skip" ? "-" : c.text + (c.part ? "?" : ""));
+    const c = check(s, name), was = before(s, c), text = !c || c.level === "skip" ? "-" : c.text + (c.part ? "?" : "");
+    return h("span", { key: name, class: was ? "who" : `cut ${ill(c?.level) ? c?.level : "dim"}`, title: was ? `Прежний ответ, ${ago(was)}` : c?.part ? "Прочитано не все" : undefined },
+      was ? [h("span", { class: `cut ${ill(c?.level) ? c?.level : "dim"}` }, text), h("small", { class: "cut dim" }, ago(was))] : text);
   }));
 
 /** @param {HTMLElement} box @param {{ title: string, items: Site[] }[]} list @param {string | undefined} on @param {string} empty */
@@ -62,17 +66,17 @@ const step = (s) => h("li", { key: s.id, class: `hop is-${s.state}`, "data-step-
   h("div", null,
     h("div", { class: s.state === "fail" || s.state === "late" ? "bad" : s.state === "done" ? (ill(s.level) ? s.level : "") : "dim" },
       s.state === "ask" ? "Жду ответа..." : s.state === "wait" ? "В очереди" : s.text),
-    s.rule && h("div", { class: "dim small" }, `В настройках: ${s.rule}`),
+    s.rule && h("div", { class: "dim small" }, s.rule),
     s.note && h("div", { class: "dim small" }, s.note),
     s.was && h("div", { class: "dim small" }, `Прошлый ответ: ${s.was.text}, ${ago(s.was.at)}`)));
 
 /** @param {Site} s @param {Steps} p */
 const ladder = (s, p) => h("div", { key: "steps", class: "hops", role: "group", "aria-label": "Проверка по шагам" },
   h("h2", null, p.busy ? "Проверяю по шагам" : p.stop ? `Остановилось на шаге ${p.stop}` : p.proxy ? "По шагам не проверить" : "Дошло до ответа"),
-  h("div", { class: "dim small" }, p.busy ? "Прежние ответы остаются на месте, пока не пришли новые" : `Проверено ${ago(p.ended ?? 0)}`),
+  h("div", { class: "dim small" }, p.busy ? "Прежние ответы остаются на месте, пока не пришли новые" : s.open?.from === "steps" ? "" : `Проверено ${ago(p.ended ?? 0)}`),
   h("ol", { class: "sel" }, p.list.map(step)),
   !p.busy && p.fix && h("p", { class: "info wrap" }, p.fix),
-  h("p", { class: "dim small" }, p.busy || p.proxy ? "" : `Один запрос с этой машины${p.tunnel ? " через VPN" : ""}. Открывается ли ${s.name} у других, по нему не узнать.`));
+  h("p", { class: "dim small" }, p.busy || p.proxy ? "" : `Это один запрос с этой машины${p.tunnel ? " через VPN" : ""}: как сайт открывается у других, по нему не узнать.`));
 
 /** @param {Check} c */
 const cause = (c) => h("div", { key: c.name, class: "finding" }, h("i", { class: `dot ${c.level}` }),
@@ -110,7 +114,9 @@ const told = (n) => n && h("div", { key: "told", class: `told ${n.tone}`, role: 
 
 /** Первая фраза карточки - только про то, открывается ли сайт. @param {Site} s @returns {[string, string]} */
 function headline(s) {
-  const o = s.open;
+  const o = s.open, at = s.steps?.busy ? s.steps.list.find((x) => x.state === "ask" && x.id !== "route")?.name : "";
+  if (s.steps?.busy) return ["info", `Проверяю, открывается ли${at ? `: ${at}` : ""}...`];
+  if (s.busy) return ["info", "Проверяю сайт, сертификат, почту и домен..."];
   if (!o) return ["dim", "Открывается ли, еще не проверяли"];
   return o.level === "bad" ? ["bad", `Не открывается. ${o.text}`] : o.level === "warn" ? ["warn", `Отвечает с замечанием. ${o.text}`] : ["ok", `Отвечает: ${o.text}`];
 }
@@ -119,7 +125,7 @@ function headline(s) {
 function card(s, n) {
   // Причина отказа сайта уже в первой фразе, если ее назвала более новая проверка по шагам.
   const list = [...s.checks ?? []].filter((c) => ill(c.level) && !(c.name === "сайт" && s.open?.from !== "check")).sort((a, b) => severity.indexOf(a.level) - severity.indexOf(b.level) || cols.indexOf(a.name) - cols.indexOf(b.name));
-  const [tone, text] = headline(s), closed = s.open?.level === "bad", busy = !!s.steps?.busy;
+  const [tone, text] = headline(s), closed = s.open?.level === "bad", busy = !!s.steps?.busy, asking = busy || s.busy;
   /** @type {Record<string, [string, string]>} */
   const runs = { сертификат: ["Разобрать сертификат", `cert ${s.name}`], почта: [s.mail === s.name ? "Разобрать почту" : `Разобрать почту ${s.mail}`, `mail ${s.mail}`], домен: ["Разобрать домен", `domain ${s.name} --fast`] };
   const why = closed || !s.open ? "" : list.find((c) => runs[c.name])?.name ?? "", main = runs[why];
@@ -131,10 +137,10 @@ function card(s, n) {
   /** @param {string} cls */
   const check = (cls) => button(s.busy ? "Проверяю..." : "Проверить сейчас", "refresh", "sites", [s.name], cls, s.busy);
   return [
-    h("div", { key: "title" }, h("h1", { class: "sel wrap" }, s.name), h("div", { class: `${tone} sel` }, text), h("div", { class: `small ${s.open && Date.now() - s.open.at > day ? "seen warn" : "dim"}` }, s.open ? `С этой машины, ${s.open.from === "steps" ? "проверка по шагам" : "обычная проверка"} ${ago(s.open.at)}` : "")),
+    h("div", { key: "title" }, h("h1", { class: "sel wrap" }, s.name), h("div", { class: `${tone} sel` }, text), h("div", { class: `small ${s.open && Date.now() - s.open.at > day ? "seen warn" : "dim"}` }, s.open ? `${asking ? `До этого: ${s.open.brief || s.open.text}` : "С этой машины"}, ${s.open.from === "steps" ? "проверка по шагам" : "обычная проверка"} ${ago(s.open.at)}` : "")),
     told(n),
     list.length > 0 && h("div", { key: "causes", class: "causes sel" }, list.map(cause)),
-    !list.length && s.at > 0 && !closed && h("div", { key: "calm", class: missed.length ? "dim" : "ok" }, missed.length ? `Замечаний нет, но проверено не все: ${missed.join(", ")}` : "Замечаний нет"),
+    !asking && !list.length && s.at > 0 && !closed && h("div", { key: "calm", class: missed.length ? "dim" : "ok" }, missed.length ? `Замечаний нет, но проверено не все: ${missed.join(", ")}` : "Замечаний нет"),
     h("div", { key: "main", class: "stack" }, closed || busy ? walk("main") : main ? run(...main, "main") : check("main")),
     s.steps && ladder(s, s.steps),
     h("div", { key: "more", class: "more" }, closed || busy || main ? check("") : null, closed || busy ? null : walk(""),

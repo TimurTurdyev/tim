@@ -32,7 +32,7 @@ type stepsView struct {
 	Redirect string       `json:"redirect,omitempty"`
 	Proxy    bool         `json:"proxy,omitempty"`
 
-	status string
+	brief string // итог в паре слов: код ответа или причина
 }
 
 type step struct {
@@ -72,7 +72,7 @@ func (a *desk) stepsOf(host string) *stepsView {
 		if last.Stop != "" {
 			out.Stop = last.Step(last.Stop).Name
 		}
-		out.status = last.Step(reach.HTTP).Text
+		out.brief = last.Brief
 		list = last.Steps
 	}
 	for _, s := range list {
@@ -90,11 +90,10 @@ func ofSteps(s *stepsView) *opened {
 	if s == nil || s.Busy || s.Level == report.Skip {
 		return nil
 	}
-	text := s.Text
 	if s.Stop == "" {
-		text = s.status
+		return &opened{s.Level, s.brief, "", s.Ended, "steps"}
 	}
-	return &opened{s.Level, text, s.Ended, "steps"}
+	return &opened{s.Level, s.Text, s.brief, s.Ended, "steps"}
 }
 
 func (a *desk) runSteps(host string) {

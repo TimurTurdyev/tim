@@ -12,6 +12,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -85,12 +86,12 @@ func (w *walk) done(id string, took time.Duration, l report.Level, text, note st
 }
 
 // stop: дальше этого шага проверка не пошла.
-func (w *walk) stop(id string, took time.Duration, err error, text, note, total, fix string) {
+func (w *walk) stop(id string, took time.Duration, err error, text, note, total, brief, fix string) {
 	if w.ctx.Err() != nil {
 		w.r.Canceled, w.r.Stop, w.r.Text = true, id, "Проверка остановлена"
 		w.tell(id, func(s *Step) { s.State, s.Text = Skipped, "Остановлено, ответа не ждали" })
 	} else {
-		w.r.Stop, w.r.Level, w.r.Text, w.r.Fix = id, report.Bad, total, fix
+		w.r.Stop, w.r.Level, w.r.Text, w.r.Brief, w.r.Fix = id, report.Bad, total, brief, fix
 		w.tell(id, func(s *Step) {
 			s.State, s.Level, s.Text, s.Note, s.Ms, s.At = Failed, report.Bad, text, note, took.Milliseconds(), time.Now()
 			if inspect.TimedOut(err) {
@@ -101,7 +102,10 @@ func (w *walk) stop(id string, took time.Duration, err error, text, note, total,
 	for _, s := range w.r.Steps {
 		if s.State == Waiting || s.State == Asking {
 			w.tell(s.ID, func(s *Step) {
-				s.State, s.Text = Skipped, "Не проверено: остановились на шаге "+names[id]
+				s.State, s.Text = Skipped, "Пропущен"
+				if s.ID == TCP {
+					s.Text = "Пропущено"
+				}
 			})
 		}
 	}
@@ -118,13 +122,13 @@ func (w *walk) lookup() []netip.Addr {
 	switch {
 	case err == nil && len(found) > 0:
 	case err != nil && inspect.TimedOut(err):
-		w.stop(DNS, took, err, "Ответа нет "+ui.Short(w.o.Limits.DNS), "", "DNS не ответил", "Дело может быть в DNS этой машины: tim net check")
+		w.stop(DNS, took, err, "Ответа нет "+ui.Short(w.o.Limits.DNS), "", "DNS не ответил", "DNS молчит", "Дело может быть в DNS этой машины: tim net check")
 		return nil
 	case err == nil || errors.As(err, &de) && de.IsNotFound:
-		w.stop(DNS, took, err, "Адресов у имени нет", "", "Имя не нашлось в DNS", "Записи домена: tim dns "+w.r.Host)
+		w.stop(DNS, took, err, "Адресов у имени нет", "", "Имя не нашлось в DNS", "нет в DNS", "Записи домена: tim dns "+w.r.Host)
 		return nil
 	default:
-		w.stop(DNS, took, err, "DNS вернул ошибку: "+ui.Plain(ui.ShortErr(err)), "", "DNS ответил ошибкой", "Записи домена: tim dns "+w.r.Host)
+		w.stop(DNS, took, err, "DNS вернул ошибку: "+ui.Plain(ui.ShortErr(err)), "", "DNS ответил ошибкой", "ошибка DNS", "Записи домена: tim dns "+w.r.Host)
 		return nil
 	}
 	list := mix(found)
@@ -133,8 +137,7 @@ func (w *walk) lookup() []netip.Addr {
 	}
 	text, note := list[0].String(), ""
 	if len(list) > 1 {
-		text += fmt.Sprintf(" и еще %d", len(list)-1)
-		note = "Все адреса: " + strings.Join(w.r.Addrs, ", ")
+		text, note = ui.Count(len(list), "адрес", "адреса", "адресов"), strings.Join(w.r.Addrs, ", ")
 	}
 	w.done(DNS, took, report.OK, text+" за "+ms(took), note)
 	return list
@@ -174,8 +177,8 @@ func (w *walk) connect(list []netip.Addr) net.Conn {
 		if w.ctx.Err() == nil {
 			w.unrouted(list[0], len(list))
 		}
-		text, total := refusal(err, w.o.Limits.TCP)
-		w.stop(TCP, took, err, text, seen.lost(), total, "")
+		text, total, brief := refusal(err, w.o.Limits.TCP)
+		w.stop(TCP, took, err, text, seen.lost(), total, brief, "")
 		return nil
 	}
 	local, peer := addrOf(conn.LocalAddr()), addrOf(conn.RemoteAddr())
@@ -255,16 +258,16 @@ func (t *tries) lost() string {
 	return "Не ответили: " + strings.Join(sorted(list), ", ")
 }
 
-func refusal(err error, limit time.Duration) (text, total string) {
+func refusal(err error, limit time.Duration) (text, total, brief string) {
 	switch {
 	case errors.Is(err, syscall.ECONNREFUSED):
-		return "Порт 443 закрыт: сервер отказал в соединении", "Сервер отказал в соединении"
+		return "Порт 443 закрыт: сервер отказал в соединении", "Сервер отказал в соединении", "порт закрыт"
 	case inspect.TimedOut(err):
-		return "Сервер не ответил за " + ui.Short(limit), "Таймаут соединения"
+		return "Сервер не ответил за " + ui.Short(limit), "Таймаут соединения", "таймаут TCP"
 	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
-		return "До адреса нет пути с этой машины", "До сервера нет пути"
+		return "До адреса нет пути с этой машины", "До сервера нет пути", "нет пути"
 	}
-	return "Соединиться не вышло: " + ui.Plain(ui.ShortErr(err)), "Соединения нет"
+	return "Соединиться не вышло: " + ui.Plain(ui.ShortErr(err)), "Соединения нет", "нет TCP"
 }
 
 func (w *walk) shake(raw net.Conn) *tls.Conn {
@@ -278,8 +281,8 @@ func (w *walk) shake(raw net.Conn) *tls.Conn {
 	err := conn.HandshakeContext(ctx)
 	took := time.Since(start)
 	if err != nil {
-		text, note, total := w.tlsTrouble(err)
-		w.stop(TLS, took, err, text, note, total, "Подробнее: tim cert "+w.r.Host)
+		text, total, brief := w.tlsTrouble(err)
+		w.stop(TLS, took, err, text, "", total, brief, "Подробнее: tim cert "+w.r.Host)
 		return nil
 	}
 	st := conn.ConnectionState()
@@ -289,22 +292,22 @@ func (w *walk) shake(raw net.Conn) *tls.Conn {
 	return conn
 }
 
-func (w *walk) tlsTrouble(err error) (text, note, total string) {
+func (w *walk) tlsTrouble(err error) (text, total, brief string) {
 	var bad *tls.CertificateVerificationError
 	var inv x509.CertificateInvalidError
 	switch {
 	case inspect.TimedOut(err):
-		return "Сертификат не получен за " + ui.Short(w.o.Limits.TLS), "Есть ли он у сервера, неизвестно: соединение установлено, а рукопожатие не началось или зависло", "Таймаут TLS"
+		return "Сертификат не получен за " + ui.Short(w.o.Limits.TLS), "Таймаут TLS", "таймаут TLS"
 	case errors.As(err, &bad) && len(bad.UnverifiedCertificates) > 0:
 		w.r.CertTill = bad.UnverifiedCertificates[0].NotAfter
 		if errors.As(err, &inv) && inv.Reason == x509.Expired {
-			return "Сертификат просрочен: действовал до " + w.r.CertTill.Local().Format("2006-01-02"), "", "Сертификат просрочен"
+			return "Сертификат просрочен: действовал до " + w.r.CertTill.Local().Format("2006-01-02"), "Сертификат просрочен", "сертификат"
 		}
-		return "Сертификат " + inspect.CertReason(err), "", "Сертификат не принят"
+		return "Сертификат " + inspect.CertReason(err), "Сертификат не принят", "сертификат"
 	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
-		return "Сервер оборвал рукопожатие", "", "Сервер оборвал TLS"
+		return "Сервер оборвал рукопожатие", "Сервер оборвал TLS", "TLS оборван"
 	}
-	return "Рукопожатие не вышло: " + ui.Plain(ui.ShortErr(err)), "", "Ошибка TLS"
+	return "Рукопожатие не вышло: " + ui.Plain(ui.ShortErr(err)), "Ошибка TLS", "ошибка TLS"
 }
 
 func (w *walk) request(conn *tls.Conn) {
@@ -331,11 +334,11 @@ func (w *walk) request(conn *tls.Conn) {
 		resp, err = t.RoundTrip(req)
 	}
 	if err != nil {
-		text, total := "Сервер закрыл соединение без ответа", "Сервер не дал ответа"
+		text, total, brief := "Сервер закрыл соединение без ответа", "Сервер не дал ответа", "HTTP оборван"
 		if inspect.TimedOut(err) {
-			text, total = "Ответа нет "+ui.Short(w.o.Limits.HTTP), "Сайт не ответил на запрос"
+			text, total, brief = "Ответа нет "+ui.Short(w.o.Limits.HTTP), "Сайт не ответил на запрос", "таймаут HTTP"
 		}
-		w.stop(HTTP, time.Since(start), err, text, "Соединение и TLS в порядке, дело в самом сайте или его сервере", total, "")
+		w.stop(HTTP, time.Since(start), err, text, "Соединение и TLS в порядке, дело в самом сайте или его сервере", total, brief, "")
 		return
 	}
 	_ = resp.Body.Close()
@@ -344,7 +347,7 @@ func (w *walk) request(conn *tls.Conn) {
 }
 
 func (w *walk) answer(resp *http.Response, took time.Duration) {
-	w.r.Status = resp.StatusCode
+	w.r.Status, w.r.Brief = resp.StatusCode, strconv.Itoa(resp.StatusCode)
 	if loc, err := resp.Location(); err == nil && resp.StatusCode/100 == 3 {
 		w.r.Redirect = (&url.URL{Scheme: loc.Scheme, Host: loc.Host}).String()
 	}

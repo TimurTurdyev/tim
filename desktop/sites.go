@@ -45,6 +45,7 @@ type site struct {
 type opened struct {
 	Level report.Level `json:"level"`
 	Text  string       `json:"text"`
+	Brief string       `json:"brief,omitempty"` // причина в паре слов, если Text длинный
 	At    int64        `json:"at"`
 	From  string       `json:"from"`
 }
@@ -148,7 +149,7 @@ func ofCheck(s *site) *opened {
 		return nil
 	}
 	c := s.Checks[i]
-	return &opened{c.Level, c.Text, cmp.Or(c.At, s.At), "check"}
+	return &opened{c.Level, c.Text, "", cmp.Or(c.At, s.At), "check"}
 }
 
 // readConfig: конфиг заново - список могли поправить. Не прочитался - прежний список остается на экране, но проверять

@@ -6,10 +6,7 @@ import { ago, bytes, count, esc, icon, span } from "./html.js";
 
 export const portGroups = ["Забытые", "Проекты и программы", "Контейнеры", "Службы системы"];
 export const serverGroups = ["Беда", "Есть замечания", "В порядке", "Не отвечают", "Еще не опрошены"];
-export const siteGroups = ["Беда", "Есть замечания", "В порядке", "Проверены не до конца или еще нет"];
 export const troubleGroups = ["Требует внимания", "Замечания", "Скрытые"];
-const siteCols = ["сайт", "сертификат", "почта", "домен"];
-const siteLamps = ["bad", "warn", "ok", "skip"];
 const serverLamps = ["bad", "warn", "ok", "skip", "skip"];
 const severity = ["bad", "warn", "info", "ok", "skip"];
 
@@ -153,13 +150,6 @@ export function troubleCard(v, t, n) {
   return card({ title: t.title, sub: t.from === "mac" ? "эта машина" : t.from === "mod" ? "мод" : t.from === "domain" ? "домен" : "", cause: causes([{ level: t.level, text: t.text, why: t.why, fix: t.fix }]) + seen(t.from === "mac" ? v.machine.at : t.from === "mod" ? v.mods?.find((m) => m.name === t.ref)?.at ?? 0 : 0),
     main, more: [...fixes([t], [line]), hide], tail: t.command ? `<div class="mono sel">${esc(t.command)}</div>` : "" });
 }
-
-/** @param {Site} s @param {boolean} on */
-export const siteRow = (s, on) => `<div class="row site ${on ? "on" : ""} ${s.group === 3 ? "down" : ""} ${s.busy ? "busy" : ""}" data-row="${esc(s.name)}"><i class="dot ${siteLamps[s.group]}"></i><span class="cut" title="${esc(s.name)}">${
-  esc(s.name)}</span>${siteCols.map((name) => {
-  const c = s.checks?.find((x) => x.name === name);
-  return `<span class="cut ${c?.level === "bad" || c?.level === "warn" ? c.level : "dim"}" ${c?.part ? 'title="Прочитано не все"' : ""}>${esc(!c || c.level === "skip" ? "-" : c.text + (c.part ? "?" : ""))}</span>`;
-}).join("")}</div>`;
 
 /** Главная кнопка - по самой тяжелой причине. @param {Site} s @param {string} [hide] @param {Note | null} [n] */
 export function siteCard(s, hide = "", n = null) {
