@@ -13,6 +13,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/TimurTurdyev/tim/internal/paths"
+	"github.com/TimurTurdyev/tim/internal/safefile"
 )
 
 // backedUp: копия .bak делается один раз за запуск, иначе вторая запись затрёт исходный файл с комментариями.
@@ -182,16 +183,30 @@ func DefaultRoot() string {
 	return filepath.Join(home, "Dev")
 }
 
+// Place: конфиг для правки на месте. Путь всегда полный: относительный TIM_CONFIG другой программе ничего не скажет.
+func Place() safefile.Place {
+	path := Path()
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	return safefile.Place{Path: path, Name: paths.Show(path), Store: "config-backup"}
+}
+
 // Load читает конфиг; отсутствие файла не ошибка, тогда значения по умолчанию.
 func Load() (*Config, error) {
-	cfg := Default()
 	data, err := os.ReadFile(Path())
 	if errors.Is(err, os.ErrNotExist) {
-		return cfg, nil
+		return Default(), nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	return Parse(data)
+}
+
+// Parse: конфиг из текста файла.
+func Parse(data []byte) (*Config, error) {
+	cfg := Default()
 	if err := toml.Unmarshal(data, cfg); err != nil {
 		return nil, err
 	}
@@ -205,9 +220,20 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
+// Save пишет конфиг целиком. Список sites берется с диска: его правят отдельно, и cfg, прочитанный раньше, вернул бы
+// убранные сайты.
 func Save(cfg *Config) error {
 	path := Path()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	release, err := Place().Hold()
+	if err != nil {
+		return err
+	}
+	defer release()
+	disk, err := Load()
+	if err != nil {
 		return err
 	}
 	// Кодировщик TOML не сохраняет комментарии: прежний файл остаётся рядом копией.
@@ -219,6 +245,7 @@ func Save(cfg *Config) error {
 	}
 	// В файл - как писал человек: ~ вместо домашней папки и без порта по умолчанию.
 	out := *cfg
+	out.Sites = disk.Sites
 	out.Dev = collapseHome(cfg.Dev)
 	if out.Tunnel.Port == 1080 {
 		out.Tunnel.Port = 0
@@ -228,7 +255,14 @@ func Save(cfg *Config) error {
 		return err
 	}
 	tmp := f.Name()
-	if err := toml.NewEncoder(f).Encode(&out); err != nil {
+	// Пустой список - тоже ответ: без него tim снова взял бы сайты из старых [[project]].
+	if out.Sites != nil && len(out.Sites) == 0 {
+		_, err = f.WriteString("sites = []\n")
+	}
+	if err == nil {
+		err = toml.NewEncoder(f).Encode(&out)
+	}
+	if err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return err
@@ -264,9 +298,9 @@ func ExpandHome(p string) string {
 	return p
 }
 
-// SiteList: сайты для Сайтов и обхода - список sites, а пока он пуст, хосты из url старых [[project]].
+// SiteList: сайты для Сайтов и обхода - список sites, пусть и пустой, а пока ключа нет, хосты из url старых [[project]].
 func (c *Config) SiteList() []string {
-	if len(c.Sites) > 0 {
+	if c.Sites != nil {
 		return c.Sites
 	}
 	var out []string

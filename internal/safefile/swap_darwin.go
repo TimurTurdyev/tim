@@ -1,4 +1,4 @@
-package sshconf
+package safefile
 
 import "golang.org/x/sys/unix"
 

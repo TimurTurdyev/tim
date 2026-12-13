@@ -1,4 +1,4 @@
-package sshconf
+package safefile
 
 import (
 	"bytes"
@@ -16,14 +16,11 @@ import (
 	"github.com/TimurTurdyev/tim/internal/shellq"
 )
 
-// RestoreNote: что еще сделает команда возврата.
-const RestoreNote = "вернет весь ~/.ssh/config, каким он был до этой правки: более поздние правки тоже пропадут"
-
 // plainPath: путь, который оболочка поймет без кавычек.
 var plainPath = regexp.MustCompile(`^[A-Za-z0-9~/._-]+$`)
 
-// beforeSwap: место, где проверка подменяет файл под рукой.
-var beforeSwap = func() {}
+// BeforeSwap: место, где проверка подменяет файл под рукой.
+var BeforeSwap = func() {}
 
 // Done: где копия прежнего файла и команда, которая ее вернет.
 type Done struct {
@@ -31,27 +28,47 @@ type Done struct {
 	Restore string `json:"restore"`
 }
 
+// Change: что записать вместо прежнего. Code - от File.Code.
+type Change struct {
+	Old  File
+	Next []byte
+	Code string
+}
+
 // Apply записывает правку, если файл все еще тот, для которого показан code. again строит ее заново по файлу на диске.
-func Apply(code string, again func() (Plan, error)) (Done, error) {
+func (p Place) Apply(code string, again func() (Change, error)) (Done, error) {
 	if runner.DryRun {
 		_, err := confirm(code, again)
 		return Done{}, err
 	}
-	dir, err := openStore()
+	release, err := p.Hold()
+	if errors.Is(err, os.ErrNotExist) {
+		if err = os.MkdirAll(filepath.Dir(p.Path), 0o755); err == nil {
+			release, err = p.Hold()
+		}
+	}
+	if err != nil {
+		return Done{}, err
+	}
+	defer release()
+	c, err := confirm(code, again)
+	if err != nil {
+		return Done{}, err
+	}
+	if c.Old.absent {
+		return Done{Restore: "rm " + short(p.Path)}, p.create(c.Next)
+	}
+	dir, err := openStore(p.Store)
 	if err != nil {
 		return Done{}, fmt.Errorf("копию положить некуда, файл не тронут: %w", err)
 	}
 	defer dir.close()
-	p, err := confirm(code, again)
-	if err != nil {
-		return Done{}, err
-	}
-	copied, err := dir.backup(p.old.data)
+	copied, err := dir.backup(c.Old)
 	if err != nil {
 		return Done{}, fmt.Errorf("копия не записалась, файл не тронут: %w", err)
 	}
-	done := Done{Backup: copied, Restore: "cp " + short(copied) + " " + short(p.old.path)}
-	return done, p.write()
+	done := Done{Backup: copied, Restore: "cp " + short(copied) + " " + short(p.Path)}
+	return done, c.write()
 }
 
 // short: путь для терминала через ~, если его не надо брать в кавычки.
@@ -62,12 +79,12 @@ func short(path string) string {
 	return shellq.Quote(path)
 }
 
-func confirm(code string, again func() (Plan, error)) (Plan, error) {
-	p, err := again()
-	if err == nil && (code == "" || p.Code != code) {
+func confirm(code string, again func() (Change, error)) (Change, error) {
+	c, err := again()
+	if err == nil && (code == "" || c.Code != code) {
 		err = ErrChanged
 	}
-	return p, err
+	return c, err
 }
 
 func fill(out *os.File, data []byte) error {
@@ -80,35 +97,36 @@ func fill(out *os.File, data []byte) error {
 
 // write меняет новый файл местами со старым и смотрит, что именно вытеснил: чужая правка, успевшая между проверкой и
 // записью, возвращается на место.
-func (p Plan) write() error {
-	dir, err := unix.Open(filepath.Dir(p.old.path), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+func (c Change) write() error {
+	p := c.Old.place
+	dir, err := unix.Open(filepath.Dir(p.Path), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = unix.Close(dir) }()
-	base := filepath.Base(p.old.path)
-	now, err := at(dir, base)
+	base := filepath.Base(p.Path)
+	now, err := p.at(dir, base)
 	if err != nil {
 		return err
 	}
-	if !now.same(p.old) {
+	if !now.same(c.Old) {
 		return ErrChanged
 	}
-	tmp := ".config-tim-" + rand.Text()[:10]
-	if err := p.twin(dir, base, tmp); err != nil {
-		return fmt.Errorf("~/.ssh/config не тронут: %w", err)
+	tmp := "." + base + "-tim-" + rand.Text()[:10]
+	if err := c.twin(dir, base, tmp); err != nil {
+		return fmt.Errorf("%s не тронут: %w", p.Name, err)
 	}
-	beforeSwap()
+	BeforeSwap()
 	if err := swap(dir, tmp, base); err != nil {
 		_ = unix.Unlinkat(dir, tmp, 0)
-		return fmt.Errorf("~/.ssh/config не тронут, этот диск не меняет файлы местами, правь руками: %w", err)
+		return fmt.Errorf("%s не тронут, этот диск не меняет файлы местами, правь руками: %w", p.Name, err)
 	}
-	out, err := at(dir, tmp)
-	if err != nil || !out.same(p.old) {
+	out, err := p.at(dir, tmp)
+	if err != nil || !out.same(c.Old) {
 		if err := swap(dir, tmp, base); err != nil {
-			return fmt.Errorf("файл изменился во время записи, чужая версия осталась в ~/.ssh/%s: %w", tmp, err)
+			return fmt.Errorf("файл изменился во время записи, чужая версия осталась в %s: %w", filepath.Join(filepath.Dir(p.Name), tmp), err)
 		}
-		if mine, err := at(dir, tmp); err == nil && bytes.Equal(mine.data, p.next) {
+		if mine, err := p.at(dir, tmp); err == nil && bytes.Equal(mine.Data, c.Next) {
 			_ = unix.Unlinkat(dir, tmp, 0)
 		}
 		return ErrChanged
@@ -119,7 +137,7 @@ func (p Plan) write() error {
 }
 
 // twin: рядом лежит новое содержимое с правами и атрибутами прежнего файла. Не вышло - убирает только созданное собой.
-func (p Plan) twin(dir int, base, tmp string) (err error) {
+func (c Change) twin(dir int, base, tmp string) (err error) {
 	src, err := unix.Openat(dir, base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -134,27 +152,45 @@ func (p Plan) twin(dir int, base, tmp string) (err error) {
 			_ = unix.Unlinkat(dir, tmp, 0)
 		}
 	}()
-	if err := fill(os.NewFile(uintptr(out), tmp), p.next); err != nil {
+	if err := fill(os.NewFile(uintptr(out), tmp), c.Next); err != nil {
 		return err
 	}
-	made, err := at(dir, tmp)
+	made, err := c.Old.place.at(dir, tmp)
 	switch {
 	case err != nil:
 		return err
-	case !bytes.Equal(made.data, p.next):
+	case !bytes.Equal(made.Data, c.Next):
 		return errors.New("новый файл читается не так, как записан")
-	case made.stat.Mode != p.old.stat.Mode || made.stat.Uid != p.old.stat.Uid || made.stat.Gid != p.old.stat.Gid:
+	case made.stat.Mode != c.Old.stat.Mode || made.stat.Uid != c.Old.stat.Uid || made.stat.Gid != c.Old.stat.Gid:
 		return errors.New("права файла не удалось повторить")
 	}
 	return nil
 }
 
-func at(dir int, name string) (file, error) {
+func (p Place) at(dir int, name string) (File, error) {
 	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return file{}, err
+		return File{place: p}, err
 	}
 	in := os.NewFile(uintptr(fd), name)
 	defer func() { _ = in.Close() }()
-	return snapshot(in)
+	return p.snapshot(in)
+}
+
+// create: файла не было. Появился, пока показывали разницу - он чужой, его не трогаем.
+func (p Place) create(data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(p.Path), "."+filepath.Base(p.Path)+"-tim-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if err := fill(tmp, data); err != nil {
+		return err
+	}
+	if err := os.Link(tmp.Name(), p.Path); errors.Is(err, os.ErrExist) {
+		return ErrChanged
+	} else if err != nil {
+		return err
+	}
+	return nil
 }

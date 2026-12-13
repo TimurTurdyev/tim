@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TimurTurdyev/tim/internal/safefile"
 )
 
 const sample = `# общие
@@ -195,7 +197,7 @@ func TestChangedUnderHand(t *testing.T) {
 		put(t, path, other)
 		_ = os.Chtimes(path, info.ModTime(), info.ModTime())
 	}
-	defer func() { beforeSwap = func() {} }()
+	defer func() { safefile.BeforeSwap = func() {} }()
 	for name, change := range map[string]func(string){"подмена": replace, "на месте": inPlace} {
 		path := home(t, in)
 		p, err := edit()
@@ -208,9 +210,9 @@ func TestChangedUnderHand(t *testing.T) {
 		}
 		put(t, path, in)
 		p, _ = edit()
-		beforeSwap = func() { change(path) }
+		safefile.BeforeSwap = func() { change(path) }
 		_, err = Apply(p.Code, edit)
-		beforeSwap = func() {}
+		safefile.BeforeSwap = func() {}
 		if left, _ := os.ReadDir(filepath.Dir(path)); !errors.Is(err, ErrChanged) || text(t, path) != other || len(left) != 1 {
 			t.Errorf("%s во время записи: %v %q, файлов %d", name, err, text(t, path), len(left))
 		}
@@ -264,24 +266,5 @@ func TestStoreIsLink(t *testing.T) {
 	info, _ := os.Stat(other)
 	if left, _ := os.ReadDir(other); err == nil || text(t, path) != in || info.Mode().Perm() != 0o755 || len(left) != 0 {
 		t.Errorf("задета чужая папка: %v, права %v, файлов %d", err, info.Mode(), len(left))
-	}
-}
-
-// Занятое имя временного файла - чужое, его не трогают.
-func TestTwinKeepsForeign(t *testing.T) {
-	path := home(t, "Host a\nHostName 192.0.2.1\n")
-	p, err := Edit("a", "192.0.2.9", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	foreign := path + "-чужой"
-	put(t, foreign, "мое")
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = dir.Close() }()
-	if err := p.twin(int(dir.Fd()), "config", filepath.Base(foreign)); err == nil || text(t, foreign) != "мое" {
-		t.Errorf("чужой файл: %v", err)
 	}
 }

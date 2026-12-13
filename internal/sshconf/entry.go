@@ -59,7 +59,7 @@ func Mark() string {
 	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("%x", sha256.Sum256(f.data))
+	return fmt.Sprintf("%x", sha256.Sum256(f.Data))
 }
 
 // Aliases: имена без масок по порядку, без повторов.
@@ -69,7 +69,7 @@ func Aliases() []string {
 		return nil
 	}
 	var out []string
-	for _, b := range parse(f.data) {
+	for _, b := range parse(f.Data) {
 		for _, a := range b.aliases() {
 			if !slices.Contains(out, a) {
 				out = append(out, a)
@@ -105,7 +105,7 @@ func List() ([]Entry, error) {
 }
 
 func (f file) entries() []Entry {
-	blocks := parse(f.data)
+	blocks := parse(f.Data)
 	me := ""
 	if u, err := user.Current(); err == nil {
 		me = u.Username
@@ -208,8 +208,8 @@ func (b block) own() map[string]string {
 func (b block) hand(f file, seen int) (edit, drop string) {
 	both := func(why string) (string, string) { return why, why }
 	switch {
-	case f.hand != "":
-		return both(f.hand)
+	case f.Hand != "":
+		return both(f.Hand)
 	case len(b.head.args) > 1:
 		return both("в строке Host несколько имен")
 	case seen > 1:
@@ -223,7 +223,7 @@ func (b block) hand(f file, seen int) (edit, drop string) {
 	for i, l := range b.body {
 		switch {
 		case l.key == "":
-			if i < last && f.data[skip(f.data, l.from, l.to-1)] == '#' {
+			if i < last && f.Data[skip(f.Data, l.from, l.to-1)] == '#' {
 				comments = true
 			}
 			continue
@@ -233,7 +233,7 @@ func (b block) hand(f file, seen int) (edit, drop string) {
 			return both(fmt.Sprintf("в записи есть Include, строка %d", l.n))
 		case !slices.Contains(fields, l.key):
 			if strings.Contains(known, " "+l.key+" ") {
-				other = append(other, written(f.data, l))
+				other = append(other, written(f.Data, l))
 			} else {
 				other = append(other, fmt.Sprintf("неизвестный параметр в строке %d", l.n))
 			}
