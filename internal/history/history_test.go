@@ -24,7 +24,7 @@ func check(asked, done int, level report.Level, text string) Event {
 func add(t *testing.T, host string, list ...Event) {
 	t.Helper()
 	for _, e := range list {
-		if err := Add(host, e); err != nil {
+		if err := Add(host, e.Asked, e); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,7 +117,7 @@ func TestShared(t *testing.T) {
 	t.Setenv("TIM_STATE_DIR", t.TempDir())
 	var wg sync.WaitGroup
 	for i := range 20 {
-		wg.Go(func() { _ = Add("shop.invalid", check(i, i, report.OK, fmt.Sprint(i))) })
+		wg.Go(func() { _ = Add("shop.invalid", at(i), check(i, i, report.OK, fmt.Sprint(i))) })
 	}
 	wg.Wait()
 	list, err := List("shop.invalid")
@@ -128,7 +128,7 @@ func TestShared(t *testing.T) {
 	if err := os.WriteFile(path, []byte("[{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Add("shop.invalid", check(1, 1, report.OK, "200")); err == nil {
+	if err := Add("shop.invalid", at(1), check(1, 1, report.OK, "200")); err == nil {
 		t.Error("битый журнал перезаписан")
 	}
 }

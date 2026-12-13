@@ -77,7 +77,7 @@ func check(env *app.Env, args []string, o checkOptions) error {
 	if o.notify {
 		from = history.Daily
 	}
-	rows := checkRows(env.Cfg, hosts, aliases, from)
+	rows := checkRows(hosts, aliases, from)
 	domains := roundDomains(hosts)
 	watchDomains(domains)
 	if o.notify {
@@ -121,14 +121,19 @@ func siteHosts(cfg *config.Config, args []string) []string {
 }
 
 // checkRows: сайты и серверы параллельно; итог сайтов - в кэш для Сайтов и главного, а своих - и в журнал.
-func checkRows(cfg *config.Config, hosts, aliases []string, from string) []health.Row {
+func checkRows(hosts, aliases []string, from string) []health.Row {
 	var shared DomainChecks
-	mine := siteHosts(cfg, nil)
+	var mine []string
+	// Экран мог открыться давно: чей сайт свой, говорит список на диске, а не прочитанный при запуске.
+	since := time.Now()
+	if cfg, err := config.Load(); err == nil {
+		mine = siteHosts(cfg, nil)
+	}
 	rows := par.Map(hosts, par.Limit, func(h string) health.Row {
 		r := SiteRow(h, &shared)
 		if !slices.Contains(mine, h) {
 			health.SaveRows([]health.Row{r})
-		} else if err := keepRow(r, from); err != nil {
+		} else if err := keepRow(r, from, since); err != nil {
 			ui.Aside(ui.Warn, "журнал проверок не записан: "+err.Error())
 		}
 		return r

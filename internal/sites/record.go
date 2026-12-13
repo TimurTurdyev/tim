@@ -24,10 +24,16 @@ type stepsSaved struct {
 	Good map[string]reach.Step `json:"good"`
 }
 
+func stepsDir() string { return paths.State("steps") }
+
+// Forget: сайт убран из списка. Ответы на заданные раньше вопросы больше не нужны, даже если его добавят снова.
+func Forget(host string) error { return health.Forget(host, stepsDir()) }
+
 // keepRow запоминает проверку сайта. В журнал идет сам ответ, а не то, что останется в карточке вместе с прежним.
-func keepRow(row health.Row, from string) error {
+// since - когда прочитан список, из которого взят сайт.
+func keepRow(row health.Row, from string, since time.Time) error {
 	at := time.Now()
-	health.SaveRows([]health.Row{row})
+	health.SaveRowsSince([]health.Row{row}, since)
 	e := history.Event{Kind: history.Check, From: from, Asked: row.Get("сайт").At, At: at}
 	for _, c := range row.Checks {
 		it := history.Item{Name: c.Name, Level: c.Level, Text: c.Text}
@@ -36,20 +42,20 @@ func keepRow(row health.Row, from string) error {
 		}
 		e.Items = append(e.Items, it)
 	}
-	return history.Add(row.Name, e)
+	return history.Add(row.Name, since, e)
 }
 
 // Steps проверяет сайт по шагам и запоминает итог, не трогая общую проверку и ее давность. Остановленная ничего не
-// меняет.
-func Steps(ctx context.Context, cfg *config.Config, host, from string, onStep func(reach.Step)) (*reach.Result, error) {
+// меняет. since - когда прочитан cfg.
+func Steps(ctx context.Context, cfg *config.Config, since time.Time, host, from string, onStep func(reach.Step)) (*reach.Result, error) {
 	r := reach.Run(ctx, host, reach.Options{OnStep: onStep, Rule: func(peer netip.Addr) string { return bypassRule(cfg.Hosts, host, peer) }})
 	if r.Canceled || !slices.Contains(siteHosts(cfg, nil), host) {
 		return r, nil
 	}
-	return r, saveSteps(r, from)
+	return r, saveSteps(r, from, since)
 }
 
-func saveSteps(r *reach.Result, from string) error {
+func saveSteps(r *reach.Result, from string, since time.Time) error {
 	if runner.DryRun {
 		return nil
 	}
@@ -57,13 +63,13 @@ func saveSteps(r *reach.Result, from string) error {
 	if r.Way != nil && r.Way.Iface != "" {
 		e.Items = append(e.Items, history.Item{Name: "маршрут", Level: level.Info, Text: r.Step(reach.Route).Text})
 	}
-	unlock, err := cache.Hold(paths.State("steps"))
+	unlock, err := cache.Hold(stepsDir())
 	if err != nil {
 		return err
 	}
-	path := cache.Path(paths.State("steps"), r.Host)
+	path := cache.Path(stepsDir(), r.Host)
 	old, _ := cache.Load[stepsSaved](path)
-	if !history.Removed(r.Host, r.Started) && (old.Value.Last == nil || old.Value.Last.Started.Before(r.Started)) {
+	if !history.Removed(r.Host, since) && (old.Value.Last == nil || old.Value.Last.Started.Before(r.Started)) {
 		now := stepsSaved{Last: r, Good: map[string]reach.Step{}}
 		for _, id := range reach.Order {
 			if s, ok := old.Value.Good[id]; ok {
@@ -79,12 +85,12 @@ func saveSteps(r *reach.Result, from string) error {
 	if err != nil {
 		return err
 	}
-	return history.Add(r.Host, e)
+	return history.Add(r.Host, since, e)
 }
 
 // LastSteps: последняя проверка по шагам и последний ответ каждого шага - без сети.
 func LastSteps(host string) (*reach.Result, map[string]reach.Step) {
-	e, ok := cache.Load[stepsSaved](cache.Path(paths.State("steps"), host))
+	e, ok := cache.Load[stepsSaved](cache.Path(stepsDir(), host))
 	if !ok {
 		return nil, nil
 	}

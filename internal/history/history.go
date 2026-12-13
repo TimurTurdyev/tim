@@ -63,8 +63,8 @@ func dir() string { return paths.State("history") }
 
 func removedPath() string { return paths.State("sites-removed.json") }
 
-// Add записывает событие, если сайт не убирали из списка после того, как спросили.
-func Add(host string, e Event) error {
+// Add записывает событие, если сайт не убирали из списка после since - когда список прочитали.
+func Add(host string, since time.Time, e Event) error {
 	if runner.DryRun {
 		return nil
 	}
@@ -73,7 +73,7 @@ func Add(host string, e Event) error {
 		return err
 	}
 	defer unlock()
-	if Removed(host, e.Asked) {
+	if Removed(host, since) {
 		return nil
 	}
 	e.Saved, e.Changes = time.Now(), nil
@@ -148,21 +148,19 @@ func days(s string) (int, bool) {
 }
 
 // Remove: сайт убран из списка. Ответы на то, что спросили раньше, больше не записываются ни в журнал, ни в проверки,
-// даже если сайт тут же добавят снова. checks - папка проверок: ее пишут под своим замком.
-func Remove(host, checks string) error {
+// даже если сайт тут же добавят снова. Записанное раньше остается со своим временем. others - папки остальных ответов:
+// их пишут под своими замками, и без этих замков отметка могла бы встать между проверкой и записью.
+func Remove(host string, others ...string) error {
 	if runner.DryRun {
 		return nil
 	}
-	free, err := cache.Hold(checks)
-	if err != nil {
-		return err
+	for _, d := range append(others, dir()) {
+		unlock, err := cache.Hold(d)
+		if err != nil {
+			return err
+		}
+		defer unlock()
 	}
-	defer free()
-	unlock, err := cache.Hold(dir())
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	old, _ := cache.Load[map[string]time.Time](removedPath())
 	list := map[string]time.Time{host: time.Now()}
 	for h, at := range old.Value {
@@ -173,10 +171,10 @@ func Remove(host, checks string) error {
 	return cache.Store(removedPath(), list, 0o600)
 }
 
-// Removed: после asked сайт убирали из списка.
-func Removed(host string, asked time.Time) bool {
+// Removed: после since сайт убирали из списка. Перед записью ответа зовется под замком его папки.
+func Removed(host string, since time.Time) bool {
 	list, ok := cache.Load[map[string]time.Time](removedPath())
-	return ok && !asked.IsZero() && asked.Before(list.Value[host])
+	return ok && !since.IsZero() && since.Before(list.Value[host])
 }
 
 func read(path string) ([]Event, error) {

@@ -70,24 +70,35 @@ func Stamp() time.Time {
 	return st.ModTime()
 }
 
-// Forget: сайт убран из списка, ответы на уже заданные вопросы о нем не запоминать.
-func Forget(name string) error { return history.Remove(name, checksDir()) }
+// Forget: сайт убран из списка, ответы на уже заданные вопросы о нем не запоминать. more - другие папки с ответами,
+// которые пишут под своим замком.
+func Forget(name string, more ...string) error {
+	return history.Remove(name, append([]string{checksDir()}, more...)...)
+}
 
 // SaveRows запоминает проверки; в dry-run ничего не пишет. Несделанная проверка оставляет прежний
 // ответ, а проверки, которых в строке больше нет (git, секреты), из кэша уходят.
-func SaveRows(rows []Row) {
+func SaveRows(rows []Row) { SaveRowsSince(rows, time.Time{}) }
+
+// SaveRowsSince: то же для сайтов из списка, прочитанного в since: убранный после этого не записывается.
+func SaveRowsSince(rows []Row, since time.Time) {
 	if runner.DryRun {
 		return
 	}
 	defer lock()()
 	for _, r := range rows {
-		if history.Removed(r.Name, r.asked()) {
+		if history.Removed(r.Name, since) {
 			continue
 		}
 		if old, ok := SavedRow(r.Name); ok {
 			r = merge(old, r)
 		}
-		_ = cache.Store(cache.Path(checksDir(), r.Name), r, 0o644)
+		// Давность записи - давность ответа самого сайта: он мог остаться прежним, и свежим от записи не становится.
+		at := r.asked()
+		if at.IsZero() {
+			at = time.Now()
+		}
+		_ = cache.StoreAt(cache.Path(checksDir(), r.Name), r, 0o644, at)
 	}
 }
 

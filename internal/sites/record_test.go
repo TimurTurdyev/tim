@@ -25,23 +25,26 @@ func row(asked time.Time, l level.Level, text string) health.Row {
 // ответы не нужны никому.
 func TestLateRow(t *testing.T) {
 	t.Setenv("TIM_STATE_DIR", t.TempDir())
-	now := time.Now()
+	now := time.Now().Add(-time.Hour)
 	for _, r := range []health.Row{row(now, level.OK, "200"), row(now.Add(-time.Minute), level.Bad, "503"), row(now.Add(time.Second), level.Skip, "-")} {
-		if err := keepRow(r, history.App); err != nil {
+		if err := keepRow(r, history.App, r.Checks[0].At); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if s, _ := health.SavedRow("shop.invalid"); s.Get("сайт").Text != "200" {
 		t.Errorf("в карточке %+v", s.Get("сайт"))
 	}
+	if s, at, _ := Last("shop.invalid"); !at.Equal(now) || !s.Get("сайт").At.IsZero() {
+		t.Errorf("прежний ответ показан как свежий: %v, жду %v", at, now)
+	}
 	list, err := history.List("shop.invalid")
 	if err != nil || len(list) != 3 || list[0].Items[0].Text != "-" || list[2].Items[0].Text != "503" {
 		t.Fatalf("%+v %v", list, err)
 	}
-	if err := health.Forget("shop.invalid"); err != nil {
+	if err := Forget("shop.invalid"); err != nil {
 		t.Fatal(err)
 	}
-	if err := keepRow(row(now.Add(-time.Second), level.Bad, "500"), history.App); err != nil {
+	if err := keepRow(row(time.Now(), level.Bad, "500"), history.App, now); err != nil {
 		t.Fatal(err)
 	}
 	if s, _ := health.SavedRow("shop.invalid"); s.Get("сайт").Text != "200" {
@@ -63,14 +66,14 @@ func TestStepsApart(t *testing.T) {
 	webnet.Use(n)
 	t.Cleanup(func() { webnet.Use(webnet.Net{}) })
 	was := time.Now().Add(-3 * time.Hour)
-	_ = keepRow(row(was, level.OK, "200"), history.App)
+	_ = keepRow(row(was, level.OK, "200"), history.App, was)
 	before, _ := health.SavedRow("shop.invalid")
 	cfg := &config.Config{Sites: []string{"shop.invalid"}, Hosts: []config.Host{{Addr: "192.0.2.0/24"}}}
-	if _, err := Steps(context.Background(), cfg, "shop.invalid", history.App, nil); err != nil {
+	if _, err := Steps(context.Background(), cfg, time.Now(), "shop.invalid", history.App, nil); err != nil {
 		t.Fatal(err)
 	}
 	site.TCP = fakenet.Refused
-	if _, err := Steps(context.Background(), cfg, "shop.invalid", history.App, nil); err != nil {
+	if _, err := Steps(context.Background(), cfg, time.Now(), "shop.invalid", history.App, nil); err != nil {
 		t.Fatal(err)
 	}
 	last, good := LastSteps("shop.invalid")
@@ -84,11 +87,37 @@ func TestStepsApart(t *testing.T) {
 	if text, _ := json.Marshal(list); len(list) != 3 || strings.Contains(string(text), "token") || strings.Contains(string(text), "/in") {
 		t.Errorf("%s", text)
 	}
-	if _, err := Steps(context.Background(), &config.Config{Sites: []string{}}, "shop.invalid", history.CLI, nil); err != nil {
+	if _, err := Steps(context.Background(), &config.Config{Sites: []string{}}, time.Now(), "shop.invalid", history.CLI, nil); err != nil {
 		t.Fatal(err)
 	}
 	if list, _ := history.List("shop.invalid"); len(list) != 3 {
 		t.Error("чужой сайт попал в журнал")
+	}
+}
+
+// Сайт убрали и вернули, пока он ждал очереди или пока итог по шагам шел к записи: ни запроса, ни следа.
+func TestRemovedInQueue(t *testing.T) {
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	asked := false
+	n, err := fakenet.New(func() map[string]fakenet.Site { asked = true; return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webnet.Use(n)
+	t.Cleanup(func() { webnet.Use(webnet.Net{}) })
+	since := time.Now()
+	if err := Forget("shop.invalid"); err != nil {
+		t.Fatal(err)
+	}
+	Each([]string{"shop.invalid"}, since, history.App, func(string, error) {})
+	r := &reach.Result{Host: "shop.invalid", Started: time.Now(), Ended: time.Now(), Steps: reach.Blank()}
+	if err := saveSteps(r, history.App, since); err != nil {
+		t.Fatal(err)
+	}
+	last, _ := LastSteps("shop.invalid")
+	list, _ := history.List("shop.invalid")
+	if asked || last != nil || len(list) != 0 {
+		t.Errorf("запрос %v, шаги %v, журнал %v", asked, last, list)
 	}
 }
 

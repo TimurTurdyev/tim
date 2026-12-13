@@ -5,6 +5,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/health"
+	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/par"
 )
@@ -23,12 +24,16 @@ func Last(host string) (health.Row, time.Time, bool) {
 }
 
 // Each проверяет сайты и отдает каждый по готовности: медленный не держит остальных. Проверка, на которую
-// ответа не было, остается прошлой. fn зовется из разных горутин, err - ответ есть, но в журнал он не записан.
-func Each(hosts []string, from string, fn func(host string, asked time.Time, err error)) {
+// ответа не было, остается прошлой. since - когда прочитан список: кого убрали, пока подходила очередь, не спрашивает.
+// fn зовется из разных горутин, err - ответ есть, но в журнал он не записан.
+func Each(hosts []string, since time.Time, from string, fn func(host string, err error)) {
 	var shared DomainChecks
 	par.Map(hosts, par.Limit, func(h string) struct{} {
-		asked := time.Now()
-		fn(h, asked, keepRow(SiteRow(h, &shared), from))
+		if history.Removed(h, since) {
+			fn(h, nil)
+			return struct{}{}
+		}
+		fn(h, keepRow(SiteRow(h, &shared), from, since))
 		return struct{}{}
 	})
 }
