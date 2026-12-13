@@ -3,7 +3,10 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/TimurTurdyev/tim/internal/health"
+	"github.com/TimurTurdyev/tim/internal/reach"
 	"github.com/TimurTurdyev/tim/report"
 )
 
@@ -87,5 +90,26 @@ func TestMutedTrouble(t *testing.T) {
 		if got := slices.Contains(healed(v, muted, list), c.id); got != c.gone {
 			t.Errorf("%s: забыта %v, жду %v", c.name, got, c.gone)
 		}
+	}
+}
+
+// Открывается ли сайт, говорит тот, кого спросили позже, а не тот, кто дольше отвечал.
+func TestJudgeByAsked(t *testing.T) {
+	at := func(s int) time.Time { return time.Date(2026, 1, 2, 3, 4, s, 0, time.UTC) }
+	slow := &reach.Result{Started: at(0), Ended: at(9), Stop: reach.TLS, Level: report.Bad, Text: "Таймаут TLS", Brief: "таймаут TLS"}
+	row := health.Row{Name: "shop.invalid", Checks: []health.Check{{Name: checkOpen, Level: report.OK, Text: "200", At: at(5)}}}
+	for busy, want := range map[bool]string{false: "200", true: "200"} {
+		s := siteOf(row, at(5))
+		s.Steps = &stepsView{Busy: busy, open: ofSteps(slow)}
+		judgeSite(&s)
+		if s.Open.Text != want {
+			t.Errorf("медленная прежняя подменила новую: %+v", s.Open)
+		}
+	}
+	slow.Started, slow.Ended = at(6), at(12)
+	s := siteOf(row, at(5))
+	s.Steps = &stepsView{Busy: true, open: ofSteps(slow)}
+	if judgeSite(&s); s.Open.Brief != "таймаут TLS" || s.Group != siteBad {
+		t.Errorf("новый запуск вернул старый ответ: %+v", s.Open)
 	}
 }

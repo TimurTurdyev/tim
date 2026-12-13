@@ -48,6 +48,8 @@ type opened struct {
 	Brief string       `json:"brief,omitempty"` // причина в паре слов, если Text длинный
 	At    int64        `json:"at"`
 	From  string       `json:"from"`
+
+	asked int64 // когда спросили: по нему и видно, чей ответ новее
 }
 
 // part: одна запись почты домена.
@@ -117,8 +119,12 @@ func siteOf(r health.Row, at time.Time) site {
 
 // judgeSite: где строке стоять. Почта к тому, открывается ли сайт, отношения не имеет: ее беда - замечание.
 func judgeSite(s *site) {
-	for _, o := range []*opened{ofCheck(s), ofSteps(s.Steps)} {
-		if o != nil && (s.Open == nil || o.At > s.Open.At) {
+	list := []*opened{ofCheck(s)}
+	if s.Steps != nil {
+		list = append(list, s.Steps.open)
+	}
+	for _, o := range list {
+		if o != nil && (s.Open == nil || o.asked > s.Open.asked) {
 			s.Open = o
 		}
 	}
@@ -149,7 +155,8 @@ func ofCheck(s *site) *opened {
 		return nil
 	}
 	c := s.Checks[i]
-	return &opened{c.Level, c.Text, "", cmp.Or(c.At, s.At), "check"}
+	at := cmp.Or(c.At, s.At)
+	return &opened{Level: c.Level, Text: c.Text, At: at, From: history.Check, asked: at}
 }
 
 // readConfig: конфиг заново - список могли поправить. Не прочитался - прежний список остается на экране, но проверять

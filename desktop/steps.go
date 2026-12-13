@@ -32,7 +32,7 @@ type stepsView struct {
 	Redirect string       `json:"redirect,omitempty"`
 	Proxy    bool         `json:"proxy,omitempty"`
 
-	brief string // итог в паре слов: код ответа или причина
+	open *opened // чем кончилась последняя законченная, даже если уже идет новая
 }
 
 type step struct {
@@ -58,7 +58,7 @@ func (a *desk) stepsOf(host string) *stepsView {
 	last, good := sites.LastSteps(host)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := &stepsView{}
+	out := &stepsView{open: ofSteps(last)}
 	var list []reach.Step
 	switch p := a.probes[host]; {
 	case p != nil:
@@ -72,7 +72,6 @@ func (a *desk) stepsOf(host string) *stepsView {
 		if last.Stop != "" {
 			out.Stop = last.Step(last.Stop).Name
 		}
-		out.brief = last.Brief
 		list = last.Steps
 	}
 	for _, s := range list {
@@ -86,14 +85,15 @@ func (a *desk) stepsOf(host string) *stepsView {
 }
 
 // ofSteps: проверка с прокси и остановленная о сайте ничего не сказали.
-func ofSteps(s *stepsView) *opened {
-	if s == nil || s.Busy || s.Level == report.Skip {
+func ofSteps(r *reach.Result) *opened {
+	if r == nil || r.Level == report.Skip {
 		return nil
 	}
-	if s.Stop == "" {
-		return &opened{s.Level, s.brief, "", s.Ended, "steps"}
+	o := &opened{Level: r.Level, Text: r.Text, Brief: r.Brief, At: millis(r.Ended), From: history.Steps, asked: millis(r.Started)}
+	if r.Stop == "" {
+		o.Text, o.Brief = r.Brief, ""
 	}
-	return &opened{s.Level, s.Text, s.brief, s.Ended, "steps"}
+	return o
 }
 
 func (a *desk) runSteps(host string) {
