@@ -2,9 +2,11 @@
 package watch
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -57,16 +59,41 @@ func (t *Tracker) Observe(ok bool, at time.Time) (Event, bool) {
 	return ev, true
 }
 
-// Probe: работает - ответил кодом ниже 500 за отведённое клиенту время; detail - код и время или ошибка.
-func Probe(client *http.Client, url string) (ok bool, detail string, err error) {
+// Answer: чем кончился один опрос. Final - адрес, который ответил после переходов.
+type Answer struct {
+	Status int
+	Final  *url.URL
+	Took   time.Duration
+}
+
+// OK: ответил кодом ниже 500.
+func (a Answer) OK() bool { return a.Status < 500 }
+
+func (a Answer) String() string { return fmt.Sprintf("%d за %v", a.Status, a.Took) }
+
+// Ask: один опрос за отведенное клиенту время.
+func Ask(ctx context.Context, client *http.Client, address string) (Answer, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return Answer{}, err
+	}
 	start := time.Now()
-	resp, err := client.Get(url)
+	resp, err := client.Do(req)
 	took := time.Since(start).Round(time.Millisecond)
 	if err != nil {
-		return false, "", err
+		return Answer{}, err
 	}
 	// Дочитать тело, чтобы соединение вернулось в пул: иначе каждый опрос - новый TLS.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
-	return resp.StatusCode < 500, fmt.Sprintf("%d за %v", resp.StatusCode, took), nil
+	return Answer{resp.StatusCode, resp.Request.URL, took}, nil
+}
+
+// Probe: работает ли; detail - код и время или ошибка.
+func Probe(client *http.Client, address string) (ok bool, detail string, err error) {
+	a, err := Ask(context.Background(), client, address)
+	if err != nil {
+		return false, "", err
+	}
+	return a.OK(), a.String(), nil
 }
