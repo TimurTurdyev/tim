@@ -22,7 +22,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
-const checkLabel = "dev.tim.check"
+const checkLabel, checkUnit = "dev.tim.check", "tim-check"
 
 // checkCols: колонки таблицы обхода и их ширина.
 var checkCols = []struct {
@@ -45,7 +45,7 @@ func check(env *app.Env, args []string, o checkOptions) error {
 	case o.install:
 		return installCheck(o.at, o.servers)
 	case o.uninstall:
-		if err := schedule.Uninstall(checkLabel, "tim-check", false); err != nil {
+		if err := schedule.Uninstall(checkLabel, checkUnit, false); err != nil {
 			return err
 		}
 		ui.Println(ui.Label("ежедневный обход убран"))
@@ -249,7 +249,7 @@ func installCheck(at string, servers bool) error {
 	}
 	job := schedule.Job{Label: checkLabel, Args: args, Hour: h, Minute: m,
 		Log: paths.State("check.log"), Env: schedule.JobEnv()}
-	if err := schedule.Install(job, "tim-check"); err != nil {
+	if err := withoutDaily(func() error { return schedule.Install(job, checkUnit) }); err != nil {
 		return err
 	}
 	ui.Println(ui.Label("обход каждый день в " + at))

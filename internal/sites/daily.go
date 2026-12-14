@@ -1,6 +1,9 @@
 package sites
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -28,59 +31,113 @@ var dailyJob = schedule.Own{Label: "dev.tim.sites", Unit: "tim-sites", Tail: []s
 // Daily: ежедневная проверка своих сайтов - что стоит на самом деле и что мешает.
 type Daily struct {
 	schedule.Status
-	On       bool   `json:"on"` // и файл на месте, и система его запускает
-	Sites    int    `json:"sites"`
-	Conflict string `json:"conflict,omitempty"` // почему включить нельзя
-	Log      string `json:"log"`
-	Error    string `json:"error,omitempty"` // состояние узнать не удалось
+	On       bool     `json:"on"` // и файл на месте, и система его запускает
+	Sites    int      `json:"sites"`
+	Names    []string `json:"names"`              // список нашего конфига, даже когда задание живет по другому
+	Conflict string   `json:"conflict,omitempty"` // почему включить нельзя
+	Other    string   `json:"other,omitempty"`    // задание стоит, но живет по другому конфигу
+	Config   string   `json:"config"`             // наш конфиг
+	File     string   `json:"file"`               // файл задания, как его показать
+	Code     string   `json:"code"`               // что видел человек: задание, конфиг и список
+	Log      string   `json:"log"`
+	Error    string   `json:"error,omitempty"` // состояние узнать не удалось
 }
 
 // DailyState ничего не меняет и в сеть не ходит.
 func DailyState() Daily {
 	s, err := dailyJob.Status()
-	d := Daily{Status: s, On: s.Exists && s.Loaded && s.Foreign == "", Log: dailyLog(), Conflict: s.Foreign}
+	return dailyOf(s, err)
+}
+
+func dailyOf(s schedule.Status, err error) Daily {
+	d := Daily{Status: s, On: s.Exists && s.Loaded && s.Foreign == "", Log: dailyLog(), Conflict: s.Foreign, Config: paths.Show(config.Place().Path), File: paths.Show(s.Files[0])}
 	if err != nil {
 		d.Error = err.Error()
 	}
+	var hosts []string
 	if cfg, err := config.Load(); err != nil {
 		d.Error = "список сайтов не прочитан: " + err.Error()
 	} else {
-		d.Sites = len(Hosts(cfg))
+		hosts = Hosts(cfg)
 	}
-	if d.Conflict == "" && !s.Exists && schedule.Installed(checkLabel, "tim-check", false) {
+	env, err := dailyEnv()
+	if err != nil {
+		d.Error = err.Error()
+	}
+	d.Sites, d.Names = len(hosts), hosts
+	if s.Exists && s.Foreign == "" && (s.Env["TIM_CONFIG"] != env["TIM_CONFIG"] || s.Env["TIM_STATE_DIR"] != env["TIM_STATE_DIR"]) {
+		d.Other, d.Sites = paths.Show(s.Env["TIM_CONFIG"]), 0
+		if s.Env["TIM_CONFIG"] == env["TIM_CONFIG"] || d.Other == "" {
+			d.Other = "свое место для ответов, " + paths.Show(cmp.Or(s.Env["TIM_STATE_DIR"], "не указано"))
+		}
+	}
+	round := schedule.Standing(checkLabel, checkUnit)
+	if d.Conflict == "" && round {
 		d.Conflict = "уже стоит обход tim check: он каждый день проверяет эти же сайты, а еще смотрит снаружи и шлет итог в чаты из [notify]. Убрать его - tim check uninstall"
 	}
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s %q %q %q %v", s.Code(), env["TIM_CONFIG"], env["TIM_STATE_DIR"], hosts, round))
+	d.Code = hex.EncodeToString(sum[:])
 	return d
+}
+
+// dailyEnv: окружение задания. Пути абсолютные: у launchd и systemd своя рабочая папка.
+func dailyEnv() (map[string]string, error) {
+	state, err := filepath.Abs(paths.State())
+	return map[string]string{"PATH": dailyPath, "TIM_NO_INPUT": "1", "TIM_CONFIG": config.Place().Path, "TIM_STATE_DIR": state}, err
 }
 
 func dailyLog() string { return paths.State("sites-daily.log") }
 
-// DailyOn ставит проверку на местное время at или меняет время. program - установленный tim.
-func DailyOn(program, at string) error {
+// DailyOn ставит проверку на местное время at или меняет время. program - установленный tim, code - отпечаток
+// состояния, которое видел человек.
+func DailyOn(program, at, code string) error {
 	h, m, err := schedule.ParseDaily(at)
 	if err != nil {
 		return err
 	}
-	d := DailyState()
-	if d.Error != "" {
-		return errors.New(d.Error)
-	}
-	if d.Conflict != "" {
-		return errors.New(d.Conflict)
-	}
 	if !filepath.IsAbs(program) || filepath.Base(program) != "tim" {
 		return fmt.Errorf("не похоже на установленный tim: %s", program)
 	}
-	state, err := filepath.Abs(paths.State())
+	env, err := dailyEnv()
 	if err != nil {
 		return err
 	}
-	env := map[string]string{"PATH": dailyPath, "TIM_NO_INPUT": "1", "TIM_CONFIG": config.Place().Path, "TIM_STATE_DIR": state}
-	return dailyJob.Set(schedule.Job{Label: dailyJob.Label, Args: append([]string{program}, dailyJob.Tail...), Hour: h, Minute: m,
-		Env: env, Log: filepath.Join(state, filepath.Base(dailyLog()))})
+	job := schedule.Job{Label: dailyJob.Label, Args: append([]string{program}, dailyJob.Tail...), Hour: h, Minute: m, Env: env,
+		Log: filepath.Join(env["TIM_STATE_DIR"], filepath.Base(dailyLog()))}
+	return dailyJob.Set(job, func(s schedule.Status) error {
+		d := dailyOf(s, nil)
+		if d.Error != "" || d.Conflict != "" {
+			return errors.New(cmp.Or(d.Error, d.Conflict))
+		}
+		return d.seen(code)
+	})
 }
 
-func DailyOff() error { return dailyJob.Drop() }
+// DailyOff убирает только свое задание. Обход tim check рядом с ним этому не мешает.
+func DailyOff(code string) error {
+	return dailyJob.Drop(func(s schedule.Status) error { return dailyOf(s, nil).seen(code) })
+}
+
+func (d Daily) seen(code string) error {
+	if d.Code != code {
+		return errors.New("расписание или список сайтов изменились, пока ты смотрел. Проверь и повтори")
+	}
+	return nil
+}
+
+// withoutDaily: пока стоит ежедневная проверка сайтов, обход не ставится - сайты проверялись бы дважды. do идет под
+// общим замком. У root свои задания, проверка сайтов бывает только у пользователя.
+func withoutDaily(do func() error) error {
+	release, err := schedule.Hold()
+	if err != nil {
+		return err
+	}
+	defer release()
+	if os.Geteuid() != 0 && schedule.Standing(dailyJob.Label, dailyJob.Unit) {
+		return ui.Errorf("уже стоит ежедневная проверка сайтов, обход проверял бы их второй раз. Убрать ее - tim site daily off")
+	}
+	return do()
+}
 
 // SelfProgram: этот tim тем путем, который переживет обновление: ссылка из PATH, если она ведет сюда же.
 func SelfProgram() (string, error) {
@@ -183,6 +240,8 @@ func printDaily(d Daily) {
 	switch {
 	case d.Error != "":
 		ui.Println(ui.Warn(d.Error))
+	case d.On && d.Other != "":
+		ui.Println(ui.Warn("каждый день в " + d.At + ", но не по этому конфигу: " + d.Other))
 	case d.On:
 		ui.Println(ui.OK("каждый день в "+d.At) + ", " + ui.Count(d.Sites, "сайт", "сайта", "сайтов"))
 		ui.Println(ui.Dim("запускает " + paths.Show(d.Program) + ", журнал " + paths.Show(d.Log)))
@@ -191,8 +250,7 @@ func printDaily(d Daily) {
 		}
 	case d.Exists && d.Foreign == "":
 		ui.Println(ui.Warn("файл задания есть, но система его не запускает") + ui.Dim("  tim site daily on --at "+d.At+" или off"))
-	case d.Loaded && d.Foreign == "":
-		ui.Println(ui.Warn("система еще помнит задание, но его файла нет") + ui.Dim("  tim site daily off"))
+	case d.Foreign != "":
 	default:
 		ui.Println("ежедневная проверка выключена" + ui.Dim("  включить: tim site daily on --at 09:30"))
 	}

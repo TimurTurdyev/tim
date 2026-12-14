@@ -14,6 +14,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/reach"
+	"github.com/TimurTurdyev/tim/internal/runner"
 	"github.com/TimurTurdyev/tim/internal/ui"
 	"github.com/TimurTurdyev/tim/internal/view"
 	"github.com/TimurTurdyev/tim/report"
@@ -74,21 +75,38 @@ func dailyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := DailyOn(program, at); err != nil {
+			d := DailyState()
+			if d.Other != "" && !runner.Confirm("Задание сейчас живет не по этому конфигу: "+d.Other+". Перевести его на "+d.Config+"?") {
+				return ui.Errorf("ничего не поменялось: задание стоит для другого конфига, перевести - с -y")
+			}
+			if !cmd.Flags().Changed("at") && d.At != "" {
+				at = d.At
+			}
+			if err := DailyOn(program, at, d.Code); err != nil {
 				return ui.Errorf("%v", err)
+			}
+			if runner.DryRun {
+				return nil
 			}
 			printDaily(DailyState())
 			return nil
 		},
 	}
-	on.Flags().StringVar(&at, "at", at, "местное время")
+	on.Flags().StringVar(&at, "at", at, "местное время; без него у стоящего задания время прежнее")
 	c.AddCommand(on, &cobra.Command{
 		Use:   "off",
 		Short: "Выключить",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := DailyOff(); err != nil {
+			d := DailyState()
+			if d.Other != "" && !runner.Confirm("Задание живет не по этому конфигу: "+d.Other+". Все равно убрать?") {
+				return ui.Errorf("ничего не поменялось: задание стоит для другого конфига, убрать - с -y")
+			}
+			if err := DailyOff(d.Code); err != nil {
 				return ui.Errorf("%v", err)
+			}
+			if runner.DryRun {
+				return nil
 			}
 			printDaily(DailyState())
 			return nil
@@ -184,7 +202,7 @@ func printHistory(arg string, asJSON bool) error {
 		var items []string
 		for _, it := range e.Items {
 			if it.Level != level.Skip {
-				items = append(items, it.Name+" "+paint(it.Level, it.Text))
+				items = append(items, strings.TrimPrefix(it.Name+" ", kindNames[e.Kind]+" ")+paint(it.Level, it.Text))
 			}
 		}
 		ui.Println(ui.Dim(e.Asked.Local().Format("2006-01-02 15:04")+"  ") + ui.Pad(kindNames[e.Kind], 12) + ui.Dim(ui.Pad(fromNames[e.From], 12)) + strings.Join(items, ", "))

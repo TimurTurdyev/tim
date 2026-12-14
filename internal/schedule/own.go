@@ -2,16 +2,15 @@ package schedule
 
 import (
 	"bytes"
-	"encoding/xml"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -28,11 +27,6 @@ var (
 	settle = time.Second
 
 	timeOfDay = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
-	calendar  = regexp.MustCompile(`(?m)^OnCalendar=\*-\*-\* ([0-9]{2}:[0-9]{2}):00$`)
-	execLine  = regexp.MustCompile(`(?m)^ExecStart="((?:[^"\\]|\\.)*)" (.*)$`)
-
-	plistKeys = []string{"Label", "ProgramArguments", "StartCalendarInterval", "EnvironmentVariables", "StandardOutPath", "StandardErrorPath"}
-	unitKeys  = []string{"Description", "Type", "Environment", "StandardOutput", "StandardError", "ExecStart", "OnCalendar", "Persistent", "WantedBy"}
 )
 
 // Own: ежедневное задание пользователя, которое tim ставит, меняет и убирает целиком или никак, а чужое под тем же именем
@@ -51,7 +45,39 @@ type Status struct {
 	Program string   `json:"program,omitempty"` // какой tim запускается
 	Foreign string   `json:"foreign,omitempty"` // почему это задание не наше
 
-	old [][]byte // прежние файлы, nil - файла не было
+	Env map[string]string `json:"-"` // окружение задания
+	old [][]byte          // прежние файлы, nil - файла не было
+}
+
+// registered: что под этим именем держит сама система.
+type registered struct {
+	on   bool
+	path string
+	args []string // только launchd
+}
+
+// Hold: замок на все ежедневные задания сайтов: два tim не поставят их одновременно.
+func Hold() (func(), error) {
+	if runner.DryRun {
+		return func() {}, nil
+	}
+	return cache.Hold(paths.State("schedule"))
+}
+
+// Standing: задание стоит - есть файл или система его помнит.
+func Standing(label, unit string) bool {
+	if Installed(label, unit, false) {
+		return true
+	}
+	reg, err := Own{Label: label, Unit: unit}.registered()
+	return err == nil && reg.on
+}
+
+// Code: отпечаток задания, чтобы под замком узнать, то ли это, что видел человек.
+func (s Status) Code() string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%v %v %q %q", s.Exists, s.Loaded, s.Foreign, s.old)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // ParseDaily: время вида 09:30, без пропущенных нулей и хвостов.
@@ -96,69 +122,86 @@ func (o Own) Status() (Status, error) {
 	}
 	if s.Exists && s.Foreign == "" {
 		var ok bool
-		if s.Program, s.At, ok = o.mine(s.old); !ok {
+		if s.Program, s.At, s.Env, ok = o.mine(s.old); !ok {
 			s.Foreign = paths.Show(s.Files[0]) + " поставил не tim или его правили руками"
 		}
 	}
-	path, loaded, err := o.loaded()
-	s.Loaded = loaded
-	if loaded && path != "" && !slices.Contains(s.Files, path) {
-		s.Foreign = "система запускает под этим именем другой файл: " + paths.Show(path)
+	reg, err := o.registered()
+	if s.Loaded = reg.on; reg.on && s.Foreign == "" {
+		s.Foreign = o.stranger(reg, s)
 	}
 	return s, err
 }
 
-// Set ставит задание или меняет его. Не вышло - прежнее возвращается, а ошибка говорит, вернулось ли.
-func (o Own) Set(job Job) error {
-	release, was, err := o.begin()
+// stranger: почему задание в системе нельзя считать своим. Одного имени мало: под ним могли загрузить что угодно.
+func (o Own) stranger(reg registered, s Status) string {
+	switch {
+	case reg.path != "" && !slices.Contains(s.Files, reg.path):
+		return "система запускает под этим именем другой файл: " + paths.Show(reg.path)
+	case !s.Exists:
+		return "система помнит задание " + o.Label + ", а его файла нет, и чье оно, не узнать"
+	case reg.path == "", runtime.GOOS == "darwin" && !slices.Equal(reg.args, append([]string{s.Program}, o.Tail...)):
+		return "система запускает под этим именем не то, что записано в " + paths.Show(s.Files[0])
+	}
+	return ""
+}
+
+// Set ставит задание или меняет его. agree решает под замком по свежему состоянию. Не вышло - прежнее возвращается,
+// а ошибка говорит, вернулось ли.
+func (o Own) Set(job Job, agree func(Status) error) error {
+	release, was, err := o.begin(agree)
 	if err != nil {
 		return err
 	}
 	defer release()
-	next := o.render(job)
 	if job.Log != "" && !runner.DryRun {
 		if err := os.MkdirAll(filepath.Dir(job.Log), 0o700); err != nil {
 			return err
 		}
 	}
-	return o.commit(was, func() (bool, error) {
-		if err := o.write(next); err != nil {
-			return false, err
+	if err := o.write(o.render(job)); err != nil {
+		return o.undo(was, false, err)
+	}
+	if was.Loaded {
+		if err := o.unload(); err != nil {
+			return o.undo(was, false, err)
 		}
-		if was.Loaded {
-			if err := o.unload(); err != nil {
-				return false, err
-			}
-		}
-		return true, o.load()
-	})
+	}
+	if err := o.load(); err != nil {
+		return o.undo(was, true, err)
+	}
+	return nil
 }
 
 // Drop убирает задание: сначала из системы, потом файл.
-func (o Own) Drop() error {
-	release, was, err := o.begin()
+func (o Own) Drop(agree func(Status) error) error {
+	release, was, err := o.begin(agree)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return o.commit(was, func() (bool, error) {
-		if was.Loaded {
-			if err := o.unload(); err != nil {
-				return false, err
-			}
+	if was.Loaded {
+		if err := o.unload(); err != nil {
+			return o.undo(was, false, err)
 		}
-		return false, o.write(make([][]byte, len(was.Files)))
-	})
+	}
+	if err := o.write(make([][]byte, len(was.Files))); err != nil {
+		return o.undo(was, false, err)
+	}
+	return nil
 }
 
-func (o Own) begin() (func(), Status, error) {
-	release, err := cache.Hold(paths.State("schedule"))
+func (o Own) begin(agree func(Status) error) (func(), Status, error) {
+	release, err := Hold()
 	if err != nil {
 		return nil, Status{}, err
 	}
 	was, err := o.Status()
 	if err == nil && was.Foreign != "" {
 		err = errors.New(was.Foreign + ". tim такое задание не трогает")
+	}
+	if err == nil && agree != nil {
+		err = agree(was)
 	}
 	if err != nil {
 		release()
@@ -167,30 +210,55 @@ func (o Own) begin() (func(), Status, error) {
 	return release, was, nil
 }
 
-// commit делает правку, а не вышло - возвращает прежние файлы и прежнюю регистрацию. do сообщает, просила ли она систему
-// взять новое задание.
-func (o Own) commit(was Status, do func() (asked bool, err error)) error {
-	asked, err := do()
-	if err == nil || runner.DryRun {
+// undo возвращает прежние файлы и прежнюю регистрацию. asked: систему уже просили взять новое задание, и только тогда
+// его надо выгрузить: иначе там прежнее.
+func (o Own) undo(was Status, asked bool, err error) error {
+	if runner.DryRun {
 		return err
 	}
-	_, on, back := o.loaded()
-	if on {
-		// Прежнее задание, которое система и так не отпустила, выгружать незачем.
-		if e := o.unload(); e != nil && (asked || !was.Loaded) {
-			back = errors.Join(back, e)
+	var back error
+	if asked {
+		reg, e := o.registered()
+		if back = e; reg.on {
+			now, e := o.Status()
+			if back = errors.Join(back, e); now.Foreign != "" {
+				back = errors.Join(back, errors.New(now.Foreign))
+			} else {
+				back = errors.Join(back, o.unload())
+			}
 		}
 	}
-	back = errors.Join(back, o.write(was.old))
-	if was.Loaded {
-		if _, on, e := o.loaded(); e != nil || !on {
-			back = errors.Join(back, o.load())
+	back = errors.Join(back, o.restore(was.old))
+	if was.Loaded && back == nil {
+		if reg, e := o.registered(); e != nil {
+			back = e
+		} else if !reg.on {
+			back = o.load()
 		}
 	}
 	if back != nil {
 		return fmt.Errorf("%w. Вернуть как было тоже не вышло: %w. Проверь %s", err, back, paths.Show(was.Files[0]))
 	}
 	return fmt.Errorf("%w. Все осталось как было", err)
+}
+
+// restore трогает только то, что успело поменяться: куда не вышло записать, туда не вышло бы и вернуть.
+func (o Own) restore(old [][]byte) error {
+	for i, f := range o.files() {
+		now, err := os.ReadFile(f)
+		switch {
+		case old[i] == nil && errors.Is(err, os.ErrNotExist), old[i] != nil && err == nil && bytes.Equal(now, old[i]):
+		case old[i] == nil:
+			if err := os.Remove(f); err != nil {
+				return err
+			}
+		default:
+			if err := runner.WriteAtomic(f, old[i], 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // write кладет файлы задания, nil - файла быть не должно.
@@ -222,37 +290,53 @@ func (o Own) render(job Job) [][]byte {
 	return [][]byte{[]byte(service), []byte(timer)}
 }
 
-// loaded: знает ли задание система и из какого файла.
-func (o Own) loaded() (path string, on bool, err error) {
+// registered: знает ли задание система, из какого файла и что запускает.
+func (o Own) registered() (registered, error) {
+	var reg registered
 	if runtime.GOOS == "darwin" {
 		out, err := runner.Output("launchctl", "print", launchdDomain(false)+"/"+o.Label)
 		if err == nil {
-			for l := range strings.Lines(out) {
-				if p, ok := strings.CutPrefix(strings.TrimSpace(l), "path = "); ok {
-					return p, true, nil
-				}
-			}
-			return "", true, nil
+			return readPrint(out), nil
 		}
 		var code interface{ ExitCode() int }
 		if errors.As(err, &code) && code.ExitCode() == noService || strings.Contains(err.Error(), "Could not find service") {
-			return "", false, nil
+			return reg, nil
 		}
-		return "", false, fmt.Errorf("launchd не сказал, стоит ли задание: %w", err)
+		return reg, fmt.Errorf("launchd не сказал, стоит ли задание: %w", err)
 	}
 	out, err := runner.Output("systemctl", "--user", "show", o.Unit+".timer", "-p", "ActiveState", "-p", "FragmentPath")
 	if err != nil {
-		return "", false, fmt.Errorf("systemd не сказал, стоит ли задание: %w", err)
+		return reg, fmt.Errorf("systemd не сказал, стоит ли задание: %w", err)
 	}
 	for l := range strings.Lines(out) {
 		switch k, v, _ := strings.Cut(strings.TrimSpace(l), "="); k {
 		case "ActiveState":
-			on = v == "active"
+			reg.on = v == "active"
 		case "FragmentPath":
-			path = v
+			reg.path = v
 		}
 	}
-	return path, on, nil
+	return reg, nil
+}
+
+// readPrint: путь и аргументы из launchctl print, аргументы - по одному в строке.
+func readPrint(out string) registered {
+	reg, inside := registered{on: true}, false
+	for l := range strings.Lines(out) {
+		l = strings.TrimSpace(l)
+		p, ok := strings.CutPrefix(l, "path = ")
+		switch {
+		case inside && l == "}":
+			inside = false
+		case inside:
+			reg.args = append(reg.args, l)
+		case l == "arguments = {" && reg.args == nil:
+			inside = true
+		case ok && reg.path == "":
+			reg.path = p
+		}
+	}
+	return reg
 }
 
 func (o Own) load() error {
@@ -275,7 +359,7 @@ func (o Own) load() error {
 	if err != nil || runner.DryRun {
 		return err
 	}
-	if _, on, err := o.loaded(); err != nil || !on {
+	if reg, err := o.registered(); err != nil || !reg.on {
 		return errors.Join(errors.New("launchd принял задание, но не показывает его"), err)
 	}
 	return nil
@@ -291,119 +375,10 @@ func (o Own) unload() error {
 		return err
 	}
 	for range 40 {
-		if _, on, err := o.loaded(); err != nil || !on {
+		if reg, err := o.registered(); err != nil || !reg.on {
 			return err
 		}
 		time.Sleep(settle / 4)
 	}
 	return errors.New("launchd не выгрузил прежнее задание")
-}
-
-// mine: наше ли это задание, что оно запускает и во сколько. Лишний ключ значит, что его правили руками.
-func (o Own) mine(files [][]byte) (program, at string, ok bool) {
-	if slices.ContainsFunc(files, func(b []byte) bool { return b == nil }) {
-		return "", "", false
-	}
-	if runtime.GOOS == "darwin" {
-		return o.minePlist(files[0])
-	}
-	return o.mineUnits(string(files[0]), string(files[1]))
-}
-
-func (o Own) minePlist(data []byte) (program, at string, ok bool) {
-	p, err := readPlist(data)
-	if err != nil {
-		return "", "", false
-	}
-	for k := range p {
-		if !slices.Contains(plistKeys, k) {
-			return "", "", false
-		}
-	}
-	args, _ := p["ProgramArguments"].([]any)
-	when, _ := p["StartCalendarInterval"].(map[string]any)
-	hour, ok1 := when["Hour"].(int)
-	minute, ok2 := when["Minute"].(int)
-	if p["Label"] != o.Label || !ok1 || !ok2 || len(when) != 2 || len(args) != len(o.Tail)+1 {
-		return "", "", false
-	}
-	for i, a := range o.Tail {
-		if args[i+1] != a {
-			return "", "", false
-		}
-	}
-	program, _ = args[0].(string)
-	return program, fmt.Sprintf("%02d:%02d", hour, minute), filepath.IsAbs(program) && filepath.Base(program) == "tim"
-}
-
-func (o Own) mineUnits(service, timer string) (program, at string, ok bool) {
-	for l := range strings.Lines(service + timer) {
-		if k, _, pair := strings.Cut(strings.TrimSpace(l), "="); pair && !slices.Contains(unitKeys, k) {
-			return "", "", false
-		}
-	}
-	run, when := execLine.FindAllStringSubmatch(service, -1), calendar.FindAllStringSubmatch(timer, -1)
-	if len(run) != 1 || len(when) != 1 || run[0][2] != `"`+strings.Join(o.Tail, `" "`)+`"` {
-		return "", "", false
-	}
-	program = strings.NewReplacer("$$", "$", "%%", "%", `\"`, `"`, `\\`, `\`).Replace(run[0][1])
-	return program, when[0][1], filepath.IsAbs(program) && filepath.Base(program) == "tim"
-}
-
-// readPlist: словарь XML-plist; виды значений - только те, что бывают в задании.
-func readPlist(data []byte) (map[string]any, error) {
-	d := xml.NewDecoder(bytes.NewReader(data))
-	for {
-		t, err := d.Token()
-		if err != nil {
-			return nil, err
-		}
-		if s, ok := t.(xml.StartElement); ok && s.Name.Local == "dict" {
-			v, err := plistValue(d, s)
-			out, _ := v.(map[string]any)
-			return out, err
-		}
-	}
-}
-
-func plistValue(d *xml.Decoder, s xml.StartElement) (any, error) {
-	switch s.Name.Local {
-	case "true", "false":
-		return s.Name.Local == "true", d.Skip()
-	case "string", "key", "integer":
-		var text string
-		if err := d.DecodeElement(&text, &s); err != nil || s.Name.Local != "integer" {
-			return text, err
-		}
-		return strconv.Atoi(text)
-	case "dict", "array":
-		dict, list, key := map[string]any{}, []any{}, ""
-		for {
-			t, err := d.Token()
-			if err != nil {
-				return nil, errors.Join(err, io.ErrUnexpectedEOF)
-			}
-			switch t := t.(type) {
-			case xml.EndElement:
-				if s.Name.Local == "array" {
-					return list, nil
-				}
-				return dict, nil
-			case xml.StartElement:
-				v, err := plistValue(d, t)
-				if err != nil {
-					return nil, err
-				}
-				if t.Name.Local == "key" {
-					key = v.(string)
-					continue
-				}
-				if _, twice := dict[key]; twice && s.Name.Local == "dict" {
-					return nil, errors.New("ключ записан дважды: " + key)
-				}
-				dict[key], list = v, append(list, v)
-			}
-		}
-	}
-	return nil, errors.New("незнакомое значение " + s.Name.Local)
 }
