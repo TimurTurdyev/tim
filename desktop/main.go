@@ -50,7 +50,7 @@ func main() {
 		log.Printf("конфиг %s: %v", config.Path(), err)
 		cfg = config.Default()
 	}
-	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted(), probes: map[string]*probe{}, follows: map[string]*follow{}}
+	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted(), probes: map[string]*probe{}, follows: map[string]*follow{}, watched: map[string]*opened{}}
 	a.view.Mac, a.view.started, a.view.Commands = isMac, now(), readers
 	a.judge()
 

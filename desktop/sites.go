@@ -29,15 +29,16 @@ const (
 
 // site: строка списка сайтов и ее карточка.
 type site struct {
-	Name   string      `json:"name"`
-	Mail   string      `json:"mail"` // домен, чью почту показывает проверка
-	Group  int         `json:"group"`
-	Busy   bool        `json:"busy"`
-	At     int64       `json:"at"` // когда проверен, 0 - никогда
-	Checks []check     `json:"checks"`
-	Open   *opened     `json:"open,omitempty"`
-	Steps  *stepsView  `json:"steps,omitempty"`
-	Follow *followView `json:"follow,omitempty"`
+	Name    string      `json:"name"`
+	Mail    string      `json:"mail"` // домен, чью почту показывает проверка
+	Group   int         `json:"group"`
+	Busy    bool        `json:"busy"`
+	At      int64       `json:"at"` // когда проверен, 0 - никогда
+	Checks  []check     `json:"checks"`
+	Open    *opened     `json:"open,omitempty"`
+	Steps   *stepsView  `json:"steps,omitempty"`
+	Follow  *followView `json:"follow,omitempty"`
+	watched *opened
 
 	turn int // какая проверка сейчас идет
 }
@@ -120,7 +121,7 @@ func siteOf(r health.Row, at time.Time) site {
 
 // judgeSite: где строке стоять. Почта к тому, открывается ли сайт, отношения не имеет: ее беда - замечание.
 func judgeSite(s *site) {
-	list := []*opened{ofCheck(s)}
+	list := []*opened{ofCheck(s), s.watched}
 	if s.Steps != nil {
 		list = append(list, s.Steps.open)
 	}
@@ -215,7 +216,7 @@ func (a *desk) savedSite(host string) site {
 	s := siteOf(r, at)
 	s.Steps = a.stepsOf(host)
 	a.mu.Lock()
-	s.Follow = a.followOf(host)
+	s.Follow, s.watched = a.followOf(host), a.watched[host]
 	a.mu.Unlock()
 	judgeSite(&s)
 	return s
@@ -288,6 +289,8 @@ func (a *desk) loadSites(only string) {
 
 // siteAPI: журнал одного сайта. Большой, поэтому берется, только когда карточка открыта.
 func (a *desk) siteAPI(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/sites", a.siteEdit)
+	mux.HandleFunc("POST /api/daily", a.dailyEdit)
 	mux.HandleFunc("GET /api/site/log", func(w http.ResponseWriter, r *http.Request) {
 		var out struct {
 			List  []history.Event `json:"list"`

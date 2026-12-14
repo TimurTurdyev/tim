@@ -72,6 +72,20 @@ print(no(lambda: dial(socket.SOCK_STREAM)), no(lambda: dial(socket.SOCK_DGRAM)),
       no(lambda: subprocess.run(["/bin/launchctl", "version"])), no(lambda: subprocess.run(["/usr/bin/osascript", "-e", "1"])))"""
 
 
+# launchctl на файлах: loaded - какое задание загружено, no-<действие> - действие отказывает.
+LAUNCHCTL = """#!/bin/sh
+cd "$HOME" || exit 1
+case "$*" in *dev.tim.sites*) ;; *) exit 113 ;; esac
+[ -f "no-$1" ] && exit 5
+case "$1" in
+print) [ -f loaded ] || exit 113; echo "path = $(cat loaded)"; echo "arguments = {"
+  sed -n '/<array>/,/<\\/array>/s/.*<string>\\(.*\\)<\\/string>.*/\\1/p' copy; echo "}" ;;
+bootstrap) echo "$3" > loaded; cp "$3" copy ;;
+bootout) rm loaded ;;
+esac
+"""
+
+
 def fence():
     """Ограда проверяется до окна: не держит - дальше нельзя."""
     if not FENCED:
@@ -142,6 +156,7 @@ def ok(what, good, more=""):
 
 
 def shot(name, light=False, window="main"):
+    js("document.getAnimations().forEach((a) => a.effect?.getTiming().iterations === Infinity || a.finish()) ?? 1")  # в скрытом окне кадров нет
     path = SHOTS / f"{name}.png"
     path.unlink(missing_ok=True)
     what = ("" if window == "main" else f"{window}-") + ("shot-light" if light else "shot")
@@ -614,6 +629,7 @@ def main():
         saved_site(home, "fine.invalid", "ok")
         (home / "Closed").mkdir(mode=0)
         files = {"bin/du": DU, "bin/ssh": SSH, "bin/route": '#!/bin/sh\necho "$@" >> "$HOME/route.log"\necho "  gateway: 198.51.100.1"\necho "interface: utun4"\n',
+                 "bin/launchctl": LAUNCHCTL, "bin/tim": '#!/bin/sh\necho "$@" >> "$HOME/tim.log"\necho "  tim site daily [on]"\n',
                  "bin/osascript": '#!/bin/sh\necho "$@" >> "$HOME/notify.log"\n', "bin/open": '#!/bin/sh\necho "$@" >> "$HOME/open.log"\n', "server.txt": (HERE.parent / "internal/srvinfo/testdata/ubuntu.txt").read_text(),
                  ".config/tim/commands/tim-good": GOOD.replace("@MARK@", str(mark)),
                  ".config/tim/commands/tim-bad": '#!/bin/sh\n# tim: title=Плохой\necho \'{"blocks":[{"chart":1}]}\'\n',

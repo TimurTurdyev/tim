@@ -14,6 +14,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/cache"
+	"github.com/TimurTurdyev/tim/internal/sites"
 	"github.com/TimurTurdyev/tim/report"
 )
 
@@ -32,26 +33,27 @@ var extra func(a *desk, what, arg string)
 
 // view: все, что знает страница. Времена - миллисекунды эпохи, 0 - еще не было.
 type view struct {
-	Mac          bool      `json:"mac"`
-	Ports        []port    `json:"ports"`
-	PortsAt      int64     `json:"portsAt"`
-	PortsError   string    `json:"portsError"`
-	Servers      []server  `json:"servers"`
-	ServersKnown bool      `json:"serversKnown"` // список из ~/.ssh/config прочитан
-	Logins       []login   `json:"logins"`
-	LoginsKnown  bool      `json:"loginsKnown"`
-	LoginsError  string    `json:"loginsError"`
-	Mods         []*mod    `json:"mods"`
-	Sites        []site    `json:"sites"`
-	SitesKnown   bool      `json:"sitesKnown"` // список из конфига прочитан
-	SitesError   string    `json:"sitesError"`
-	SitesLog     int64     `json:"sitesLog"` // когда менялся журнал проверок
-	Machine      mac       `json:"machine"`
-	Troubles     []trouble `json:"troubles"`
-	Summary      summary   `json:"summary"`
-	Runs         []*run    `json:"runs"`
-	Disk         diskView  `json:"disk"`
-	Commands     []reader  `json:"commands"`
+	Mac          bool         `json:"mac"`
+	Ports        []port       `json:"ports"`
+	PortsAt      int64        `json:"portsAt"`
+	PortsError   string       `json:"portsError"`
+	Servers      []server     `json:"servers"`
+	ServersKnown bool         `json:"serversKnown"` // список из ~/.ssh/config прочитан
+	Logins       []login      `json:"logins"`
+	LoginsKnown  bool         `json:"loginsKnown"`
+	LoginsError  string       `json:"loginsError"`
+	Mods         []*mod       `json:"mods"`
+	Sites        []site       `json:"sites"`
+	SitesKnown   bool         `json:"sitesKnown"` // список из конфига прочитан
+	SitesError   string       `json:"sitesError"`
+	SitesLog     int64        `json:"sitesLog"` // когда менялся журнал проверок
+	Daily        *sites.Daily `json:"daily,omitempty"`
+	Machine      mac          `json:"machine"`
+	Troubles     []trouble    `json:"troubles"`
+	Summary      summary      `json:"summary"`
+	Runs         []*run       `json:"runs"`
+	Disk         diskView     `json:"disk"`
+	Commands     []reader     `json:"commands"`
 
 	domainNews []report.Finding
 	started    int64
@@ -68,6 +70,7 @@ type desk struct {
 	turns  int
 
 	follows    map[string]*follow // наблюдения, под mu
+	watched    map[string]*opened // последний ответ остановленного наблюдения, под mu
 	sitesStamp string             // с какими файлами прочитаны сайты; только в цикле start
 
 	muted      map[string]string // скрытые беды: что именно было не так
@@ -78,6 +81,8 @@ type desk struct {
 	serversMu   sync.Mutex // то же для серверов и входов: отключенный вход не вернется из старого чтения
 	loginsMu    sync.Mutex
 	loginsStamp string // с какими файлами прочитаны входы
+
+	dailyMu sync.Mutex // расписание сайтов меняется и читается по очереди
 
 	diskMu    sync.Mutex
 	diskSaved time.Time // когда записан показанный замер
@@ -204,6 +209,7 @@ func (a *desk) start() {
 		go a.key.begin()
 	}
 	go a.follow()
+	go a.loadDaily()
 	go func() {
 		for {
 			a.loadMac()

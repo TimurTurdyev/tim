@@ -168,7 +168,7 @@ export function siteCard(s, hide = "", n = null) {
   return card({ title: s.name, sub: s.at ? "сайт" : "сайт, еще не проверяли", told: told(n),
     cause: (list.length ? causes(list.map((c) => ({ level: c.level, area: c.name, text: c.text, why: c.why, fix: c.fix }))) : s.at ? calm : unknown) + seen(s.at) + apart,
     main: main ? runButton(...main, "main") : check("main"),
-    more: [main ? check("") : "", ...Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => runButton(...r)), runButton("Аудит снаружи", audit),
+    more: [main ? check("") : "", `<button data-go="sites" data-id="${esc(s.name)}">${icon("steps")}Проверка по шагам и история</button>`, ...Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => runButton(...r)), runButton("Аудит снаружи", audit),
       ...fixes(list, [...Object.values(runs).map((r) => r[1]), `domain ${s.name}`, audit]), button("Открыть в браузере", "open", "site", [s.name]), hide],
     tail: s.checks?.length ? facts((s.checks ?? []).filter((c) => c.level !== "skip").map((c) => [c.name, c.text + (c.part ? ", прочитано не все" : ""), c.level === "ok" ? "" : c.level])) : "" });
 }

@@ -1,7 +1,7 @@
 // Раздел "Сайты": список и карточка живут, пока приходят ответы. Экран описан один раз от данных, что поменять в нем,
 // решает Preact, поэтому фокус, выделение и прокрутка остаются. Внешнее попадает сюда только текстом.
 import { h, render } from "./vendor/preact/index.js";
-import { ago, icon } from "./html.js";
+import { ago, icon, span } from "./html.js";
 import { commandIn, lineIcon } from "./views.js";
 
 /** @import { Check, Level, Site, SiteEvent, SiteStep, Steps, View } from "./types.js" */
@@ -21,11 +21,13 @@ const logs = {};
 const wide = new Set();
 
 /** @param {string} name */
-const pic = (name) => h("span", { class: "glyph", dangerouslySetInnerHTML: { __html: icon(name) } });
+const glyph = (name) => h("span", { class: "glyph", dangerouslySetInnerHTML: { __html: icon(name) } });
 /** @param {string} label @param {string} ic @param {string} what @param {string[]} args @param {string} [cls] @param {boolean} [off] */
-const button = (label, ic, what, args, cls = "", off = false) => h("button", { key: `${what} ${args.join(" ")}`, class: cls, "data-act": what, "data-args": JSON.stringify(args), disabled: off }, pic(ic), label);
+const button = (label, ic, what, args, cls = "", off = false) => h("button", { key: `${what} ${args.join(" ")}`, class: cls, "data-act": what, "data-args": JSON.stringify(args), disabled: off }, glyph(ic), label);
 /** @param {string} label @param {string} line @param {string} [cls] */
-const run = (label, line, cls = "") => h("button", { key: `run ${line}`, class: cls, "data-run": line, title: `tim ${line}` }, pic(lineIcon(line)), label);
+const run = (label, line, cls = "") => h("button", { key: `run ${line}`, class: cls, "data-run": line, title: `tim ${line}` }, glyph(lineIcon(line)), label);
+/** Кнопка, которая открывает окошко: list, follow или daily. @param {string} label @param {string} ic @param {string} kind @param {string} name @param {boolean} [bare] */
+const dialog = (label, ic, kind, name, bare = false) => h("button", { key: `site ${kind}`, "data-site": kind, "data-id": name, title: label, "aria-label": label }, glyph(ic), bare ? null : label);
 /** @param {Level | undefined} l */
 const ill = (l) => l === "bad" || l === "warn";
 /** @param {Site} s @param {string} name */
@@ -36,7 +38,7 @@ function pulse(s) {
   if (s.steps?.busy) return `по шагам: ${s.steps.list.find((x) => x.state === "ask" && x.id !== "route")?.name ?? "начинаю"}...`;
   if (s.busy) return s.at ? `проверяю, прежний ответ ${ago(s.at)}` : "проверяю...";
   if (!s.open) return "еще не проверяли";
-  return `${s.open.from === "steps" ? "по шагам " : ""}${ago(s.open.at)}`;
+  return `${s.follow ? "слежу, " : s.open.from === "steps" ? "по шагам " : ""}${ago(s.open.at)}`;
 }
 
 /** Ответ старше того, что стоит рядом: без давности он читался бы как свежий. @param {Site} s @param {Check | undefined} c */
@@ -53,11 +55,11 @@ const row = (s, on, stop) => h("div", { key: s.name, class: `row site ${on ? "on
       was ? [h("span", { class: `cut ${ill(c?.level) ? c?.level : "dim"}` }, text), h("small", { class: "cut dim" }, ago(was))] : text);
   }));
 
-/** @param {HTMLElement} box @param {{ title: string, items: Site[] }[]} list @param {string | undefined} on @param {string} empty */
-export function drawRows(box, list, on, empty) {
+/** @param {HTMLElement} box @param {{ title: string, items: Site[] }[]} list @param {string | undefined} on @param {string} empty @param {boolean} first список пуст, а не отфильтрован */
+export function drawRows(box, list, on, empty, first) {
   const all = list.flatMap((g) => g.items), stop = all.some((s) => s.name === on) ? on : all[0]?.name;
   render(all.length ? list.flatMap((g) => [h("div", { key: g.title, class: "head" }, g.title, h("i", null, g.items.length)), ...g.items.map((s) => row(s, s.name === on, s.name === stop))])
-    : h("div", { key: "empty", class: "empty" }, empty), box);
+    : h("div", { key: "empty", class: "empty" }, empty, first && h("p", null, dialog("Добавить сайт", "plus", "add", ""))), box);
 }
 
 /** @param {SiteStep} s */
@@ -90,6 +92,14 @@ const facts = (s) => h("dl", { key: "facts", class: "sel" }, (s.checks ?? []).fi
     h("dd", { key: `${p.name}=`, class: ill(p.level) ? p.level : p.level === "skip" ? "dim" : "" }, p.level === "skip" ? "DNS не ответил" : p.level === "ok" ? "в порядке" : p.why || "есть замечание",
       p.old && h("small", { class: "dim" }, ` прежний ответ, ${ago(p.at ?? 0)}`))]),
 ]));
+
+/** Наблюдение: как часто, сколько уже и что ответили последний раз. @param {Site} s @param {NonNullable<Site["follow"]>} f */
+const watching = (s, f) => h("div", { key: "follow", class: "log" },
+  h("h2", null, `Слежу раз в ${span(f.every)}`),
+  h("div", { class: f.state === "down" ? "bad" : "" }, f.state === "down" ? `Лежит ${span((Date.now() - (f.held ?? 0)) / 1000)}` : f.state === "up" ? `Работает${f.count > 1 ? ` ${span((Date.now() - (f.held ?? 0)) / 1000)}` : ""}` : f.count ? "Ответа нет, проверяю еще раз" : "Жду первого ответа"),
+  f.count > 0 && h("div", { class: "dim small" }, `Последний ответ ${f.text}, ${ago(f.asked ?? 0)}`, h("br", null), `Всего ответов: ${f.count}, наблюдение начато ${ago(f.started)}`),
+  h("div", { class: "dim small" }, "Пока tim запущен, даже с закрытым окном"),
+  h("div", { class: "side" }, button("Остановить", "stop", "follow-stop", [s.name]), dialog("Интервал", "clock", "follow", s.name)));
 
 const kinds = { check: "проверка", steps: "по шагам", watch: "наблюдение" }, froms = { app: "", cli: ", в терминале", daily: ", по расписанию" };
 /** @param {SiteEvent} e */
@@ -137,11 +147,12 @@ function card(s, n) {
   /** @param {string} cls */
   const check = (cls) => button(s.busy ? "Проверяю..." : "Проверить сейчас", "refresh", "sites", [s.name], cls, s.busy);
   return [
-    h("div", { key: "title" }, h("h1", { class: "sel wrap" }, s.name), h("div", { class: `${tone} sel` }, text), h("div", { class: `small ${s.open && Date.now() - s.open.at > day ? "seen warn" : "dim"}` }, s.open ? `${asking ? `До этого: ${s.open.brief || s.open.text}` : "С этой машины"}, ${s.open.from === "steps" ? "проверка по шагам" : "обычная проверка"} ${ago(s.open.at)}` : "")),
+    h("div", { key: "title", class: "titled" }, h("div", { class: "named" }, h("h1", { class: "sel wrap" }, s.name), dialog("Изменить или убрать из списка", "edit", "edit", s.name, true)), h("div", { class: `${tone} sel` }, text), h("div", { class: `small ${s.open && Date.now() - s.open.at > day ? "seen warn" : "dim"}` }, s.open ? `${asking ? `До этого: ${s.open.brief || s.open.text}` : "С этой машины"}, ${s.open.from === "steps" ? "проверка по шагам" : s.open.from === "watch" ? "наблюдение" : "обычная проверка"} ${ago(s.open.at)}` : "")),
     told(n),
     list.length > 0 && h("div", { key: "causes", class: "causes sel" }, list.map(cause)),
     !asking && !list.length && s.at > 0 && !closed && h("div", { key: "calm", class: missed.length ? "dim" : "ok" }, missed.length ? `Замечаний нет, но проверено не все: ${missed.join(", ")}` : "Замечаний нет"),
-    h("div", { key: "main", class: "stack" }, closed || busy ? walk("main") : main ? run(...main, "main") : check("main")),
+    h("div", { key: "main", class: "side" }, closed || busy ? walk("main") : main ? run(...main, "main") : check("main"), s.follow ? null : dialog("Следить", "eye", "follow", s.name)),
+    s.follow && watching(s, s.follow),
     s.steps && ladder(s, s.steps),
     h("div", { key: "more", class: "more" }, closed || busy || main ? check("") : null, closed || busy ? null : walk(""),
       Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => run(...r)), run("Аудит снаружи", `audit ${s.name}`), other.map((c) => run(`tim ${c}`, c)),

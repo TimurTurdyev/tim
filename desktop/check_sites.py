@@ -14,7 +14,9 @@ def run(c, home):
         checks = [{"Name": "сайт", "Level": site[0], "Text": site[1], "At": at}, {"Name": "сертификат", "Level": cert[0], "Text": cert[1], "At": at},
                   {"Name": "почта", "Level": "ok" if dmarc else "bad", "Text": "ок" if dmarc else "плохо", "Detail": "" if dmarc else "почта: нет DMARC", "At": at, "Parts": parts},
                   {"Name": "домен", "Level": "ok", "Text": "200 дн", "At": at}]
-        (home / f".local/state/tim/checks/{name}.json").write_text(json.dumps({"fetched": at, "value": {"Name": name, "Checks": checks}}))
+        path = home / f".local/state/tim/checks/{name}.json"
+        path.with_suffix(".new").write_text(json.dumps({"fetched": at, "value": {"Name": name, "Checks": checks}}))
+        path.with_suffix(".new").rename(path)
 
     def network(**change):
         base = {"shop.invalid": {"addrs": ["2001:db8::17", "192.0.2.17"], "dead": ["2001:db8::17"]}, "blog.invalid": {"addrs": ["192.0.2.18"]}, "docs.invalid": {"addrs": ["192.0.2.19"]}}
@@ -53,3 +55,149 @@ def run(c, home):
     ok("в строке короткая причина, прежний сертификат с давностью", js("(t => t.includes('таймаут TLS') && t.includes('61 дн') && t.includes('3 ч назад'))(text('[data-row=\"shop.invalid\"]'))"), js("text('[data-row=\"shop.invalid\"]')"))
     shot("sites-steps")
     shot("sites-steps-light", light=True)
+
+    # Повтор: прежний итог стоит, пока идут новые шаги, а остановка его возвращает.
+    hold("shop.invalid", "tcp")
+    click("aside [data-act=steps]")
+    ok("повторный запуск не возвращает старую проверку", wait(f"{site('shop.invalid')}.steps.busy && {site('shop.invalid')}.open.brief === 'таймаут TLS'", 10, view))
+    click("aside [data-act=steps-stop]")
+    ok("остановка возвращает прежний итог", wait("text('.hops').includes('Остановилось на шаге TLS')"), js("text('.hops')"))
+    hold("shop.invalid", "tcp", False)
+    ok("история показывает проверку", wait("text('aside .log:last-child').includes('Таймаут TLS')"), js("text('aside')"))
+
+    def fill(selector, value):
+        js(f"(e => {{ e.value = {json.dumps(value)}; e.dispatchEvent(new Event('input', {{bubbles: true}})); return 1 }})($({json.dumps(selector)}))")
+
+    def net_log():
+        return (home / "net-log").read_text() if (home / "net-log").exists() else ""
+
+    # Список.
+    quiet = net_log()
+    click("header [data-site=add]")
+    ok("окошко ставит курсор в поле", wait("document.activeElement?.id === 'site-name'"))
+    for bad, why in (("http://a.invalid", "по https"), ("a.invalid/admin", "путь и параметры"), ("192.0.2.1", "Впиши доменное имя сайта"), ("SHOP.invalid", "уже есть")):
+        fill("#site-name", bad)
+        ok(f"не принято: {bad}", wait(f"text('.site-box .bad').includes('{why}') && $('#site-yes').disabled"), js("text('.site-box')"))
+    fill("#site-name", "wiki.invalid")
+    ok("видна точная разница", wait("text('.site-box .plus').includes('wiki.invalid') && !$('#site-yes').disabled"), js("text('.site-box')"))
+    js("$('#site-name').setSelectionRange(4, 4) ?? 1")
+    saved("docs.invalid", 2)  # чужая проверка обновляет страницу посреди набора
+    ok("обновление со стороны дошло", wait(f"{site('docs.invalid')}.at > Date.now() - 2.5 * 3600e3", 10, view))
+    ok("набор не сбит", js("$('#site-name').value === 'wiki.invalid' && $('#site-name').selectionStart === 4 && document.activeElement.id === 'site-name'"))
+    shot("sites-add")
+    text = config.read_text()
+    config.write_text("# чужое\n" + text)
+    click("#site-yes")
+    ok("правка мимо окна не затерта", wait("text('.site-box .bad').includes('изменился') && !$('#site-yes').disabled") and config.read_text() == "# чужое\n" + text, js("text('.site-box')"))
+    click("#site-yes")
+    ok("сайт добавлен, возврат назван", wait("text('.box').includes('wiki.invalid добавлен') && text('.box').includes('cp ')") and "# чужое" in config.read_text() and "wiki.invalid" in config.read_text(), js("text('.box')"))
+    click("[data-close]")
+    ok("новый сайт выбран", wait("text('aside h1') === 'wiki.invalid'"))
+    ok("правка списка не ходит в сеть", net_log() == quiet)
+
+    # Наблюдение: 503 видно сразу, падение - со второго раза, удаление гасит его вместе с поздним ответом.
+    network(blog={"status": 404}, docs={"status": 503})
+    click("[data-row='blog.invalid']")
+    click("aside [data-site=follow]")
+    ok("частота названа", wait("text('.site-box').includes('Раз в') && $('[data-pace=\"60\"]').getAttribute('aria-pressed') === 'true'"))
+    click("[data-pace='30']")
+    shot("sites-follow-ask")
+    click("#follow-yes")
+    ok("404 - ответ с замечанием", wait(f"{site('blog.invalid')}.follow?.count === 1 && {site('blog.invalid')}.open.text === '404' && {site('blog.invalid')}.open.level === 'warn' && {site('blog.invalid')}.follow.state === 'up'", 10, view), str(view(site("blog.invalid"))))
+    ok("видно, что слежение идет", wait("text('aside').includes('Слежу раз в 30 с') && text('[data-row=\"blog.invalid\"]').includes('слежу')"), js("text('aside')"))
+    shot("sites-follow")
+    click("[data-row='docs.invalid']")
+    hold("docs.invalid", "http")
+    click("aside [data-site=follow]")
+    wait("!!$('#follow-yes')")
+    click("#follow-yes")
+    ok("наблюдение ждет ответа", wait("text('aside').includes('Жду первого ответа')"))
+    end = time.time() + 5
+    while "http docs.invalid" not in net_log() and time.time() < end:
+        time.sleep(.1)
+    click("aside [data-site=edit]")
+    wait("!!$('.site-box .danger')")
+    click(".site-box .danger")
+    ok("сказано, что наблюдение остановится", wait("text('.site-box').includes('Наблюдение за ним остановится') && text('.site-box .minus').includes('docs.invalid')"), js("text('.site-box')"))
+    ok("длинная разница видна целиком", js("(e => e.scrollWidth <= e.clientWidth)($('.site-box .lines'))"))
+    shot("sites-drop")
+    click("#site-yes")
+    ok("сайт убран", wait("text('.box').includes('docs.invalid убран')") and "docs.invalid" not in config.read_text())
+    hold("docs.invalid", "http", False)
+    click("[data-close]")
+    time.sleep(.6)
+    ok("поздний ответ не вернул сайт", view("!v.sites.some(s => s.name === 'docs.invalid')") and not (home / ".local/state/tim/history/docs.invalid.json").exists())
+    click("[data-row='blog.invalid']")
+    click("aside [data-act=follow-stop]")
+    ok("после остановки остается последний ответ", wait(f"!{site('blog.invalid')}.follow && {site('blog.invalid')}.open.text === '404'", 10, view))
+
+    # Расписание на подставном launchctl.
+    plist, loaded = home / "Library/LaunchAgents/dev.tim.sites.plist", home / "loaded"
+    click("header [data-site=daily]")
+    ok("охват назван до включения", wait("text('.site-box').includes('Выключена') && text('.site-box').includes('4 сайта') && !$('#daily-on').disabled"), js("text('.site-box')"))
+    ok("путь к заданию короткий", wait("text('.site-box').includes('Задание: ~/Library/LaunchAgents/dev.tim.sites.plist')"), js("text('.site-box')"))
+    shot("sites-daily")
+    fill("#daily-at", "08:15")
+    click("#daily-on")
+    ok("расписание включено", wait("text('.site-box .ok').includes('08:15') && $('#daily-on').disabled") and plist.exists() and str(home / "bin/tim") in plist.read_text() and str(config) in plist.read_text(), js("text('.site-box')"))
+    (home / "no-bootstrap").touch()
+    before = plist.read_text()
+    fill("#daily-at", "10:00")
+    click("#daily-on")
+    ok("отказ системы сказан, файл прежний", wait("!!$('.site-box [role=alert]')", 12) and plist.read_text() == before, js("text('.site-box')"))
+    (home / "no-bootstrap").unlink()
+    loaded.write_text(str(plist))
+    click("[data-close]")
+    click("header [data-site=daily]")
+    ok("состояние перечитано", wait("text('.site-box').includes('каждый день в 08:15') && !$('#daily-off').disabled"), js("text('.site-box')"))
+    # Пока окошко открыто, список поменяли из терминала: кнопка решает не то, что на экране.
+    text = config.read_text()
+    config.write_text(text.replace('"new.invalid"', '"new.invalid", "late.invalid"'))
+    click("#daily-off")
+    ok("по устаревшему экрану не выключает", wait("text('.site-box [role=alert]').includes('изменились')") and plist.exists() and loaded.exists(), js("text('.site-box')"))
+    config.write_text(text)
+    mine = plist.read_text()
+    plist.write_text(mine.replace(str(config), "/tmp/other.toml"))
+    loaded.with_name("copy").write_text(plist.read_text())
+    click("[data-close]")
+    click("header [data-site=daily]")
+    ok("задание другого конфига названо", wait("text('.site-box').includes('/tmp/other.toml') && text('#daily-on') === 'Перевести сюда' && !$('#daily-on').disabled"), js("text('.site-box')"))
+    shot("sites-daily-other")
+    click("#daily-on")
+    ok("перевод по явной кнопке", wait("$('#daily-on')?.textContent === 'Сменить время'") and str(config) in plist.read_text(), js("text('.site-box')"))
+    ok("незнакомое действие отклонено", js("(await (await fetch('/api/daily', {method: 'POST', body: new URLSearchParams({do: 'wipe'})})).json()).error === 'такого действия нет'") and plist.exists())
+    click("#daily-off")
+    ok("расписание выключено", wait("text('.site-box').includes('Выключена')") and not plist.exists() and not loaded.exists(), js("text('.site-box')"))
+    plist.with_name("dev.tim.check.plist").write_text("чужое")
+    click("[data-close]")
+    click("header [data-site=daily]")
+    ok("конфликт с обходом назван", wait("text('.site-box').includes('tim check') && $('#daily-on').disabled"), js("text('.site-box')"))
+    shot("sites-daily-conflict")
+    plist.with_name("dev.tim.check.plist").unlink()
+    click("[data-close]")
+
+    # Из "Сейчас" к проверке по шагам.
+    js("($('[data-go=now]') ?? $('nav a')).click() ?? 1")
+    wait("!!$('[data-row*=\"blog.invalid\"]')")
+    click("[data-row*='blog.invalid']")
+    click("aside [data-go=sites]")
+    ok("из Сейчас к шагам", wait("text('aside h1') === 'blog.invalid' && !!$('aside [data-act=steps]')"), js("text('aside')"))
+
+    # Клавиши и возврат, широкое окно, пустой и нечитаемый список.
+    js("(document.querySelector('[data-row=\"blog.invalid\"]').focus(), 1)")
+    key("ArrowDown")
+    ok("стрелка ведет по списку", wait("document.activeElement?.dataset.row && document.activeElement.dataset.row !== 'blog.invalid' && text('aside h1') === document.activeElement.dataset.row"), js("document.activeElement?.dataset.row"))
+    size(1440, 900)
+    shot("sites-wide")
+    shot("sites-wide-light", light=True)
+    size(980, 560)
+    config.write_text("sites = [")
+    ok("нечитаемый список назван, прежний на месте", wait("text('footer').includes('не прочитан') && !!$('[data-row=\"shop.invalid\"]')"), js("text('footer')"))
+    quiet = net_log()
+    click("[data-row='shop.invalid']")
+    click("aside [data-act=steps]")
+    time.sleep(.5)
+    ok("по нечитаемому списку не проверяет", net_log() == quiet)
+    config.write_text("sites = []\n")
+    ok("пустой список зовет добавить", wait("text('.empty').includes('пока нет сайтов') && !!$('.empty [data-site=add]')"), js("text('.empty')"))
+    shot("sites-empty")

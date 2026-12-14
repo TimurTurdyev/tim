@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -168,6 +169,7 @@ func (a *desk) dropGone(hosts []string) {
 			delete(a.follows, h)
 		}
 	}
+	maps.DeleteFunc(a.watched, func(h string, _ *opened) bool { return !slices.Contains(hosts, h) })
 }
 
 func millis(t time.Time) int64 {

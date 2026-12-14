@@ -92,7 +92,10 @@ func (a *desk) startFollow(host, seconds string) {
 
 func (a *desk) stopFollow(host string) {
 	a.mu.Lock()
-	f := a.follows[host]
+	f, seen := a.follows[host], a.followOf(host)
+	if seen != nil && seen.open != nil {
+		a.watched[host] = seen.open
+	}
 	delete(a.follows, host)
 	a.mu.Unlock()
 	if f != nil {

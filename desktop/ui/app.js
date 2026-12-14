@@ -2,6 +2,7 @@
 import { age, ago, bytes, esc, icon, put, span } from "./html.js";
 import * as logins from "./logins.js";
 import * as sites from "./sites.js";
+import * as siteList from "./sitelist.js";
 import * as tools from "./tools.js";
 import { ghosts, noteOf, noteOfRun } from "./told.js";
 import * as views from "./views.js";
@@ -202,8 +203,9 @@ function section() {
     return { note: !data.portsAt || data.portsError ? "" : old ? `забытых ${old}` : "забытых нет", empty: data.portsError ? "Порты не прочитаны" : data.portsAt ? "Порты никто не слушает" : "Собираю порты...", card: p ? views.portCard(p) : "", hint: "Выбери порт слева", foot: age(data.portsAt), error: data.portsError };
   }
   if (at === "sites") {
-    return { note: [`в порядке ${list.filter((x) => x.group === 2).length} из ${list.length}`, views.siteGap(list)].filter(Boolean).join(", "), cols: list.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
-      empty: data.sitesKnown ? 'Сайтов нет: добавь их в ~/.config/tim/config.toml - sites = ["example.com"]' : "Читаю конфиг...", card: "", hint: list.length ? "Выбери сайт слева" : "", foot: state(list, "проверить все"), error: data.sitesError };
+    return { note: list.length ? `в порядке ${list.filter((x) => x.group === 2).length} из ${list.length}` : "", cols: list.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
+      empty: data.sitesError && !list.length ? "Список сайтов не прочитан" : data.sitesKnown ? "В списке пока нет сайтов" : "Читаю конфиг...", card: "", hint: list.length ? "Выбери сайт слева" : "",
+      tool: `<button data-site="add" title="Добавить сайт" aria-label="Добавить сайт">${icon("plus")}<span class="lbl">Добавить</span></button><button data-site="daily" title="${esc(siteList.dailyTitle(data.daily))}" aria-label="${esc(siteList.dailyTitle(data.daily))}">${icon("clock")}<span class="lbl">${esc(siteList.dailyLabel(data.daily))}</span></button>`, foot: state(list, "проверить все"), error: data.sitesError };
   }
   if (at === "disk") {
     const d = data.disk, p = d.places?.find((x) => x.id === id);
@@ -227,7 +229,7 @@ function drawList() {
   put($("header"), `${backLink()}${at === "now" ? views.summary(data) : `<h1>${title}</h1><span class="grow dim cut">${s.note}</span>`}<input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
   if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : at === "disk" ? "measuring" : at === "logins" ? "login" : "server"}`;
   put(cols, s.cols ?? "");
-  if (at === "sites" && scroll) sites.drawRows(scroll, sites.found(data, filter.toLowerCase()), chosen.sites, filter ? "Ничего не нашлось" : s.empty);
+  if (at === "sites" && scroll) sites.drawRows(scroll, sites.found(data, filter.toLowerCase()), chosen.sites, filter ? "Ничего не нашлось" : s.empty, !filter && data.sitesKnown && !data.sitesError);
   else put(scroll, groups().map((g) => `<div class="head">${g.title}<i>${(g.count ?? g.ids.length) || ""}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
   const aside = $("aside"), card = `${at} ${chosen[at]}`;
   const one = data.sites?.find((x) => x.name === chosen.sites);
@@ -550,7 +552,7 @@ async function pull() {
 document.addEventListener("click", (e) => {
   if (!(e.target instanceof Element)) return;
   if (e.target.id === "over") return close();
-  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back],[data-login],[data-log]");
+  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back],[data-login],[data-log],[data-site]");
   if (!(t instanceof HTMLElement)) return;
   const d = t.dataset;
   if (d.run) run(d.run);
@@ -558,6 +560,7 @@ document.addEventListener("click", (e) => {
   else if (d.row) { picked = true; chosen[at] = d.row; blur(); draw(); }
   else if (d.go) (t.closest("nav, .back") ? jump : follow)(d.go, d.id);
   else if (d.login) openLogin(d.login, d.id ?? "");
+  else if (d.site) siteList.open(d.site, d.id ?? "", data, { popup, result, act, pick: (name) => { chosen.sites = name; draw(); } });
   else if (d.log) { sites.flip(d.log); draw(); }
   else if ("back" in d) back();
   else if (d.stop) askStop(d.stop);
