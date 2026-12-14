@@ -2,7 +2,13 @@ package sites
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
+	"io"
+	"net"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/history"
@@ -69,11 +75,8 @@ func Follow(ctx context.Context, host string, every time.Duration, listed time.T
 }
 
 func followed(host string, a watch.Answer, err error) (report.Level, string) {
-	if inspect.TimedOut(err) {
-		return report.Bad, "нет ответа " + ui.Short(followWait)
-	}
 	if err != nil {
-		return report.Bad, ui.Plain(ui.ShortErr(err))
+		return report.Bad, unanswered(err)
 	}
 	text, l := fmt.Sprint(a.Status), report.OK
 	if a.Final != nil && a.Final.Hostname() != host {
@@ -88,13 +91,46 @@ func followed(host string, a watch.Answer, err error) (report.Level, string) {
 	return l, text
 }
 
+// unanswered: причина словами. Сам текст ошибки не показывается: в нем бывает кусок адреса с параметрами или чужого ответа,
+// а отсюда он ушел бы в журнал и уведомление.
+func unanswered(err error) string {
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var op *net.OpError
+	switch {
+	case inspect.TimedOut(err):
+		return "нет ответа " + ui.Short(followWait)
+	case errors.As(err, &dns) && dns.IsNotFound:
+		return "имя не нашлось в DNS"
+	case errors.As(err, &dns):
+		return "DNS ответил ошибкой"
+	case errors.As(err, &cert):
+		return "сертификат не принят"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "сервер отказал в соединении"
+	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
+		return "до сервера нет пути"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return "сервер оборвал соединение"
+	case strings.HasSuffix(err.Error(), "stopped after 10 redirects"):
+		return "больше 10 переадресаций подряд"
+	case errors.As(err, &op):
+		return "соединиться не вышло"
+	}
+	return "ответ сервера не разобрать"
+}
+
 func (f Followed) turned(ev watch.Event, listed time.Time) error {
 	now := f.Text
 	if ev.To == watch.Up {
 		now = "работает, " + now
 		if ev.From == watch.Down {
 			now += ", лежал " + ui.Duration(ev.Was)
-			go schedule.Notify("Сайт снова открывается", f.Host+", лежал "+ui.Duration(ev.Was))
+			title := "Сайт снова открывается"
+			if f.Level != report.OK {
+				title = "Сайт снова отвечает, код " + f.Text
+			}
+			go schedule.Notify(title, f.Host+", лежал "+ui.Duration(ev.Was))
 		}
 	} else {
 		now = "лежит, " + now

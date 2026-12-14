@@ -1,0 +1,148 @@
+package schedule
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// launchctl на файлах: loaded - что загружено, no-<действие> - действие отказывает, slow - bootstrap принят, но не виден.
+const fakeLaunchd = `#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+echo "$1" >> log
+[ -f "no-$1" ] && { echo "отказ $1" >&2; exit 5; }
+case "$1" in
+print) [ -f loaded ] || exit 113; echo "	path = $(cat loaded)" ;;
+bootstrap) [ -f no-new ] && grep -q "<integer>10</integer>" "$3" && exit 5; [ -f loaded ] && exit 5; [ -f slow ] || echo "$3" > loaded ;;
+bootout) [ -f loaded ] || exit 3; rm loaded ;;
+esac
+`
+
+func launchd(t *testing.T) (dir string, o Own) {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		t.Skip("только launchd")
+	}
+	dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "launchctl"), []byte(fakeLaunchd), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	was := settle
+	settle = time.Millisecond
+	t.Cleanup(func() { settle = was })
+	return dir, Own{Label: "dev.tim.probe", Unit: "tim-probe", Tail: []string{"site", "daily", "run"}}
+}
+
+func daily(o Own, hour int) Job {
+	return Job{Label: o.Label, Args: append([]string{"/opt/a b/tim"}, o.Tail...), Hour: hour, Minute: 5, Env: map[string]string{"TIM_CONFIG": "/x&y"}}
+}
+
+// Сбой на любом шаге оставляет прежнее задание, а удавшаяся правка видна и в файле, и в системе.
+func TestOwnAllOrNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		before bool // стоит в 09:05
+		block  string
+		drop   bool
+		at     string
+		fail   bool
+	}{
+		"первый раз":             {at: "10:05"},
+		"сменить время":          {before: true, at: "10:05"},
+		"убрать":                 {before: true, drop: true},
+		"первый не принят":       {block: "no-bootstrap", fail: true},
+		"принят, но не виден":    {block: "slow", fail: true},
+		"новое время не принято": {before: true, block: "no-new", at: "09:05", fail: true},
+		"прежнее не выгрузить":   {before: true, block: "no-bootout", at: "09:05", fail: true},
+		"не убрать":              {before: true, block: "no-bootout", drop: true, at: "09:05", fail: true},
+		"система не отвечает":    {before: true, block: "no-print", at: "09:05", fail: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, o := launchd(t)
+			if c.before {
+				if err := o.Set(daily(o, 9)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.block != "" {
+				_ = os.WriteFile(filepath.Join(dir, c.block), nil, 0o600)
+			}
+			var err error
+			if c.drop {
+				err = o.Drop()
+			} else {
+				err = o.Set(daily(o, 10))
+			}
+			if (err != nil) != c.fail || err != nil && strings.Contains(err.Error(), "тоже не вышло") {
+				t.Errorf("ошибка: %v", err)
+			}
+			if c.block != "" {
+				_ = os.Remove(filepath.Join(dir, c.block))
+			}
+			s, err := o.Status()
+			if err != nil || s.Foreign != "" || s.At != c.at || s.Exists != (c.at != "") || s.Loaded != (c.at != "") {
+				t.Errorf("%+v %v", s, err)
+			}
+			if c.at != "" && s.Program != "/opt/a b/tim" {
+				t.Errorf("программа %q", s.Program)
+			}
+		})
+	}
+}
+
+// Чужое задание под нашим именем: ни заменить, ни убрать.
+func TestOwnForeign(t *testing.T) {
+	dir, o := launchd(t)
+	path := PlistPath(o.Label, false)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	ours := daily(o, 9).Plist()
+	for name, text := range map[string]string{
+		"другая программа": strings.Replace(ours, "/opt/a b/tim", "/opt/other", 1),
+		"другие аргументы": strings.Replace(ours, "daily", "nightly", 1),
+		"лишний ключ":      strings.Replace(ours, "<key>Label</key>", "<key>RunAtLoad</key>\n<true/>\n<key>Label</key>", 1),
+		"по дням недели":   strings.Replace(ours, "<key>Hour</key>", "<key>Weekday</key><integer>1</integer><key>Hour</key>", 1),
+		"не plist":         "мое",
+	} {
+		_ = os.WriteFile(path, []byte(text), 0o600)
+		if err1, err2 := o.Set(daily(o, 10)), o.Drop(); err1 == nil || err2 == nil {
+			t.Errorf("%s: заменено %v, убрано %v", name, err1, err2)
+		}
+		if data, _ := os.ReadFile(path); string(data) != text {
+			t.Errorf("%s: файл изменен", name)
+		}
+	}
+	_ = os.Remove(path)
+	_ = os.WriteFile(filepath.Join(dir, "loaded"), []byte("/other.plist"), 0o600)
+	if err := o.Set(daily(o, 10)); err == nil {
+		t.Error("заменено задание из другого файла")
+	}
+}
+
+// Юниты systemd: свои узнаются, чужие и поправленные - нет.
+func TestMineUnits(t *testing.T) {
+	o := Own{Label: "dev.tim.probe", Unit: "tim-probe", Tail: []string{"site", "daily", "run"}}
+	j := daily(o, 9)
+	j.Args[0], j.Log = "/opt/a$b%c/tim", "/tmp/x.log"
+	service, timer := j.Systemd()
+	if program, at, ok := o.mineUnits(service, timer); !ok || program != j.Args[0] || at != "09:05" {
+		t.Errorf("%q %q %v", program, at, ok)
+	}
+	for _, change := range [][2]string{{"daily", "nightly"}, {"[Service]", "[Service]\nUser=x"}, {"/tim", "/other"}, {"[Service]", "[Service]\nExecStart=\"/bin/tim\" \"site\" \"daily\" \"run\""}} {
+		if _, _, ok := o.mineUnits(strings.Replace(service, change[0], change[1], 1), timer); ok {
+			t.Errorf("чужое принято: %v", change)
+		}
+	}
+}
+
+func TestParseDaily(t *testing.T) {
+	for in, ok := range map[string]bool{"09:30": true, "23:59": true, "9:30": false, "24:00": false, "09:60": false, "09:30x": false, " 09:30": false, "": false} {
+		if _, _, err := ParseDaily(in); (err == nil) != ok {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+}

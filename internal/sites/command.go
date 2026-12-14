@@ -195,6 +195,7 @@ func siteCommand() *cobra.Command {
 			return printSite(args[0], asJSON)
 		},
 	}
+	c.AddCommand(stepsCommand(), historyCommand(), dailyCommand())
 	return app.WithJSON(c)
 }
 

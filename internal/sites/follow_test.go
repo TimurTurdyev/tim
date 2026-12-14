@@ -2,6 +2,9 @@ package sites
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -62,4 +65,48 @@ func TestFollow(t *testing.T) {
 	if after, _ := history.List("shop.invalid"); len(after) != 3 {
 		t.Errorf("убранный сайт попал в журнал: %d", len(after))
 	}
+}
+
+// Кусок чужого адреса из ошибки не попадает ни в журнал, ни в уведомление.
+func TestFollowKeepsSecrets(t *testing.T) {
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	bin := t.TempDir()
+	for _, name := range []string{"osascript", "notify-send"} {
+		_ = os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/told\"\n"), 0o755)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("DISPLAY", ":0")
+	for host, site := range map[string]fakenet.Site{
+		"location.invalid": {Status: 302, Location: "https://a b/%zz?token=secret"},
+		"port.invalid":     {Status: 302, Location: "https://shop.invalid:secret/"},
+		"scheme.invalid":   {Status: 302, Location: "secret://token"},
+		"loop.invalid":     {Status: 302, Location: "https://loop.invalid/?token=secret"},
+		"cut.invalid":      {HTTP: fakenet.Cut},
+	} {
+		site.Addrs = []string{"192.0.2.17"}
+		n, err := fakenet.New(func() map[string]fakenet.Site { return map[string]fakenet.Site{host: site} }, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		webnet.Use(n)
+		ctx, stop := context.WithCancel(context.Background())
+		Follow(ctx, host, time.Millisecond, time.Now(), func(f Followed) {
+			if f.State == watch.Down {
+				stop()
+			}
+		})
+		list, err := history.List(host)
+		saved, _ := json.Marshal(list)
+		var told []byte
+		for range 200 {
+			if told, _ = os.ReadFile(filepath.Join(bin, "told")); strings.Contains(string(told), host) {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err != nil || len(list) != 1 || !strings.Contains(string(told), host) || strings.Contains(string(saved)+string(told), "secret") || strings.Contains(string(saved)+string(told), "token") {
+			t.Errorf("%s: %v\n%s\n%s", host, err, saved, told)
+		}
+	}
+	webnet.Use(webnet.Net{})
 }
