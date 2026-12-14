@@ -162,6 +162,12 @@ func (a *desk) dropGone(hosts []string) {
 			delete(a.probes, h)
 		}
 	}
+	for h, f := range a.follows {
+		if !slices.Contains(hosts, h) {
+			f.stop()
+			delete(a.follows, h)
+		}
+	}
 }
 
 func millis(t time.Time) int64 {

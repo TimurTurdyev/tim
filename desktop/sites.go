@@ -29,14 +29,15 @@ const (
 
 // site: строка списка сайтов и ее карточка.
 type site struct {
-	Name   string     `json:"name"`
-	Mail   string     `json:"mail"` // домен, чью почту показывает проверка
-	Group  int        `json:"group"`
-	Busy   bool       `json:"busy"`
-	At     int64      `json:"at"` // когда проверен, 0 - никогда
-	Checks []check    `json:"checks"`
-	Open   *opened    `json:"open,omitempty"`
-	Steps  *stepsView `json:"steps,omitempty"`
+	Name   string      `json:"name"`
+	Mail   string      `json:"mail"` // домен, чью почту показывает проверка
+	Group  int         `json:"group"`
+	Busy   bool        `json:"busy"`
+	At     int64       `json:"at"` // когда проверен, 0 - никогда
+	Checks []check     `json:"checks"`
+	Open   *opened     `json:"open,omitempty"`
+	Steps  *stepsView  `json:"steps,omitempty"`
+	Follow *followView `json:"follow,omitempty"`
 
 	turn int // какая проверка сейчас идет
 }
@@ -122,6 +123,9 @@ func judgeSite(s *site) {
 	list := []*opened{ofCheck(s)}
 	if s.Steps != nil {
 		list = append(list, s.Steps.open)
+	}
+	if s.Follow != nil {
+		list = append(list, s.Follow.open)
 	}
 	for _, o := range list {
 		if o != nil && (s.Open == nil || o.asked > s.Open.asked) {
@@ -210,6 +214,9 @@ func (a *desk) savedSite(host string) site {
 	r.Name = host
 	s := siteOf(r, at)
 	s.Steps = a.stepsOf(host)
+	a.mu.Lock()
+	s.Follow = a.followOf(host)
+	a.mu.Unlock()
 	judgeSite(&s)
 	return s
 }
@@ -227,6 +234,16 @@ func (a *desk) showSite(host string, turn int) {
 		fresh.Busy, fresh.turn = v.Sites[i].Busy && v.Sites[i].turn != turn, v.Sites[i].turn
 		v.Sites[i], v.SitesLog = fresh, logs
 	})
+}
+
+// watchSites: список, проверки и журнал меняет и tim в терминале. Перечитываются, только когда файлы другие.
+func (a *desk) watchSites() {
+	stamp := sites.Stamp()
+	if stamp == a.sitesStamp {
+		return
+	}
+	a.sitesStamp = stamp
+	_, _ = a.listSites()
 }
 
 func siteAt(v *view, host string) int {

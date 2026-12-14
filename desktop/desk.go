@@ -67,6 +67,9 @@ type desk struct {
 	probes map[string]*probe // проверки по шагам, под mu
 	turns  int
 
+	follows    map[string]*follow // наблюдения, под mu
+	sitesStamp string             // с какими файлами прочитаны сайты; только в цикле start
+
 	muted      map[string]string // скрытые беды: что именно было не так
 	mutedDirty bool
 
@@ -216,6 +219,7 @@ func (a *desk) start() {
 	go func() {
 		for {
 			a.watchLogins()
+			a.watchSites()
 			a.tickMods(a.win.IsVisible())
 			time.Sleep(modsTick)
 		}
@@ -288,6 +292,10 @@ func (a *desk) do(what string, args []string) {
 		a.loadSites(arg)
 	case "steps":
 		a.runSteps(arg)
+	case "follow":
+		a.startFollow(arg, args[1])
+	case "follow-stop":
+		a.stopFollow(arg)
 	case "steps-stop":
 		a.stopSteps(arg)
 	case "run":

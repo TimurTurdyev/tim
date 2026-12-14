@@ -1,6 +1,8 @@
 package sites
 
 import (
+	"fmt"
+	"os"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/config"
@@ -12,6 +14,17 @@ import (
 
 // Hosts: сайты из конфига, которые можно проверить снаружи.
 func Hosts(cfg *config.Config) []string { return siteHosts(cfg, nil) }
+
+// Stamp меняется вместе с конфигом, проверками и журналом: по нему видно, что показанное устарело.
+func Stamp() string {
+	out := fmt.Sprint(health.Stamp().UnixNano(), history.Stamp().UnixNano())
+	for _, path := range []string{config.Path(), stepsDir()} {
+		if st, err := os.Stat(path); err == nil {
+			out += fmt.Sprint(" ", st.ModTime().UnixNano(), st.Size())
+		}
+	}
+	return out
+}
 
 // Last: последняя проверка сайта и когда она была - без сети. Без времени и с false - сам сайт еще не проверяли,
 // но почта его домена может быть уже разобрана.
