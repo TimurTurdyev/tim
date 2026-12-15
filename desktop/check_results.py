@@ -143,7 +143,7 @@ def run(c, home):
     ended("cert shop.invalid")
     key("Escape")
     ok("опоздавший ответ не затер новый и себе ничего не приписал", wait("text('h1') === 'Сайты'") and not told() and view("v.sites.find(s => s.name === 'shop.invalid').checks.find(c => c.name === 'сертификат').level") == "ok", told())
-    ok("своя давность регистрации", "домен: проверено 2 ч назад" in js("text('aside')"), js("text('aside')"))
+    ok("своя давность регистрации", js("[...document.querySelectorAll('aside dt')].find(e => e.textContent === 'домен')?.nextElementSibling.textContent").endswith("2 ч назад"), js("text('aside')"))
 
     # 6. Возврат до ответа: строка меняется на глазах.
     js("window.tim.go('now', 'site:blog.invalid')")

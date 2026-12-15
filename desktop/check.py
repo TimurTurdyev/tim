@@ -409,12 +409,12 @@ def mail_section(home):
     ok("счетчики сошлись", view(f"v.troubles.filter(t => t.group === 0).length === {urgent - 2} && v.summary.text.split(' ').includes('{urgent - 2}')"), str(view("v.summary")) + str(urgent))
     ok("остальные проверки прежней давности", view("v.sites.find(s => s.name === 'mail.invalid').at < Date.now() - 3 * 3600e3 + 60e3") is True)
     js("window.tim.go('sites', 'mail.invalid')")
-    ok("в карточке своя давность почты", wait("text('aside').includes('почта: проверено 1 мин назад') && text('aside').includes('3 ч назад')"), js("text('aside')"))
+    ok("в карточке своя давность почты", wait("[...document.querySelectorAll('aside dt')].find(e => e.textContent === 'почта')?.nextElementSibling.textContent.includes('ок 1 мин назад') && text('aside').includes('3 ч назад')"), js("text('aside')"))
 
     answer("skip", "-", 0, unread="SPF")
     run()
     js("window.tim.go('sites', 'mail.invalid')")
-    ok("сбой после хорошего ответа не выглядит спокойным", wait("!$('aside .ok') && text('aside').includes('проверено не все')") and view("v.sites.find(s => s.name === 'mail.invalid').group === 3"), js("text('aside')"))
+    ok("сбой после хорошего ответа не выглядит спокойным", wait("!$('aside .card > .ok') && text('aside').includes('проверено не все')") and view("v.sites.find(s => s.name === 'mail.invalid').group === 3"), js("text('aside')"))
     answer("ok", "ок", 0)
     run()
 
