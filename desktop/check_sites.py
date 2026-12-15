@@ -207,7 +207,7 @@ def run(c, home):
     ok("чужой сбой назван чужим", wait("text('aside').includes('Не открывается. Перенаправляет на blog.invalid, а там 503') && !text('aside').includes('журнал - tim server') && !text('aside').includes('secret')", 15), js("text('aside')"))
     ok("причина названа один раз, действие осталось", js("text('aside').toLowerCase().split('а там 503').length") == 2 and js("text('aside .causes').includes('tim http')"), js("text('aside')"))
     ok("прошлые шаги названы прошлыми", js("text('.hops h2')") == "Ранее. Остановилось на шаге TLS", js("text('.hops h2')"))
-    ok("сводка в шапке не обрезана", js("(e => e && e.scrollWidth <= e.clientWidth && e.innerText === 'ОК 0/4')([...document.querySelectorAll('header *')].find(e => !e.children.length && e.innerText.startsWith('ОК')))"), js("text('header')"))
+    ok("сводка в шапке не обрезана", js("(e => e && e.clientWidth > 0 && e.scrollWidth <= e.clientWidth && e.innerText === 'ОК 0/4')($('header > span.grow'))"), js("text('header')"))
     ok("в истории видно, кто ответил", wait("text('aside .log:last-child').includes('503 после перенаправления на blog.invalid')"), js("text('aside .log:last-child')"))
     ok("непригодная запись не опрошена", "odd.invalid" not in net_log())
     shot("sites-elsewhere")
