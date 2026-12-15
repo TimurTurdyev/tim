@@ -109,7 +109,7 @@ func TestDailySeen(t *testing.T) {
 	if err := DailyOn("/opt/tim", "09:30", d.Code); err != nil {
 		t.Error(err)
 	}
-	if d := DailyState(); d.Other != "" || d.Sites != 1 {
+	if d := DailyState(); d.Other != "" || d.Sites != 1 || d.Stale {
 		t.Errorf("%+v", d)
 	}
 }

@@ -30,7 +30,7 @@ var (
 )
 
 // Own: ежедневное задание пользователя, которое tim ставит, меняет и убирает целиком или никак, а чужое под тем же именем
-// не трогает. Свое узнается по содержанию: программа tim и аргументы Tail.
+// не трогает. Свое узнается по содержанию: программа tim, аргументы Tail и за ними отпечаток самого задания.
 type Own struct {
 	Label, Unit string
 	Tail        []string
@@ -44,6 +44,7 @@ type Status struct {
 	At      string   `json:"at,omitempty"`      // местное время
 	Program string   `json:"program,omitempty"` // какой tim запускается
 	Foreign string   `json:"foreign,omitempty"` // почему это задание не наше
+	Stale   bool     `json:"stale,omitempty"`   // система держит не то, что в файле: At и Program не подтверждены
 
 	Env map[string]string `json:"-"` // окружение задания
 	old [][]byte          // прежние файлы, nil - файла не было
@@ -53,7 +54,7 @@ type Status struct {
 type registered struct {
 	on   bool
 	path string
-	args []string // только launchd
+	args []string
 }
 
 // Hold: замок на все ежедневные задания сайтов: два tim не поставят их одновременно.
@@ -75,7 +76,7 @@ func Standing(label, unit string) bool {
 
 // Code: отпечаток задания, чтобы под замком узнать, то ли это, что видел человек.
 func (s Status) Code() string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%v %v %q %q", s.Exists, s.Loaded, s.Foreign, s.old))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%v %v %q %q", s.Exists, s.Loaded, fmt.Sprint(s.Foreign, s.Stale), s.old))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -119,15 +120,20 @@ func (o Own) Status() (Status, error) {
 		s.Exists = true
 		s.old = append(s.old, data)
 	}
+	var job written
 	if s.Exists && s.Foreign == "" {
 		var ok bool
-		if s.Program, s.At, s.Env, ok = o.mine(s.old); !ok {
+		if job, ok = o.mine(s.old); ok {
+			s.Program, s.At, s.Env = job.program, job.at, job.env
+		} else {
 			s.Foreign = paths.Show(s.Files[0]) + " поставил не tim или его правили руками"
 		}
 	}
 	reg, err := o.registered()
 	if s.Loaded = reg.on; reg.on && s.Foreign == "" {
-		s.Foreign = o.stranger(reg, s)
+		if s.Foreign = o.stranger(reg, s); s.Foreign == "" {
+			s.Stale = reg.args[len(o.Tail)+1] != job.stamp
+		}
 	}
 	return s, err
 }
@@ -139,7 +145,7 @@ func (o Own) stranger(reg registered, s Status) string {
 		return "система запускает под этим именем другой файл: " + paths.Show(reg.path)
 	case !s.Exists:
 		return "система помнит задание " + o.Label + ", а его файла нет, и чье оно, не узнать"
-	case reg.path == "", runtime.GOOS == "darwin" && !slices.Equal(reg.args, append([]string{s.Program}, o.Tail...)):
+	case reg.path == "", len(reg.args) != len(o.Tail)+2, !slices.Equal(reg.args[:len(o.Tail)+1], append([]string{s.Program}, o.Tail...)), !oneStamp.MatchString(reg.args[len(o.Tail)+1]):
 		return "система запускает под этим именем не то, что записано в " + paths.Show(s.Files[0])
 	}
 	return ""
@@ -281,11 +287,15 @@ func (o Own) write(data [][]byte) error {
 	return nil
 }
 
-func (o Own) render(job Job) [][]byte {
+// render: файлы задания. Последним аргументом идет отпечаток всего остального, время и окружение в него входят.
+func (o Own) render(job Job) [][]byte { return job.files(stampOf(job.files(noStamp))) }
+
+func (j Job) files(stamp string) [][]byte {
+	j.Args = append(slices.Clone(j.Args), stamp)
 	if runtime.GOOS == "darwin" {
-		return [][]byte{[]byte(job.Plist())}
+		return [][]byte{[]byte(j.Plist())}
 	}
-	service, timer := job.Systemd()
+	service, timer := j.Systemd()
 	return [][]byte{[]byte(service), []byte(timer)}
 }
 
@@ -315,7 +325,14 @@ func (o Own) registered() (registered, error) {
 			reg.path = v
 		}
 	}
-	return reg, nil
+	if !reg.on {
+		return reg, nil
+	}
+	out, err = runner.Output("systemctl", "--user", "show", o.Unit+".service", "-p", "ExecStart")
+	if m := unitArgs.FindStringSubmatch(out); m != nil {
+		reg.args = splitArgs(m[1], len(o.Tail)+1)
+	}
+	return reg, err
 }
 
 // readPrint: путь и аргументы из launchctl print, аргументы - по одному в строке.

@@ -54,6 +54,9 @@ func check(env *app.Env, args []string, o checkOptions) error {
 		return env.Open(SitesScreen(env))
 	}
 	hosts := siteHosts(env.Cfg, args)
+	if len(args) == 0 {
+		tellOdd(env.Cfg)
+	}
 	var aliases []string
 	var blind error // список отключенных входов не читается, серверы не проверены
 	if o.servers {
@@ -106,12 +109,12 @@ func check(env *app.Env, args []string, o checkOptions) error {
 
 // siteHosts: сайты обхода - аргументы как есть или список из конфига; локальные имена не проверяются.
 func siteHosts(cfg *config.Config, args []string) []string {
-	list := args
-	if len(list) == 0 {
-		list = cfg.SiteList()
+	if len(args) == 0 {
+		hosts, _ := readList(cfg)
+		return hosts
 	}
 	var out []string
-	for _, a := range list {
+	for _, a := range args {
 		host, _ := netinfo.HostPort(a, "")
 		if host != "" && !localHost(host) && !slices.Contains(out, host) {
 			out = append(out, host)

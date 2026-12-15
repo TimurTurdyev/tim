@@ -60,7 +60,12 @@ func (p Place) ReadOrNone() (File, error) {
 	if _, err := os.Lstat(p.Path); !errors.Is(err, os.ErrNotExist) {
 		return f, errors.New(p.Name + " - ссылка на файл, которого нет")
 	}
-	return File{place: p, absent: true}, nil
+	f = File{place: p, absent: true}
+	var dir unix.Stat_t
+	if unix.Lstat(filepath.Dir(p.Path), &dir) == nil && dir.Mode&unix.S_IFMT == unix.S_IFLNK {
+		f.Hand = filepath.Dir(p.Name) + " - ссылка на другую папку"
+	}
+	return f, nil
 }
 
 func (p Place) snapshot(in *os.File) (File, error) {

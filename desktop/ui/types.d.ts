@@ -27,7 +27,7 @@ export interface Site { name: string; mail: string; group: number; busy: boolean
 export interface Follow { every: number; started: number; asked?: number; text?: string; state?: "up" | "down"; held?: number; count: number }
 export interface SitePlan { file: string; diff: { line: number; sign: string; text: string }[]; code: string; notes?: string[]; host?: string }
 export interface SiteAnswer { plan?: SitePlan; done?: { backup: string; restore: string }; note?: string; error?: string; changed?: boolean }
-export interface Daily { on: boolean; exists: boolean; loaded: boolean; at?: string; program?: string; sites: number; names: string[] | null; file: string; config: string; code: string; other?: string; foreign?: string; conflict?: string; error?: string; files: string[] }
+export interface Daily { on: boolean; stale?: boolean; odd?: number; exists: boolean; loaded: boolean; at?: string; program?: string; sites: number; names: string[] | null; file: string; config: string; code: string; other?: string; foreign?: string; conflict?: string; error?: string; files: string[] }
 export interface SiteEvent { kind: "check" | "steps" | "watch"; from: "app" | "cli" | "daily"; asked: string; at: string; items: { name: string; level: Level; text: string }[]; changes?: string[] }
 export interface Trouble {
   id: string; group: number; level: Level; from: "mac" | "ports" | "sites" | "domain" | "servers" | "mod"; ref?: string;
@@ -60,7 +60,7 @@ export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "cal
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
   servers: Server[] | null; serversKnown: boolean; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;
-  sites: Site[] | null; sitesKnown: boolean; sitesError: string; sitesLog: number; daily?: Daily; troubles: Trouble[] | null; summary: Summary;
+  sites: Site[] | null; sitesKnown: boolean; sitesError: string; sitesOdd?: { item: string; host: string; why: string }[]; sitesLog: number; daily?: Daily; troubles: Trouble[] | null; summary: Summary;
   runs: Run[] | null; commands: Command[] | null;
   disk: Disk;
   machine: { at: number; disk: number; diskFree: number; memFree: number };

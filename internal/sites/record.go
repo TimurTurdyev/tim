@@ -37,6 +37,12 @@ func keepRow(row health.Row, from string, since time.Time) error {
 	e := history.Event{Kind: history.Check, From: from, Asked: row.Get("сайт").At, At: at}
 	for _, c := range row.Checks {
 		it := history.Item{Name: c.Name, Level: c.Level, Text: c.Text}
+		if c.By != "" {
+			it.Text += " после перенаправления на " + c.By
+		}
+		if !c.At.IsZero() && c.At.Before(e.Asked.Add(-time.Minute)) {
+			it.Got = &c.At
+		}
 		if c.Unread != "" {
 			it.Text += ", DNS ответил не на все"
 		}

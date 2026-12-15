@@ -121,8 +121,9 @@ func TestRegAnswers(t *testing.T) {
 	if levelOf("example.com", "домен") != level.OK {
 		t.Error("опоздавшая обычная проверка затерла свежую регистрацию")
 	}
-	if c := health.DomainReg("example.com"); c.At.IsZero() {
-		t.Error("у обычной проверки регистрации нет времени вопроса")
+	_ = cache.StoreAt(path, d, 0o644, time.Now().Add(-12*time.Hour))
+	if c := health.DomainReg("example.com"); time.Since(c.At) < 11*time.Hour {
+		t.Errorf("вчерашний ответ реестра выдан за свежий: %v", c.At)
 	}
 }
 

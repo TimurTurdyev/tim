@@ -114,7 +114,7 @@ func dailyCommand() *cobra.Command {
 	}, &cobra.Command{
 		Use:    "run",
 		Short:  "Проверить сейчас, как по расписанию",
-		Args:   cobra.NoArgs,
+		Args:   cobra.MaximumNArgs(1), // отпечаток задания, сама проверка его не читает
 		Hidden: true,
 		// Нечитаемый конфиг здесь повод для уведомления, а не для тихого выхода еще до команды.
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error { return nil },
@@ -127,6 +127,13 @@ func printSteps(arg string, asJSON bool) error {
 	host, err := CleanSite(arg)
 	if err != nil {
 		return ui.Errorf("%v", err)
+	}
+	if runner.DryRun && asJSON {
+		return ui.Errorf("с --dry-run проверки нет, и показать в JSON нечего")
+	}
+	if runner.DryRun {
+		runner.Note("проверить https://" + host + "/ по шагам: DNS, маршрут, соединение, TLS, HTTP; итог сайта из списка записать в историю")
+		return nil
 	}
 	since := time.Now()
 	cfg, err := config.Load()
@@ -202,7 +209,7 @@ func printHistory(arg string, asJSON bool) error {
 		var items []string
 		for _, it := range e.Items {
 			if it.Level != level.Skip {
-				items = append(items, strings.TrimPrefix(it.Name+" ", kindNames[e.Kind]+" ")+paint(it.Level, it.Text))
+				items = append(items, strings.TrimPrefix(it.Name+" ", kindNames[e.Kind]+" ")+paint(it.Level, it.Text)+got(it))
 			}
 		}
 		ui.Println(ui.Dim(e.Asked.Local().Format("2006-01-02 15:04")+"  ") + ui.Pad(kindNames[e.Kind], 12) + ui.Dim(ui.Pad(fromNames[e.From], 12)) + strings.Join(items, ", "))
@@ -211,4 +218,11 @@ func printHistory(arg string, asJSON bool) error {
 		}
 	}
 	return nil
+}
+
+func got(it history.Item) string {
+	if it.Got == nil {
+		return ""
+	}
+	return ui.Dim(" (ответ от " + it.Got.Local().Format("2006-01-02 15:04") + ")")
 }

@@ -45,6 +45,8 @@ type Item struct {
 	Name  string       `json:"name"`
 	Level report.Level `json:"level"`
 	Text  string       `json:"text"`
+	// Got: когда получен ответ, если не в эту проверку: реестр доменов спрашивают раз в сутки.
+	Got *time.Time `json:"got,omitempty"`
 }
 
 // Event: одна проверка. Asked - когда спросили, At - когда ответ был готов, Saved - когда записан.

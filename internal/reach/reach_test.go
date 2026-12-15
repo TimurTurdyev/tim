@@ -13,6 +13,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/inspect"
+	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/webnet"
 	"github.com/TimurTurdyev/tim/internal/webnet/fakenet"
 	"github.com/TimurTurdyev/tim/report"
@@ -174,7 +175,44 @@ func TestCertWords(t *testing.T) {
 	if _, err := inspect.Cert("slow.invalid", "443"); !inspect.TimedOut(err) {
 		t.Errorf("не похоже на таймаут: %v", err)
 	}
-	if c := health.Cert("old.invalid"); !strings.Contains(c.Text, "истёк") {
+	if c := health.Cert("old.invalid"); c.Level != level.Bad || c.Text == "не получен" {
+		t.Errorf("%+v", c)
+	}
+}
+
+// Ответ после перенаправления принадлежит тому, кто его дал. Путь и параметры в нем не называются.
+func TestAnsweredElsewhere(t *testing.T) {
+	to := func(where string) fakenet.Site {
+		return fakenet.Site{Addrs: []string{v4}, Status: 302, Location: where}
+	}
+	network(t, nil, map[string]fakenet.Site{
+		"b.invalid": {Addrs: []string{v4}, Status: 503}, "ok.invalid": {Addrs: []string{v4}}, "down.invalid": {Addrs: []string{v4}, TCP: fakenet.Refused},
+		"a.invalid": to("https://b.invalid/in?key=secret"), "fine.invalid": to("https://ok.invalid/"), "gone.invalid": to("https://down.invalid/?key=secret"), "self.invalid": to("https://self.invalid/in?key=secret"),
+	})
+	for host, want := range map[string]struct {
+		by    string
+		level report.Level
+	}{
+		"a.invalid": {"b.invalid", report.Bad}, "b.invalid": {"", report.Bad}, "fine.invalid": {"", report.OK}, "gone.invalid": {"down.invalid", report.Bad},
+	} {
+		c := health.Site("https://" + host)
+		if c.By != want.by || c.Level != want.level || strings.Contains(c.Detail+c.Fix, "secret") || want.by != "" && (!strings.Contains(c.Detail, want.by) || strings.Contains(c.Fix, "журнал")) {
+			t.Errorf("%s: %+v", host, c)
+		}
+	}
+}
+
+// Сайт отправил на свою же страницу: сервер свой, но ответила не главная, и ее адрес не называется.
+func TestAnsweredByOwnPage(t *testing.T) {
+	for final, want := range map[string]string{
+		"https://a.invalid": "", "https://a.invalid/": "", "https://A.invalid/in?key=secret": "другую страницу", "http://a.invalid/": "по http", "https://a.invalid:8443/": "a.invalid:8443",
+	} {
+		c := health.SiteOf("https://a.invalid", &inspect.Page{Final: final, Status: 503}, nil)
+		if (want == "") != (c.By == "") || !strings.Contains(c.By, want) || c.Level != report.Bad || strings.Contains(c.Detail+c.Fix+c.By, "secret") {
+			t.Errorf("%s: %+v", final, c)
+		}
+	}
+	if c := health.SiteOf("https://a.invalid", &inspect.Page{Final: "https://b.invalid/", Status: 200}, nil); c.Level != report.OK || c.By != "" {
 		t.Errorf("%+v", c)
 	}
 }

@@ -229,7 +229,7 @@ function drawList() {
   put($("header"), `${backLink()}${at === "now" ? views.summary(data) : `<h1>${title}</h1><span class="grow dim cut">${s.note}</span>`}<input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
   if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : at === "disk" ? "measuring" : at === "logins" ? "login" : "server"}`;
   put(cols, s.cols ?? "");
-  if (at === "sites" && scroll) sites.drawRows(scroll, sites.found(data, filter.toLowerCase()), chosen.sites, filter ? "Ничего не нашлось" : s.empty, !filter && data.sitesKnown && !data.sitesError);
+  if (at === "sites" && scroll) sites.drawRows(scroll, sites.found(data, filter.toLowerCase()), chosen.sites, filter ? "Ничего не нашлось" : s.empty, !filter && data.sitesKnown && !data.sitesError, filter ? [] : data.sitesOdd ?? []);
   else put(scroll, groups().map((g) => `<div class="head">${g.title}<i>${(g.count ?? g.ids.length) || ""}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
   const aside = $("aside"), card = `${at} ${chosen[at]}`;
   const one = data.sites?.find((x) => x.name === chosen.sites);

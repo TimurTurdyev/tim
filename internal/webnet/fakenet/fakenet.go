@@ -128,7 +128,8 @@ func (f *fake) dial(ctx context.Context, network, address string) (net.Conn, err
 		at := name
 		switch {
 		case host == name && len(s.Addrs) > 0:
-			at = s.Addrs[0]
+			// Как настоящий набор по имени: молчащий адрес уступает следующему.
+			at = s.Addrs[max(0, slices.IndexFunc(s.Addrs, func(a string) bool { return !slices.Contains(s.Dead, a) }))]
 		case !slices.Contains(s.Addrs, name):
 			continue
 		}

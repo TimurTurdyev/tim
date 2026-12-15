@@ -1,7 +1,10 @@
 package health
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +21,9 @@ const (
 	DomainWarnDays = 30
 	DomainBadDays  = 10
 )
+
+// ownPage: сайт отправил на свою же страницу. Какую, не говорим: в пути бывают ключи.
+const ownPage = "другую страницу этого же сайта"
 
 // SiteCheck переводит ответ сайта в уровень. Ошибка запроса хуже любого кода.
 func SiteCheck(status int, err error) Check {
@@ -68,10 +74,13 @@ func Site(url string) Check {
 }
 
 // SiteOf: то же по уже полученному ответу.
-func SiteOf(url string, page *inspect.Page, err error) Check {
+func SiteOf(site string, page *inspect.Page, err error) Check {
+	if by := answeredBy(site, page, err); by != "" {
+		return elsewhere(site, by, page, err)
+	}
 	if err != nil {
 		c := SiteCheck(0, err)
-		c.Fix = "на каком шаге рвется - DNS, соединение, TLS: tim site steps " + strings.TrimPrefix(url, "https://")
+		c.Fix = "на каком шаге рвется - DNS, соединение, TLS: tim site steps " + strings.TrimPrefix(site, "https://")
 		return c
 	}
 	c := SiteCheck(page.Status, nil)
@@ -79,8 +88,51 @@ func SiteOf(url string, page *inspect.Page, err error) Check {
 	case page.Status >= 500:
 		c.Fix = "ошибка на сервере сайта: журнал - tim server <алиас> --run errors"
 	case page.Status >= 400:
-		c.Fix = "куда ведёт и что отвечает: tim http " + url + " -L"
+		c.Fix = "куда ведёт и что отвечает: tim http " + site + " -L"
 	}
+	return c
+}
+
+// answeredBy: другой адрес, на котором закончилось перенаправление. Путь и параметры не называются: в них бывают ключи.
+func answeredBy(from string, page *inspect.Page, err error) string {
+	last := ""
+	var failed *url.Error
+	switch {
+	case page != nil:
+		last = page.Final
+	case errors.As(err, &failed):
+		last = failed.URL
+	}
+	a, err1 := url.Parse(from)
+	b, err2 := url.Parse(last)
+	if err1 != nil || err2 != nil || b.Host == "" || a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host) && cmp.Or(a.Path, "/") == cmp.Or(b.Path, "/") && a.RawQuery == b.RawQuery {
+		return ""
+	}
+	if a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host) {
+		return ownPage
+	}
+	if strings.EqualFold(a.Host, b.Host) {
+		return b.Host + " по " + b.Scheme
+	}
+	return b.Host
+}
+
+// elsewhere: беда не у сайта, а там, куда он отправляет. Уровень прежний - человек сайта так и не увидит.
+func elsewhere(site, by string, page *inspect.Page, err error) Check {
+	c := Check{}
+	if err != nil {
+		c = SiteCheck(0, err)
+		c.Detail = "перенаправляет на " + by + ", а там нет ответа"
+	} else if c = SiteCheck(page.Status, nil); c.Level == level.OK {
+		return c
+	} else {
+		c.Detail = fmt.Sprintf("перенаправляет на %s, а там %d", by, page.Status)
+	}
+	if by == ownPage && err == nil && page.Status >= 500 {
+		c.By, c.Fix = by, "ошибка на сервере сайта: журнал - tim server <алиас> --run errors"
+		return c
+	}
+	c.By, c.Fix = by, "куда ведет сайт: tim http "+site+" -L"
 	return c
 }
 
@@ -169,6 +221,9 @@ func DomainReg(domain string) Check {
 	at := time.Now()
 	c := RegOf(Registration(domain))
 	c.At = at
+	if c.Level != level.Skip {
+		c.At = RegistrationAt(domain) // ответ мог быть вчерашним
+	}
 	return c
 }
 

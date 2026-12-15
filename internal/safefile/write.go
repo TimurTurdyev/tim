@@ -22,7 +22,8 @@ var plainPath = regexp.MustCompile(`^[A-Za-z0-9~/._-]+$`)
 // BeforeSwap: место, где проверка подменяет файл под рукой.
 var BeforeSwap = func() {}
 
-// Done: где копия прежнего файла и команда, которая ее вернет.
+// Done: где копия прежнего файла и команда, которая ее вернет. Пусто, если запись не состоялась: возвращать нечего, а
+// команда затерла бы чужую правку.
 type Done struct {
 	Backup  string `json:"backup"`
 	Restore string `json:"restore"`
@@ -56,7 +57,10 @@ func (p Place) Apply(code string, again func() (Change, error)) (Done, error) {
 		return Done{}, err
 	}
 	if c.Old.absent {
-		return Done{Restore: "rm " + short(p.Path)}, p.create(c.Next)
+		if err := p.create(c.Next); err != nil {
+			return Done{}, err
+		}
+		return Done{Restore: "rm " + short(p.Path)}, nil
 	}
 	dir, err := openStore(p.Store)
 	if err != nil {
@@ -67,8 +71,10 @@ func (p Place) Apply(code string, again func() (Change, error)) (Done, error) {
 	if err != nil {
 		return Done{}, fmt.Errorf("копия не записалась, файл не тронут: %w", err)
 	}
-	done := Done{Backup: copied, Restore: "cp " + short(copied) + " " + short(p.Path)}
-	return done, c.write()
+	if err := c.write(); err != nil {
+		return Done{}, err
+	}
+	return Done{Backup: copied, Restore: "cp " + short(copied) + " " + short(p.Path)}, nil
 }
 
 // short: путь для терминала через ~, если его не надо брать в кавычки.
@@ -179,18 +185,26 @@ func (p Place) at(dir int, name string) (File, error) {
 
 // create: файла не было. Появился, пока показывали разницу - он чужой, его не трогаем.
 func (p Place) create(data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(p.Path), "."+filepath.Base(p.Path)+"-tim-")
+	dir, err := unix.Open(filepath.Dir(p.Path), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	if err := fill(tmp, data); err != nil {
+	defer func() { _ = unix.Close(dir) }()
+	base := filepath.Base(p.Path)
+	tmp := "." + base + "-tim-" + rand.Text()[:10]
+	out, err := unix.Openat(dir, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
 		return err
 	}
-	if err := os.Link(tmp.Name(), p.Path); errors.Is(err, os.ErrExist) {
+	defer func() { _ = unix.Unlinkat(dir, tmp, 0) }()
+	if err := fill(os.NewFile(uintptr(out), tmp), data); err != nil {
+		return err
+	}
+	if err := unix.Linkat(dir, tmp, dir, base, 0); errors.Is(err, os.ErrExist) {
 		return ErrChanged
 	} else if err != nil {
 		return err
 	}
+	_ = unix.Fsync(dir)
 	return nil
 }

@@ -46,7 +46,8 @@ type view struct {
 	Sites        []site       `json:"sites"`
 	SitesKnown   bool         `json:"sitesKnown"` // список из конфига прочитан
 	SitesError   string       `json:"sitesError"`
-	SitesLog     int64        `json:"sitesLog"` // когда менялся журнал проверок
+	SitesOdd     []sites.Odd  `json:"sitesOdd,omitempty"` // записи списка, которые не проверяются
+	SitesLog     int64        `json:"sitesLog"`           // когда менялся журнал проверок
 	Daily        *sites.Daily `json:"daily,omitempty"`
 	Machine      mac          `json:"machine"`
 	Troubles     []trouble    `json:"troubles"`

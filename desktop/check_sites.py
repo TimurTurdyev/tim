@@ -1,5 +1,5 @@
 """Сайты: список, карточка и проверка по шагам на подставной сети. Имена и адреса вымышлены."""
-import datetime, json, os, subprocess, time
+import datetime, hashlib, json, os, re, subprocess, time
 
 
 def run(c, home):
@@ -157,8 +157,19 @@ def run(c, home):
     ok("по устаревшему экрану не выключает", wait("text('.site-box [role=alert]').includes('изменились')") and plist.exists() and loaded.exists(), js("text('.site-box')"))
     config.write_text(text)
     mine = plist.read_text()
-    plist.write_text(mine.replace(str(config), "/tmp/other.toml"))
-    loaded.with_name("copy").write_text(plist.read_text())
+    plist.write_text(mine.replace("<integer>8</integer>", "<integer>11</integer>"))
+    click("[data-close]")
+    click("header [data-site=daily]")
+    ok("правленное руками не трогает", wait("text('.site-box').includes('правили руками') && !$('#daily-off') && $('#daily-on').disabled"), js("text('.site-box')"))
+    stamp = re.search(r"<string>([0-9a-f]{16})</string>\n\t</array>", mine)[1]
+    blank = mine.replace(str(config), "/tmp/other.toml").replace(stamp, "0" * 16)
+    other = blank.replace("0" * 16, hashlib.sha256(blank.encode()).hexdigest()[:16])
+    plist.write_text(other)
+    click("[data-close]")
+    click("header [data-site=daily]")
+    ok("расхождение с системой названо", wait("text('.site-box').includes('Система держит не то задание') && !$('#daily-off').disabled"), js("text('.site-box')"))
+    shot("sites-daily-stale")
+    loaded.with_name("copy").write_text(other)
     click("[data-close]")
     click("header [data-site=daily]")
     ok("задание другого конфига названо", wait("text('.site-box').includes('/tmp/other.toml') && text('#daily-on') === 'Перевести сюда' && !$('#daily-on').disabled"), js("text('.site-box')"))
@@ -182,6 +193,28 @@ def run(c, home):
     click("[data-row*='blog.invalid']")
     click("aside [data-go=sites]")
     ok("из Сейчас к шагам", wait("text('aside h1') === 'blog.invalid' && !!$('aside [data-act=steps]')"), js("text('aside')"))
+
+    ok("при 404 не сказано, что замечаний нет", "Замечаний нет" not in js("text('aside')"), js("text('aside')"))
+
+    # Перенаправление на чужой сбой: он назван чужим. Непригодная запись списка не проверяется и правится из окна.
+    text = config.read_text()
+    config.write_text(text.replace('"new.invalid"', '"new.invalid", "https://odd.invalid:8443/in?key=secret"'))
+    ok("непригодная запись названа", wait("text('.odd').includes('odd.invalid') && text('.odd').includes('порту 443') && !text('.odd').includes('secret')"), js("text('.scroll')"))
+    network(shop={"status": 302, "location": "https://blog.invalid/in?key=secret"}, blog={"status": 503})
+    click("[data-row='shop.invalid']")
+    quiet = net_log()
+    click("aside [data-act=sites]")
+    ok("чужой сбой назван чужим", wait("text('aside').includes('Не открывается. Перенаправляет на blog.invalid, а там 503') && !text('aside').includes('журнал - tim server') && !text('aside').includes('secret')", 15), js("text('aside')"))
+    ok("в истории видно, кто ответил", wait("text('aside .log:last-child').includes('503 после перенаправления на blog.invalid')"), js("text('aside .log:last-child')"))
+    ok("непригодная запись не опрошена", "odd.invalid" not in net_log())
+    shot("sites-elsewhere")
+    click(".odd [data-site=edit]")
+    ok("запись исправляется", wait("$('#site-name')?.value === 'odd.invalid' && !$('#site-yes').disabled"), js("text('.site-box')"))
+    shot("sites-odd")
+    click("#site-yes")
+    ok("после правки запись проверяется", wait("!$('.odd') && !!$('[data-row=\"odd.invalid\"]')") and '"odd.invalid"' in config.read_text() and "8443" not in config.read_text(), js("text('.box')"))
+    click("[data-close]")
+    click("[data-row='blog.invalid']")
 
     # Клавиши и возврат, широкое окно, пустой и нечитаемый список.
     js("(document.querySelector('[data-row=\"blog.invalid\"]').focus(), 1)")

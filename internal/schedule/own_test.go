@@ -41,7 +41,7 @@ func launchd(t *testing.T) (dir string, o Own) {
 }
 
 func daily(o Own, hour int) Job {
-	return Job{Label: o.Label, Args: append([]string{"/opt/a b/tim"}, o.Tail...), Hour: hour, Minute: 5, Env: map[string]string{"TIM_CONFIG": "/x&y"}}
+	return Job{Label: o.Label, Args: append([]string{"/opt/a b/0000000000000000/tim"}, o.Tail...), Hour: hour, Minute: 5, Env: map[string]string{"TIM_CONFIG": "/x&y"}}
 }
 
 // Сбой на любом шаге оставляет прежнее задание, а удавшаяся правка видна и в файле, и в системе.
@@ -89,7 +89,7 @@ func TestOwnAllOrNothing(t *testing.T) {
 			if err != nil || s.Foreign != "" || s.At != c.at || s.Exists != (c.at != "") || s.Loaded != (c.at != "") {
 				t.Errorf("%+v %v", s, err)
 			}
-			if c.at != "" && s.Program != "/opt/a b/tim" {
+			if c.at != "" && s.Program != "/opt/a b/0000000000000000/tim" {
 				t.Errorf("программа %q", s.Program)
 			}
 		})
@@ -101,12 +101,14 @@ func TestOwnForeign(t *testing.T) {
 	dir, o := launchd(t)
 	path := PlistPath(o.Label, false)
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	ours := daily(o, 9).Plist()
+	ours := string(o.render(daily(o, 9))[0])
 	for name, text := range map[string]string{
-		"другая программа": strings.Replace(ours, "/opt/a b/tim", "/opt/other", 1),
+		"другая программа": strings.Replace(ours, "0/tim", "0/other", 1),
 		"другие аргументы": strings.Replace(ours, "daily", "nightly", 1),
 		"лишний ключ":      strings.Replace(ours, "<key>Label</key>", "<key>RunAtLoad</key>\n<true/>\n<key>Label</key>", 1),
 		"по дням недели":   strings.Replace(ours, "<key>Hour</key>", "<key>Weekday</key><integer>1</integer><key>Hour</key>", 1),
+		"другое время":     strings.Replace(ours, "<integer>9</integer>", "<integer>11</integer>", 1),
+		"другой конфиг":    strings.Replace(ours, "/x&amp;y", "/z", 1),
 		"не plist":         "мое",
 	} {
 		_ = os.WriteFile(path, []byte(text), 0o600)
@@ -121,7 +123,8 @@ func TestOwnForeign(t *testing.T) {
 		"другой файл":       {ours, "/other.plist", ours},
 		"файла нет":         {"", path, ours},
 		"путь не назван":    {ours, "", ours},
-		"запускает другое":  {ours, path, strings.Replace(ours, "/opt/a b/tim", "/opt/other", 1)},
+		"другой tim":        {ours, path, strings.Replace(ours, "/opt/a b", "/opt/other", 1)},
+		"запускает другое":  {ours, path, strings.Replace(ours, "0/tim", "0/other", 1)},
 		"аргументы не ясны": {ours, path, ""},
 	} {
 		_ = os.Remove(path)
@@ -170,11 +173,17 @@ func TestMineUnits(t *testing.T) {
 	j := daily(o, 9)
 	j.Args[0], j.Log = "/opt/a$b%c/tim", "/tmp/x.log"
 	service, timer := j.Systemd()
-	if program, at, env, ok := o.mineUnits(service, timer); !ok || program != j.Args[0] || at != "09:05" || env["TIM_CONFIG"] != "/x&y" {
-		t.Errorf("%q %q %v", program, at, ok)
+	service = strings.Replace(service, `"run"`, `"run" "`+noStamp+`"`, 1)
+	mark := stampOf([][]byte{[]byte(service), []byte(timer)})
+	service = strings.Replace(service, noStamp, mark, 1)
+	if w, ok := o.mineUnits(service, timer); !ok || w.program != j.Args[0] || w.at != "09:05" || w.env["TIM_CONFIG"] != "/x&y" || w.stamp != mark {
+		t.Errorf("%+v %v", w, ok)
+	}
+	if got := splitArgs("/opt/a b/tim site daily run "+mark, 4); len(got) != 5 || got[0] != "/opt/a b/tim" || got[4] != mark {
+		t.Errorf("%q", got)
 	}
 	for _, change := range [][2]string{{"daily", "nightly"}, {"[Service]", "[Service]\nUser=x"}, {"/tim", "/other"}, {"[Service]", "[Service]\nExecStart=\"/bin/tim\" \"site\" \"daily\" \"run\""}} {
-		if _, _, _, ok := o.mineUnits(strings.Replace(service, change[0], change[1], 1), timer); ok {
+		if _, ok := o.mineUnits(strings.Replace(service, change[0], change[1], 1), timer); ok {
 			t.Errorf("чужое принято: %v", change)
 		}
 	}
@@ -188,5 +197,28 @@ func TestParseDaily(t *testing.T) {
 		if _, _, err := ParseDaily(in); (err == nil) != ok {
 			t.Errorf("%q: %v", in, err)
 		}
+	}
+}
+
+// Файл уже новый, а система держит прежнее: время не подтверждено, но свое задание можно поставить заново и убрать.
+func TestOwnStale(t *testing.T) {
+	_, o := launchd(t)
+	if err := o.Set(daily(o, 9), nil); err != nil {
+		t.Fatal(err)
+	}
+	path := PlistPath(o.Label, false)
+	_ = os.WriteFile(path, o.render(daily(o, 11))[0], 0o600)
+	if s, err := o.Status(); err != nil || !s.Stale || s.Foreign != "" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if err := o.Set(daily(o, 12), nil); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := o.Status(); err != nil || s.Stale || s.At != "12:05" {
+		t.Errorf("%+v %v", s, err)
+	}
+	_ = os.WriteFile(path, o.render(daily(o, 11))[0], 0o600)
+	if err := o.Drop(nil); err != nil {
+		t.Error(err)
 	}
 }

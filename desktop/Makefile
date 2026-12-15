@@ -53,6 +53,7 @@ check: types
 	go test ./...
 	go build -tags mcp -o build/tim-desktop-check .
 	python3 check.py
+	python3 check.py --sites
 
 types:
 	$(TSC) -p ui/jsconfig.json

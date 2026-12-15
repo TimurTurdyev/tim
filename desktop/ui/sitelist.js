@@ -42,7 +42,8 @@ export function open(kind, name, data, host) {
 function list(name, data, host) {
   const box = frame(host, name ? "Изменить сайт" : "Добавить сайт");
   if (!box) return;
-  let value = name, drop = false, busy = false, note = "", turn = 0;
+  const odd = data.sitesOdd?.find((o) => o.item === name), label = odd?.host ?? name;
+  let value = label, drop = false, busy = false, note = "", turn = 0;
   /** @type {SitePlan | null} */
   let plan = null;
   /** @type {Record<string, string>} */
@@ -81,7 +82,7 @@ function list(name, data, host) {
     if (got.done) {
       if (fresh) host.pick(fresh);
       if (!box.isConnected) return;
-      const title = drop ? `${name} убран из списка` : name ? `${name} заменен на ${fresh}` : `${fresh} добавлен`;
+      const title = drop ? `${label} убран из списка` : odd ? `Запись исправлена: ${fresh}` : name ? `${name} заменен на ${fresh}` : `${fresh} добавлен`;
       return host.result(title, `${got.error ? `${got.error}\n\n` : ""}${got.done.backup ? "Прежний файл скопирован. " : ""}Команда ниже ${got.note}.\n\n${got.done.restore}\n\nЕсли файл открыт в редакторе, перечитай его там: иначе он вернет старое.`, got.done.restore);
     }
     if (!box.isConnected) return;
@@ -91,7 +92,7 @@ function list(name, data, host) {
     draw();
   };
   const draw = () => render([
-    h("h1", { key: "title", class: "wrap" }, drop ? `Убрать ${name} из списка?` : name ? `Изменить ${name}` : "Добавить сайт"),
+    h("h1", { key: "title", class: "wrap" }, drop ? `Убрать ${label} из списка?` : odd ? `Исправить запись ${label}` : name ? `Изменить ${name}` : "Добавить сайт"),
     drop ? h("div", { key: "about", class: "text" }, "Сам сайт не меняется, tim просто перестает его проверять. Прошлая история останется на диске.")
       : h("div", { key: "field", class: "fields" }, h("label", { for: "site-name" }, "Имя сайта"), h("input", { id: "site-name", value, placeholder: "example.com", spellcheck: false, autocomplete: "off", autocapitalize: "off", disabled: busy,
         onInput: (/** @type {Event} */ e) => { if (e.currentTarget instanceof HTMLInputElement) { value = e.currentTarget.value; ask(); } },
@@ -129,7 +130,7 @@ function daily(data, host) {
   const box = frame(host, "Ежедневная проверка");
   if (!box) return;
   let d = data.daily, at = d?.at || "09:30", busy = true, note = "", said = "";
-  const scope = () => { const names = d?.names ?? []; return names.length ? `${count(names.length, "сайт", "сайта", "сайтов")}: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` и еще ${names.length - 4}` : ""}` : "пока ничего, список пуст"; };
+  const scope = () => { const names = d?.names ?? []; return names.length ? `${count(names.length, "сайт", "сайта", "сайтов")}: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` и еще ${names.length - 4}` : ""}` : "пока ничего, список пуст"; }, skipped = () => d?.odd ? ` Еще ${count(d.odd, "запись", "записи", "записей")} списка tim не проверяет, их надо поправить.` : "";
   /** @param {string} what @param {string} text */
   const send = async (what, text) => {
     busy = true;
@@ -144,7 +145,7 @@ function daily(data, host) {
     if (!what && d?.at) at = d.at;
     draw();
   };
-  const state = () => !d ? "Узнаю, что стоит сейчас..." : d.error ? d.error : d.foreign ? "Под этим именем стоит чужое задание" : d.on ? `Включена, каждый день в ${d.at}${d.other ? ", но не по этому списку" : ""}` : d.conflict ? "Включить нельзя" : d.exists ? "Файл задания есть, но система его не запускает" : "Выключена";
+  const state = () => !d ? "Узнаю, что стоит сейчас..." : d.error ? d.error : d.foreign ? "Под этим именем стоит чужое задание" : d.on ? `Включена, каждый день в ${d.at}${d.other ? ", но не по этому списку" : ""}` : d.conflict ? "Включить нельзя" : d.stale ? "Система держит не то задание, что в файле. Время и список не подтвердить: включи заново или выключи" : d.exists ? "Файл задания есть, но система его не запускает" : "Выключена";
   const draw = () => {
     const stuck = !!d?.conflict || !!d?.error, there = !!d?.exists && !d.foreign && !d.error;
     render([
@@ -152,8 +153,8 @@ function daily(data, host) {
       h("div", { key: "state", class: d?.on && !stuck && !d.other ? "ok" : stuck || there ? "warn" : "dim", role: "status" }, said || state()),
       d?.conflict && h("div", { key: "why", class: "text" }, d.conflict),
       h("div", { key: "time", class: "fields" }, h("label", { for: "daily-at" }, "Время"), h("input", { id: "daily-at", type: "time", value: at, disabled: busy || stuck, onInput: (/** @type {Event} */ e) => { if (e.currentTarget instanceof HTMLInputElement) { at = e.currentTarget.value; draw(); } } })),
-      d?.other && h("div", { key: "other", class: "text warn" }, `Задание стоит для другого конфига: ${d.other}. Что в нем за сайты, отсюда не видно. Кнопка ниже переведет задание на ${d.config}.`),
-      h("div", { key: "scope", class: "text" }, `${d?.other ? "После перевода проверит" : "Проверит"} ${scope()}.\nОтвет, сертификат, почта и срок домена. Уведомления только на этом Mac. Серверы по SSH не проверяются.`),
+      d?.other && h("div", { key: "other", class: "text warn" }, `В файле задания записан другой конфиг: ${d.other}. Что в нем за сайты, отсюда не видно. Кнопка ниже переведет задание на ${d.config}.`),
+      h("div", { key: "scope", class: "text" }, `${d?.other ? "После перевода проверит" : "Проверит"} ${scope()}.${skipped()}\nОтвет, сертификат, почта и срок домена. Уведомления только на этом Mac. Серверы по SSH не проверяются.`),
       h("div", { key: "how", class: "dim small wrap" }, `Время местное. Работает и без открытого tim. Если машина в это время спит, проверка пройдет после пробуждения.${d?.file ? ` Задание: ${d.file}` : ""}`),
       note && h("div", { key: "note", class: "text bad", role: "alert" }, note),
       h("div", { key: "end", class: "end" }, there && h("button", { class: "danger quiet", id: "daily-off", disabled: busy, onClick: () => send("off", "Выключена") }, "Выключить"), h("span", { class: "grow" }), h("button", { "data-close": "" }, "Закрыть"),

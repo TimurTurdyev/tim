@@ -69,6 +69,7 @@ type check struct {
 	Text  string       `json:"text"`
 	Why   string       `json:"why,omitempty"`
 	Fix   string       `json:"fix,omitempty"`
+	By    string       `json:"by,omitempty"` // кто ответил после перенаправления
 	At    int64        `json:"at,omitempty"` // когда получен ответ, если не вместе с остальными
 	Retry *retry       `json:"retry,omitempty"`
 	Part  bool         `json:"part,omitempty"` // прочитано не все
@@ -93,7 +94,7 @@ func siteOf(r health.Row, at time.Time) site {
 		s.At, s.Group = at.UnixMilli(), siteOK
 	}
 	for _, c := range r.Checks {
-		one := check{Name: c.Name, Level: c.Level, Text: c.Text, Why: strings.TrimPrefix(c.Detail, c.Name+": "), Fix: c.Fix, Unread: c.Unread}
+		one := check{Name: c.Name, Level: c.Level, Text: c.Text, Why: strings.TrimPrefix(c.Detail, c.Name+": "), Fix: c.Fix, By: c.By, Unread: c.Unread}
 		one.At = millis(c.At)
 		one.Part = c.Name == checkMail && c.Incomplete()
 		if one.Part && !at.IsZero() {
@@ -161,6 +162,9 @@ func ofCheck(s *site) *opened {
 	}
 	c := s.Checks[i]
 	at := cmp.Or(c.At, s.At)
+	if c.By != "" {
+		return &opened{Level: c.Level, Text: "П" + strings.TrimPrefix(c.Why, "п"), Brief: c.Text, At: at, From: history.Check, asked: at}
+	}
 	return &opened{Level: c.Level, Text: c.Text, At: at, From: history.Check, asked: at}
 }
 
@@ -195,7 +199,7 @@ func (a *desk) listSites() ([]string, error) {
 		list = append(list, a.savedSite(h))
 	}
 	slices.SortFunc(list, func(x, y site) int { return strings.Compare(x.Name, y.Name) })
-	news := sites.DomainAttention(cfg)
+	news, odd := sites.DomainAttention(cfg), sites.OddOnes(cfg)
 	logs := history.Stamp().UnixMilli()
 	a.change(func(v *view) {
 		for i := range list {
@@ -204,7 +208,7 @@ func (a *desk) listSites() ([]string, error) {
 			}
 		}
 		a.dropGone(hosts)
-		v.Sites, v.SitesKnown, v.SitesLog, v.domainNews = list, true, logs, news
+		v.Sites, v.SitesKnown, v.SitesLog, v.SitesOdd, v.domainNews = list, true, logs, odd, news
 	})
 	return hosts, nil
 }

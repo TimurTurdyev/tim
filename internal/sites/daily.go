@@ -33,6 +33,7 @@ type Daily struct {
 	schedule.Status
 	On       bool     `json:"on"` // и файл на месте, и система его запускает
 	Sites    int      `json:"sites"`
+	Odd      int      `json:"odd,omitempty"`      // записи списка, которые не проверяются
 	Names    []string `json:"names"`              // список нашего конфига, даже когда задание живет по другому
 	Conflict string   `json:"conflict,omitempty"` // почему включить нельзя
 	Other    string   `json:"other,omitempty"`    // задание стоит, но живет по другому конфигу
@@ -50,7 +51,7 @@ func DailyState() Daily {
 }
 
 func dailyOf(s schedule.Status, err error) Daily {
-	d := Daily{Status: s, On: s.Exists && s.Loaded && s.Foreign == "", Log: dailyLog(), Conflict: s.Foreign, Config: paths.Show(config.Place().Path), File: paths.Show(s.Files[0])}
+	d := Daily{Status: s, On: s.Exists && s.Loaded && s.Foreign == "" && !s.Stale, Log: dailyLog(), Conflict: s.Foreign, Config: paths.Show(config.Place().Path), File: paths.Show(s.Files[0])}
 	if err != nil {
 		d.Error = err.Error()
 	}
@@ -58,13 +59,16 @@ func dailyOf(s schedule.Status, err error) Daily {
 	if cfg, err := config.Load(); err != nil {
 		d.Error = "список сайтов не прочитан: " + err.Error()
 	} else {
-		hosts = Hosts(cfg)
+		hosts, d.Odd = Hosts(cfg), len(OddOnes(cfg))
 	}
 	env, err := dailyEnv()
 	if err != nil {
 		d.Error = err.Error()
 	}
 	d.Sites, d.Names = len(hosts), hosts
+	if s.Stale {
+		d.Sites = 0
+	}
 	if s.Exists && s.Foreign == "" && (s.Env["TIM_CONFIG"] != env["TIM_CONFIG"] || s.Env["TIM_STATE_DIR"] != env["TIM_STATE_DIR"]) {
 		d.Other, d.Sites = paths.Show(s.Env["TIM_CONFIG"]), 0
 		if s.Env["TIM_CONFIG"] == env["TIM_CONFIG"] || d.Other == "" {
@@ -177,6 +181,10 @@ func lookTim() (string, error) {
 // dailyRun: сама проверка по расписанию. Только сайты из списка и только уведомление на этой машине. Список не прочитан
 // - запасного нет, об этом и уведомление.
 func dailyRun() error {
+	if runner.DryRun {
+		runner.Note("проверить сайты из " + config.Place().Name + ", записать ответы и показать уведомление, если стало хуже")
+		return nil
+	}
 	since := time.Now()
 	ui.Println(since.Format("2006-01-02 15:04"))
 	cfg, err := config.Load()
@@ -184,6 +192,7 @@ func dailyRun() error {
 		schedule.Notify("Сайты не проверены", "Список сайтов не прочитан, проверь "+config.Place().Name)
 		return ui.Errorf("список сайтов не прочитан: %v", err)
 	}
+	tellOdd(cfg)
 	hosts := Hosts(cfg)
 	if len(hosts) == 0 {
 		ui.Println("сайтов в списке нет")
@@ -248,6 +257,8 @@ func printDaily(d Daily) {
 		if _, err := os.Stat(d.Program); err != nil {
 			ui.Println(ui.Warn("этой программы на месте нет: tim site daily on --at " + d.At))
 		}
+	case d.Stale:
+		ui.Println(ui.Warn("система держит не то задание, что в файле: время и список не подтвердить") + ui.Dim("  tim site daily on --at 09:30 или off"))
 	case d.Exists && d.Foreign == "":
 		ui.Println(ui.Warn("файл задания есть, но система его не запускает") + ui.Dim("  tim site daily on --at "+d.At+" или off"))
 	case d.Foreign != "":

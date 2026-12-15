@@ -96,7 +96,7 @@ func TestListChange(t *testing.T) {
 	}
 	before := time.Now()
 	change(t, "docs.invalid", "shop.invalid")
-	if shown(t) != "docs.invalid blog.invalid" || !history.Removed("Shop.invalid", before) || !history.Removed("shop.invalid", before) || history.Removed("docs.invalid", before) {
+	if shown(t) != "docs.invalid blog.invalid" || !history.Removed("shop.invalid", before) || history.Removed("docs.invalid", before) {
 		t.Errorf("%q", shown(t))
 	}
 	p, err := PlanList("", "docs.invalid")
@@ -116,5 +116,22 @@ func TestListChange(t *testing.T) {
 	change(t, "shop.invalid", "")
 	if data, _ := os.ReadFile(path); string(data) != "sites = [\"shop.invalid\"]\n" {
 		t.Errorf("%q", data)
+	}
+}
+
+// Непригодная запись не обрезается до имени и не проверяется, а поправить или убрать ее можно, не задев соседнюю.
+func TestOddEntries(t *testing.T) {
+	path := listFile(t, "sites = [\"Shop.invalid\", \"shop.invalid\", \"b.invalid\", \"https://b.invalid:8443/in?key=1\", \"mac.local\"]\n")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	odd := OddOnes(cfg)
+	if shown(t) != "shop.invalid b.invalid" || len(odd) != 1 || odd[0].Host != "b.invalid" || strings.Contains(odd[0].Why, "key") {
+		t.Fatalf("%q %+v", shown(t), odd)
+	}
+	change(t, "", odd[0].Item)
+	if data, _ := os.ReadFile(path); shown(t) != "shop.invalid b.invalid" || strings.Contains(string(data), "8443") {
+		t.Errorf("%s", data)
 	}
 }

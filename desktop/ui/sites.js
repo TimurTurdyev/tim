@@ -55,10 +55,12 @@ const row = (s, on, stop) => h("div", { key: s.name, class: `row site ${on ? "on
       was ? [h("span", { class: `cut ${ill(c?.level) ? c?.level : "dim"}` }, text), h("small", { class: "cut dim" }, ago(was))] : text);
   }));
 
-/** @param {HTMLElement} box @param {{ title: string, items: Site[] }[]} list @param {string | undefined} on @param {string} empty @param {boolean} first список пуст, а не отфильтрован */
-export function drawRows(box, list, on, empty, first) {
+/** @param {HTMLElement} box @param {{ title: string, items: Site[] }[]} list @param {string | undefined} on @param {string} empty @param {boolean} first список пуст, а не отфильтрован @param {NonNullable<View["sitesOdd"]>} odd */
+export function drawRows(box, list, on, empty, first, odd) {
   const all = list.flatMap((g) => g.items), stop = all.some((s) => s.name === on) ? on : all[0]?.name;
-  render(all.length ? list.flatMap((g) => [h("div", { key: g.title, class: "head" }, g.title, h("i", null, g.items.length)), ...g.items.map((s) => row(s, s.name === on, s.name === stop))])
+  const rest = odd.length ? [h("div", { key: "odd", class: "head" }, "Не проверяются", h("i", null, odd.length)), ...odd.map((o) => h("div", { key: `odd ${o.item}`, class: "odd" },
+    h("div", { class: "grow" }, h("div", { class: "cut" }, o.host), h("small", { class: "warn wrap" }, o.why)), dialog("Исправить", "edit", "edit", o.item)))] : [];
+  render(all.length || rest.length ? [...list.flatMap((g) => [h("div", { key: g.title, class: "head" }, g.title, h("i", null, g.items.length)), ...g.items.map((s) => row(s, s.name === on, s.name === stop))]), ...rest]
     : h("div", { key: "empty", class: "empty" }, empty, first && h("p", null, dialog("Добавить сайт", "plus", "add", ""))), box);
 }
 
@@ -150,7 +152,7 @@ function card(s, n) {
     h("div", { key: "title", class: "titled" }, h("div", { class: "named" }, h("h1", { class: "sel wrap" }, s.name), dialog("Изменить или убрать из списка", "edit", "edit", s.name, true)), h("div", { class: `${tone} sel` }, text), h("div", { class: `small ${s.open && Date.now() - s.open.at > day ? "seen warn" : "dim"}` }, s.open ? `${asking ? `До этого: ${s.open.brief || s.open.text}` : "С этой машины"}, ${s.open.from === "steps" ? "проверка по шагам" : s.open.from === "watch" ? "наблюдение" : "обычная проверка"} ${ago(s.open.at)}` : "")),
     told(n),
     list.length > 0 && h("div", { key: "causes", class: "causes sel" }, list.map(cause)),
-    !asking && !list.length && s.at > 0 && !closed && h("div", { key: "calm", class: missed.length ? "dim" : "ok" }, missed.length ? `Замечаний нет, но проверено не все: ${missed.join(", ")}` : "Замечаний нет"),
+    !asking && !list.length && s.at > 0 && !ill(s.open?.level) && h("div", { key: "calm", class: missed.length ? "dim" : "ok" }, missed.length ? `Замечаний нет, но проверено не все: ${missed.join(", ")}` : "Замечаний нет"),
     h("div", { key: "main", class: "side" }, closed || busy ? walk("main") : main ? run(...main, "main") : check("main"), s.follow ? null : dialog("Следить", "eye", "follow", s.name)),
     s.follow && watching(s, s.follow),
     s.steps && ladder(s, s.steps),

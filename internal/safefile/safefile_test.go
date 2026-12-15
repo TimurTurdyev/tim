@@ -98,3 +98,34 @@ func TestTwinKeepsForeign(t *testing.T) {
 		t.Errorf("чужой файл: %v", err)
 	}
 }
+
+// Запись не состоялась: команды возврата нет, она затерла бы чужую правку.
+func TestNothingToRestore(t *testing.T) {
+	defer func() { BeforeSwap = func() {} }()
+	p := start(t, "было\n")
+	c, err := to(p, "мое\n")()
+	if err != nil {
+		t.Fatal(err)
+	}
+	BeforeSwap = func() { _ = os.WriteFile(p.Path, []byte("чужое\n"), 0o600) }
+	done, err := p.Apply(c.Code, to(p, "мое\n"))
+	if !errors.Is(err, ErrChanged) || done != (Done{}) || text(p) != "чужое\n" {
+		t.Errorf("%+v %v %q", done, err, text(p))
+	}
+}
+
+// Файла нет, а его папка - ссылка: через нее не создается.
+func TestCreateThroughLink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink("real", filepath.Join(root, "alias"))
+	f, err := Place{Path: filepath.Join(root, "alias", "x"), Name: "alias/x", Store: "s"}.ReadOrNone()
+	if err != nil || f.Hand == "" {
+		t.Errorf("%+v %v", f, err)
+	}
+	if err := f.place.create([]byte("x")); err == nil {
+		t.Error("папку подменили ссылкой после проверки, а файл создан")
+	}
+}

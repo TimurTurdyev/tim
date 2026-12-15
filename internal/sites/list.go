@@ -11,6 +11,7 @@ import (
 	"golang.org/x/net/idna"
 
 	"github.com/TimurTurdyev/tim/internal/config"
+	"github.com/TimurTurdyev/tim/internal/netinfo"
 	"github.com/TimurTurdyev/tim/internal/safefile"
 	"github.com/TimurTurdyev/tim/internal/tomlist"
 	"github.com/TimurTurdyev/tim/internal/ui"
@@ -132,7 +133,11 @@ func PlanList(host, was string) (ListPlan, error) {
 func (p *ListPlan) change(list tomlist.List, cfg *config.Config) ([]byte, error) {
 	items := list.Items
 	if !list.Set {
-		items = siteHosts(cfg, nil)
+		hosts, odd := readList(cfg)
+		items = hosts
+		for _, o := range odd {
+			items = append(items, o.Item)
+		}
 		if len(items) > 0 {
 			p.Notes = append(p.Notes, "Список до сих пор брался из старых [[project]]. Теперь он записан в sites, и дальше tim смотрит только туда")
 		}
@@ -192,22 +197,50 @@ func ApplyList(host, was, code string) (safefile.Done, error) {
 	return done, nil
 }
 
+// Odd: запись списка, которую tim не проверяет. Host - имя без остального, Why - что с ней не так.
+type Odd struct {
+	Item string `json:"item"`
+	Host string `json:"host"`
+	Why  string `json:"why"`
+}
+
+// readList: сайты списка в одном виде и без повторов. Адрес с портом или путем не обрезается до имени: проверялось бы не
+// то, что записано.
+func readList(cfg *config.Config) (hosts []string, odd []Odd) {
+	for _, item := range cfg.SiteList() {
+		host, err := CleanSite(item)
+		name, _ := netinfo.HostPort(item, "")
+		switch {
+		case err == nil && !slices.Contains(hosts, host):
+			hosts = append(hosts, host)
+		case err != nil && item != "" && !localHost(name):
+			odd = append(odd, Odd{item, ui.Plain(name), err.Error()})
+		}
+	}
+	return hosts, odd
+}
+
+// OddOnes: записи списка, которые не проверяются.
+func OddOnes(cfg *config.Config) []Odd {
+	_, odd := readList(cfg)
+	return odd
+}
+
+func tellOdd(cfg *config.Config) {
+	for _, o := range OddOnes(cfg) {
+		ui.Aside(ui.Warn, "в списке sites не проверяется "+o.Host+": "+o.Why+". Поправь запись в "+config.Place().Name)
+	}
+}
+
 // listed: под каким именем строку списка видно в Сайтах.
 func listed(item string) string {
-	if h := siteHosts(nil, []string{item}); len(h) == 1 {
-		return h[0]
+	if h, err := CleanSite(item); err == nil {
+		return h
 	}
 	return item
 }
 
-func sameSite(item, host string) bool {
-	if item == host || listed(item) == host {
-		return true
-	}
-	a, err1 := CleanSite(listed(item))
-	b, err2 := CleanSite(host)
-	return err1 == nil && err2 == nil && a == b
-}
+func sameSite(item, host string) bool { return item == host || listed(item) == listed(host) }
 
 // lineDiff: какие строки ушли и какие появились.
 func lineDiff(a, b string) ([]ListDiff, error) {
