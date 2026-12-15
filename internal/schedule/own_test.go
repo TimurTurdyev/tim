@@ -181,7 +181,10 @@ func TestMineUnits(t *testing.T) {
 }
 
 func TestParseDaily(t *testing.T) {
-	for in, ok := range map[string]bool{"09:30": true, "23:59": true, "9:30": false, "24:00": false, "09:60": false, "09:30x": false, " 09:30": false, "": false} {
+	if _, _, err := ParseDaily(" 09:30"); err == nil {
+		t.Error("пробел в начале принят")
+	}
+	for in, ok := range map[string]bool{"09:30": true, "23:59": true, "9:30": false, "24:00": false, "09:60": false, "09:30x": false, "": false} {
 		if _, _, err := ParseDaily(in); (err == nil) != ok {
 			t.Errorf("%q: %v", in, err)
 		}

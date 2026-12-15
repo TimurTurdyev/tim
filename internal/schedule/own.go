@@ -75,9 +75,8 @@ func Standing(label, unit string) bool {
 
 // Code: отпечаток задания, чтобы под замком узнать, то ли это, что видел человек.
 func (s Status) Code() string {
-	h := sha256.New()
-	fmt.Fprintf(h, "%v %v %q %q", s.Exists, s.Loaded, s.Foreign, s.old)
-	return hex.EncodeToString(h.Sum(nil))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%v %v %q %q", s.Exists, s.Loaded, s.Foreign, s.old))
+	return hex.EncodeToString(sum[:])
 }
 
 // ParseDaily: время вида 09:30, без пропущенных нулей и хвостов.

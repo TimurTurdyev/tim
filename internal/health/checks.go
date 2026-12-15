@@ -71,7 +71,7 @@ func Site(url string) Check {
 func SiteOf(url string, page *inspect.Page, err error) Check {
 	if err != nil {
 		c := SiteCheck(0, err)
-		c.Fix = "на каком шаге рвётся - DNS, соединение, TLS: tim site steps " + strings.TrimPrefix(url, "https://")
+		c.Fix = "на каком шаге рвется - DNS, соединение, TLS: tim site steps " + strings.TrimPrefix(url, "https://")
 		return c
 	}
 	c := SiteCheck(page.Status, nil)
