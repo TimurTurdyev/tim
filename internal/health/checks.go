@@ -88,7 +88,7 @@ func SiteOf(site string, page *inspect.Page, err error) Check {
 	case page.Status >= 500:
 		c.Fix = "ошибка на сервере сайта: журнал - tim server <алиас> --run errors"
 	case page.Status >= 400:
-		c.Fix = "куда ведёт и что отвечает: tim http " + site + " -L"
+		c.Fix = "куда ведет и что отвечает: tim http " + site + " -L"
 	}
 	return c
 }
