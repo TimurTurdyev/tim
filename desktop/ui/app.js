@@ -203,7 +203,7 @@ function section() {
     return { note: !data.portsAt || data.portsError ? "" : old ? `забытых ${old}` : "забытых нет", empty: data.portsError ? "Порты не прочитаны" : data.portsAt ? "Порты никто не слушает" : "Собираю порты...", card: p ? views.portCard(p) : "", hint: "Выбери порт слева", foot: age(data.portsAt), error: data.portsError };
   }
   if (at === "sites") {
-    return { note: list.length ? `в порядке ${list.filter((x) => x.group === 2).length} из ${list.length}` : "", cols: list.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
+    return { note: list.length ? `ОК ${list.filter((x) => x.group === 2).length}/${list.length}` : "", cols: list.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
       empty: data.sitesError && !list.length ? "Список сайтов не прочитан" : data.sitesKnown ? "В списке пока нет сайтов" : "Читаю конфиг...", card: "", hint: list.length ? "Выбери сайт слева" : "",
       tool: `<button data-site="add" title="Добавить сайт" aria-label="Добавить сайт">${icon("plus")}<span class="lbl">Добавить</span></button><button data-site="daily" title="${esc(siteList.dailyTitle(data.daily))}" aria-label="${esc(siteList.dailyTitle(data.daily))}">${icon("clock")}<span class="lbl">${esc(siteList.dailyLabel(data.daily))}</span></button>`, foot: state(list, "проверить все"), error: data.sitesError };
   }

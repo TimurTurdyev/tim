@@ -76,15 +76,15 @@ const step = (s) => h("li", { key: s.id, class: `hop is-${s.state}`, "data-step-
 
 /** @param {Site} s @param {Steps} p */
 const ladder = (s, p) => h("div", { key: "steps", class: "hops", role: "group", "aria-label": "Проверка по шагам" },
-  h("h2", null, p.busy ? "Проверяю по шагам" : p.stop ? `Остановилось на шаге ${p.stop}` : p.proxy ? "По шагам не проверить" : "Дошло до ответа"),
+  h("h2", null, !p.busy && s.open && s.open.from !== "steps" ? h("span", { class: "dim" }, "Ранее. ") : "", p.busy ? "Проверяю по шагам" : p.stop ? `Остановилось на шаге ${p.stop}` : p.proxy ? "По шагам не проверить" : "Дошло до ответа"),
   h("div", { class: "dim small" }, p.busy ? "Прежние ответы остаются на месте, пока не пришли новые" : s.open?.from === "steps" ? "" : `Проверено ${ago(p.ended ?? 0)}`),
   h("ol", { class: "sel" }, p.list.map(step)),
   !p.busy && p.fix && h("p", { class: "info wrap" }, p.fix),
   h("p", { class: "dim small" }, p.busy || p.proxy ? "" : `Это один запрос с этой машины${p.tunnel ? " через VPN" : ""}: как сайт открывается у других, по нему не узнать.`));
 
-/** @param {Check} c */
-const cause = (c) => h("div", { key: c.name, class: "finding" }, h("i", { class: `dot ${c.level}` }),
-  h("div", null, h("b", null, `${c.name}: ${c.text}`), c.why && c.why !== c.text && h("p", null, c.why), c.fix && h("p", { class: "info" }, c.fix)));
+/** Беда и что с ней делать. Сказанное первой фразой карточки не повторяется. @param {Check} c @param {string} said */
+const cause = (c, said) => h("div", { key: c.name, class: "finding" }, h("i", { class: `dot ${c.level}` }),
+  h("div", null, h("b", null, `${c.name}: ${c.text}`), c.why && c.why !== c.text && c.why.toLowerCase() !== said.toLowerCase() && h("p", null, c.why), c.fix && h("p", { class: "info" }, c.fix)));
 
 /** Все проверки с их временем; у почты - каждая запись отдельно. @param {Site} s */
 const facts = (s) => h("dl", { key: "facts", class: "sel" }, (s.checks ?? []).filter((c) => c.level !== "skip" || c.name !== "домен").flatMap((c) => [
@@ -151,7 +151,7 @@ function card(s, n) {
   return [
     h("div", { key: "title", class: "titled" }, h("div", { class: "named" }, h("h1", { class: "sel wrap" }, s.name), dialog("Изменить или убрать из списка", "edit", "edit", s.name, true)), h("div", { class: `${tone} sel` }, text), h("div", { class: `small ${s.open && Date.now() - s.open.at > day ? "seen warn" : "dim"}` }, s.open ? `${asking ? `До этого: ${s.open.brief || s.open.text}` : "С этой машины"}, ${s.open.from === "steps" ? "проверка по шагам" : s.open.from === "watch" ? "наблюдение" : "обычная проверка"} ${ago(s.open.at)}` : "")),
     told(n),
-    list.length > 0 && h("div", { key: "causes", class: "causes sel" }, list.map(cause)),
+    list.length > 0 && h("div", { key: "causes", class: "causes sel" }, list.map((c) => cause(c, s.open?.text ?? ""))),
     !asking && !list.length && s.at > 0 && !ill(s.open?.level) && h("div", { key: "calm", class: missed.length ? "dim" : "ok" }, missed.length ? `Замечаний нет, но проверено не все: ${missed.join(", ")}` : "Замечаний нет"),
     h("div", { key: "main", class: "side" }, closed || busy ? walk("main") : main ? run(...main, "main") : check("main"), s.follow ? null : dialog("Следить", "eye", "follow", s.name)),
     s.follow && watching(s, s.follow),
