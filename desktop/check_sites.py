@@ -69,7 +69,7 @@ def run(c, home):
     shot("sites-inner-light", light=True)
     network(shop={"addrs": ["192.168.50.7", "192.0.2.17"], "dead": ["192.168.50.7"]})
     click("aside [data-act=steps]")
-    ok("публичный не обвинен из-за соседнего", wait("text('.hops').includes('Дошло до ответа') && text('.hops').includes('Ответил 192.0.2.17') && text('.hops').includes('Это один запрос') && !$('.hops .caveat')", 15), js("text('.hops')"))
+    ok("публичный не обвинен из-за соседнего", wait("text('.hops').includes('Дошло до ответа') && text('.hops').includes('Адрес соединения: 192.0.2.17') && text('.hops').includes('Это один запрос') && !$('.hops .caveat')", 15), js("text('.hops')"))
     network(shop={"tls": "hang"})
     click("aside [data-act=steps]")
     wait("text('.hops').includes('Остановилось на шаге TLS')", 15)

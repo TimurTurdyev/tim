@@ -18,6 +18,9 @@ import (
 	"github.com/TimurTurdyev/tim/internal/runner"
 )
 
+// netsUnread: по именам и адресам обхода нет, а входит ли адрес в сети as:, проверка не смотрит.
+const netsUnread = "Среди имен и адресов обхода VPN нет, сети as: не сверялись"
+
 // stepsSaved: последняя проверка по шагам и последний удачный ответ каждого шага. От общей проверки лежит отдельно.
 type stepsSaved struct {
 	Last *reach.Result         `json:"last"`
@@ -94,11 +97,20 @@ func saveSteps(r *reach.Result, from string, since time.Time) error {
 	return history.Add(r.Host, since, e)
 }
 
-// LastSteps: последняя проверка по шагам и последний ответ каждого шага - без сети.
+// LastSteps: последняя проверка по шагам и последний ответ каждого шага - без сети. Тексты прежней версии обещали
+// больше, чем проверено, и заменяются только при показе.
 func LastSteps(host string) (*reach.Result, map[string]reach.Step) {
 	e, ok := cache.Load[stepsSaved](cache.Path(stepsDir(), host))
 	if !ok {
 		return nil, nil
+	}
+	if last := e.Value.Last; last != nil {
+		if s := last.Step(reach.Route); s.Rule == "Обход VPN не настроен, сети as: не сверялись" {
+			s.Rule = netsUnread
+		}
+		if s := last.Step(reach.TCP); strings.HasPrefix(s.Note, "Ответил ") {
+			s.Note = "Адрес соединения: " + strings.TrimPrefix(s.Note, "Ответил ")
+		}
 	}
 	return e.Value.Last, e.Value.Good
 }
@@ -129,7 +141,7 @@ func bypassRule(hosts []config.Host, host string, peer netip.Addr) string {
 		}
 	}
 	if nets {
-		return "Среди имен и адресов обхода VPN нет, сети as: не сверялись"
+		return netsUnread
 	}
 	return "Обход VPN не настроен"
 }

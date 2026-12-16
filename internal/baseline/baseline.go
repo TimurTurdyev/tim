@@ -48,7 +48,7 @@ type state struct {
 	Last  time.Time           `json:"last"`
 	// Prev: прошлый снимок по видам - из него "было" у нового значения (запись DNS сменилась).
 	Prev map[string][]string `json:"prev,omitempty"`
-	// Read: когда вид прочитан последний раз, если позже его не читали; у остальных это Last.
+	// Read: время данных вида, если оно не совпадает с наблюдением; у остальных это Last.
 	Read map[string]time.Time `json:"read,omitempty"`
 }
 
@@ -80,19 +80,35 @@ func store(object string, s state) error {
 }
 
 // Observe сравнивает снимок со своим и запоминает. Пропавшее из нового уходит само; своё не забывается,
-// чтобы закрытый и снова открытый порт не стал тревогой. unread - виды, которые в этот раз не читали: их прошлое
-// наблюдение остается прежним.
-func Observe(object string, snap Snapshot, now time.Time, unread ...string) Result {
+// чтобы закрытый и снова открытый порт не стал тревогой.
+func Observe(object string, snap Snapshot, now time.Time) Result {
+	return ObserveAt(object, snap, now, nil)
+}
+
+// ObserveAt: то же, когда часть видов получена не сейчас. read - время самих данных вида; пусто - вид не читали.
+// Данные старше уже учтенных ничего не меняют.
+func ObserveAt(object string, snap Snapshot, now time.Time, read map[string]time.Time) Result {
 	mu.Lock()
 	defer mu.Unlock()
 	s := load(object)
 	res := Result{First: map[string]int{}}
-	for _, kind := range unread {
+	for kind := range read {
 		if _, known := s.Known[kind]; known && s.Read[kind].IsZero() {
 			s.Read[kind] = s.Last
 		}
 	}
 	for kind, items := range snap {
+		last := s.Last
+		if at, ok := s.Read[kind]; ok {
+			last = at
+		}
+		at, ok := read[kind]
+		if _, known := s.Known[kind]; known && ok && at.Before(last) {
+			continue
+		}
+		if delete(s.Read, kind); ok {
+			s.Read[kind] = at
+		}
 		present := map[string]bool{}
 		for _, it := range items {
 			present[it.Key] = true
@@ -101,11 +117,7 @@ func Observe(object string, snap Snapshot, now time.Time, unread ...string) Resu
 		for _, it := range items {
 			keys = append(keys, it.Key)
 		}
-		prev, last := s.Prev[kind], s.Last
-		if at, ok := s.Read[kind]; ok {
-			last = at
-			delete(s.Read, kind)
-		}
+		prev := s.Prev[kind]
 		s.Prev[kind] = keys
 		known, seen := s.Known[kind]
 		if !seen {

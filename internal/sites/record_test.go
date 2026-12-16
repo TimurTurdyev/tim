@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/history"
@@ -118,6 +119,26 @@ func TestRemovedInQueue(t *testing.T) {
 	list, _ := history.List("shop.invalid")
 	if asked || last != nil || len(list) != 0 {
 		t.Errorf("запрос %v, шаги %v, журнал %v", asked, last, list)
+	}
+}
+
+// Запись прежней версии показывается с точными текстами, а сама не меняется.
+func TestOldRule(t *testing.T) {
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	const old = "Обход VPN не настроен, сети as: не сверялись"
+	path := cache.Path(stepsDir(), "shop.invalid")
+	r := &reach.Result{Host: "shop.invalid", Steps: []reach.Step{{ID: reach.Route, State: reach.Done, Rule: old}, {ID: reach.TCP, State: reach.Done, Note: "Ответил 192.0.2.17"}}}
+	if err := cache.Store(path, stepsSaved{Last: r}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if last, _ := LastSteps("shop.invalid"); last.Step(reach.Route).Rule != netsUnread {
+		t.Errorf("показано %q", last.Step(reach.Route).Rule)
+	}
+	if last, _ := LastSteps("shop.invalid"); last.Step(reach.TCP).Note != "Адрес соединения: 192.0.2.17" {
+		t.Errorf("показано %q", last.Step(reach.TCP).Note)
+	}
+	if e, _ := cache.Load[stepsSaved](path); e.Value.Last.Step(reach.Route).Rule != old {
+		t.Error("запись переписана")
 	}
 }
 

@@ -101,7 +101,7 @@ func TestWinner(t *testing.T) {
 	if r.Peer != v4 || !strings.Contains(r.Step(Route).Note, "до "+v4) || r.Step(Route).Text != "через VPN, utun4" {
 		t.Errorf("%s, маршрут %+v", r.Peer, r.Step(Route))
 	}
-	if n := r.Step(DNS).Note; !strings.Contains(n, v6) || !strings.Contains(r.Step(TCP).Note, "Ответил "+v4) {
+	if n := r.Step(DNS).Note; !strings.Contains(n, v6) || !strings.Contains(r.Step(TCP).Note, "Адрес соединения: "+v4) {
 		t.Errorf("DNS %q, соединение %q", n, r.Step(TCP).Note)
 	}
 	network(t, nil, map[string]fakenet.Site{"shop.invalid": {Addrs: []string{v6, v4}}})

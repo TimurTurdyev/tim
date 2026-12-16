@@ -185,7 +185,7 @@ func (w *walk) connect(list []netip.Addr) net.Conn {
 	w.r.Peer = peer.String()
 	note := ""
 	if len(list) > 1 {
-		note = "Ответил " + w.r.Peer
+		note = "Адрес соединения: " + w.r.Peer
 		if lost := seen.lost(); lost != "" {
 			note += ". " + lost
 		}

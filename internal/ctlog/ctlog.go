@@ -31,6 +31,12 @@ func Issuances(domain string) ([]Issuance, error) {
 	return cache.Get(cache.Path(paths.State("ctlog"), domain), 6*time.Hour, func() ([]Issuance, error) { return fetch(domain) })
 }
 
+// ReadAt: когда получены запомненные выпуски; пусто - их нет.
+func ReadAt(domain string) time.Time {
+	e, _ := cache.Load[[]Issuance](cache.Path(paths.State("ctlog"), domain))
+	return e.Fetched
+}
+
 func fetch(domain string) ([]Issuance, error) {
 	u := "https://api.certspotter.com/v1/issuances?domain=" + url.QueryEscape(domain) +
 		"&include_subdomains=true&expand=dns_names&expand=issuer"
