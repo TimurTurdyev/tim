@@ -295,3 +295,21 @@ func formatJSON(_ context.Context, q Request) (Result, error) {
 	}
 	return Result{Text: out, Notes: twins(p), Facts: []Fact{{Key: "Внутри", Value: what + ", " + plural(v.count(), "узел", "узла", "узлов")}}, File: &File{Name: "data.json"}}, nil
 }
+
+// CheckJSON: место и причина ошибки, если это не JSON.
+func CheckJSON(s string) error {
+	_, _, err := parseJSON(s)
+	return err
+}
+
+// PrettyJSON: тот же JSON с отступами; числа, порядок и повторы ключей остаются.
+func PrettyJSON(s string) (string, error) {
+	if len(s) > MaxText {
+		return "", errors.New("JSON больше 2 МБ")
+	}
+	v, _, err := parseJSON(s)
+	if err != nil {
+		return "", err
+	}
+	return v.pretty("  ")
+}
