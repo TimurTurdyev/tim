@@ -28,13 +28,14 @@ type Issuance struct {
 
 // Issuances: действующие сертификаты домена и поддоменов, свежие первыми.
 func Issuances(domain string) ([]Issuance, error) {
-	return cache.Get(cache.Path(paths.State("ctlog"), domain), 6*time.Hour, func() ([]Issuance, error) { return fetch(domain) })
+	list, _, err := IssuancesAt(domain)
+	return list, err
 }
 
-// ReadAt: когда получены запомненные выпуски; пусто - их нет.
-func ReadAt(domain string) time.Time {
-	e, _ := cache.Load[[]Issuance](cache.Path(paths.State("ctlog"), domain))
-	return e.Fetched
+// IssuancesAt: то же и когда каталог так ответил.
+func IssuancesAt(domain string) ([]Issuance, time.Time, error) {
+	e, err := cache.GetAt(cache.Path(paths.State("ctlog"), domain), 6*time.Hour, func() ([]Issuance, error) { return fetch(domain) })
+	return e.Value, e.Fetched, err
 }
 
 func fetch(domain string) ([]Issuance, error) {

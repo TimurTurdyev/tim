@@ -112,17 +112,25 @@ func StoreAt[T any](path string, v T, mode os.FileMode, at time.Time) error {
 // Get: свежая запись из файла, иначе fetch и запись. Если fetch не удался, отдаётся протухшая
 // запись: старый ответ полезнее пустого, когда источник лежит или ограничивает частоту.
 func Get[T any](path string, ttl time.Duration, fetch func() (T, error)) (T, error) {
+	e, err := GetAt(path, ttl, fetch)
+	return e.Value, err
+}
+
+// GetAt: то же вместе со временем этого самого ответа. Отдельно читать его из файла нельзя: запись мог сменить
+// другой процесс.
+func GetAt[T any](path string, ttl time.Duration, fetch func() (T, error)) (Entry[T], error) {
 	old, ok := Load[T](path)
 	if ok && old.Fresh(ttl) {
-		return old.Value, nil
+		return old, nil
 	}
 	v, err := fetch()
 	if err != nil {
 		if ok {
-			return old.Value, nil
+			return old, nil
 		}
-		return v, err
+		return Entry[T]{Value: v}, err
 	}
-	_ = Store(path, v, 0o644)
-	return v, nil
+	e := Entry[T]{Fetched: time.Now(), Value: v}
+	_ = StoreAt(path, v, 0o644, e.Fetched)
+	return e, nil
 }

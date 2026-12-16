@@ -73,9 +73,10 @@ func records(domain string) ([]record, []string) {
 // сравниваются.
 func watchDomain(domain string, quiet bool) domainWatch {
 	var w domainWatch
+	var read time.Time // когда каталог ответил про выпуски; пусто - не спрашивали или ответа нет
 	w.Records, w.CAA = records(domain)
 	if w.CertErr = errOwnOnly; !quiet {
-		w.Certs, w.CertErr = ctlog.Issuances(domain)
+		w.Certs, read, w.CertErr = ctlog.IssuancesAt(domain)
 	}
 	snap := baseline.Snapshot{}
 	for _, t := range recordTypes {
@@ -93,12 +94,7 @@ func watchDomain(domain string, quiet bool) domainWatch {
 			}
 		}
 	}
-	now := time.Now()
-	var read time.Time
 	if w.CertErr == nil {
-		if read = ctlog.ReadAt(domain); read.IsZero() {
-			read = now
-		}
 		snap["ct"], snap["ct-issuer"] = []baseline.Item{}, []baseline.Item{}
 		for _, c := range w.Certs {
 			snap["ct"] = append(snap["ct"], baseline.Item{Key: c.ID, Text: certText(c)})
@@ -107,7 +103,7 @@ func watchDomain(domain string, quiet bool) domainWatch {
 			}
 		}
 	}
-	baseline.ObserveAt(domainObject(domain), snap, now, map[string]time.Time{"ct": read, "ct-issuer": read})
+	baseline.ObserveAt(domainObject(domain), snap, time.Now(), map[string]time.Time{"ct": read, "ct-issuer": read})
 	return w
 }
 

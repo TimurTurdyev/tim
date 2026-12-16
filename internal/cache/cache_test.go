@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,5 +30,39 @@ func TestOldFormatIsMiss(t *testing.T) {
 	e, ok := Load[[]string](path)
 	if !ok || len(e.Value) != 1 || !e.Fresh(time.Hour) {
 		t.Errorf("после Get файл не в новом формате: %+v %v", e, ok)
+	}
+}
+
+// Время всегда от того же ответа, что и значение: и когда запрос не удался, а файл тем временем сменил другой процесс,
+// и когда свежий ответ не записался.
+func TestGetAt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shop.json")
+	old := time.Now().Add(-10 * time.Hour).Round(0)
+	if err := StoreAt(path, "прежний", 0o644, old); err != nil {
+		t.Fatal(err)
+	}
+	e, err := GetAt(path, time.Hour, func() (string, error) {
+		if err := Store(path, "чужой", 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return "", errors.New("нет ответа")
+	})
+	if err != nil || e.Value != "прежний" || !e.Fetched.Equal(old) {
+		t.Errorf("%+v %v", e, err)
+	}
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lost, start := filepath.Join(file, "shop.json"), time.Now()
+	e, err = GetAt(lost, time.Hour, func() (string, error) { return "свежий", nil })
+	if err != nil || e.Value != "свежий" || e.Fetched.Before(start) {
+		t.Errorf("без записи: %+v %v", e, err)
+	}
+	if _, ok := Load[string](lost); ok {
+		t.Error("запись не должна была получиться")
+	}
+	if e, err = GetAt(lost, time.Hour, func() (string, error) { return "", errors.New("нет ответа") }); err == nil || !e.Fetched.IsZero() {
+		t.Errorf("ответа нет, а время есть: %+v %v", e, err)
 	}
 }
