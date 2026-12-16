@@ -81,7 +81,7 @@ const ladder = (s, p) => h("div", { key: "steps", class: "hops", role: "group", 
   (p.caveats ?? []).map((t) => h("p", { key: t, class: "caveat wrap" }, t)),
   h("ol", { class: "sel" }, p.list.map(step)),
   !p.busy && p.fix && h("p", { class: "info wrap" }, p.fix),
-  h("p", { class: "dim small" }, p.busy || p.proxy ? "" : `Это один запрос с этой машины${p.tunnel ? " через VPN" : ""}: как сайт открывается у других, по нему не узнать.`));
+  h("p", { class: "dim small" }, p.busy || p.proxy || p.caveats?.length ? "" : `Это один запрос с этой машины${p.tunnel ? " через VPN" : ""}: как сайт открывается у других, по нему не узнать.`));
 
 /** Беда и что с ней делать. Сказанное первой фразой карточки не повторяется. @param {Check} c @param {string} said */
 const cause = (c, said) => h("div", { key: c.name, class: "finding" }, h("i", { class: `dot ${c.level}` }),
