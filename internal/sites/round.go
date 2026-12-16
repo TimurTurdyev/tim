@@ -43,9 +43,9 @@ func roundDomains(hosts []string) []string {
 	return out
 }
 
-// watchDomains: записи и сертификаты доменов обхода - сравниваются с прошлым разом.
-func watchDomains(domains []string) {
-	par.Map(domains, 4, func(d string) domainWatch { return watchDomain(d, false) })
+// watchDomains: записи доменов обхода сравниваются с прошлым разом, без quiet - и выпуски сертификатов.
+func watchDomains(domains []string, quiet bool) {
+	par.Map(domains, 4, func(d string) domainWatch { return watchDomain(d, quiet) })
 }
 
 // watchOutsides: имена и порты доменов обхода снаружи - только ночью: это десятки запросов на домен.

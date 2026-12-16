@@ -216,3 +216,38 @@ func TestAnsweredByOwnPage(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// Внутренним назван только адрес, с которым соединились, а про VPN сказано, пока сайт не ответил сам.
+func TestCaveats(t *testing.T) {
+	const lan, ula = "192.168.50.7", "fd00:db8::7"
+	for name, c := range map[string]struct {
+		site fakenet.Site
+		want []string
+	}{
+		"публичный открыт":        {fakenet.Site{Addrs: []string{v4}}, nil},
+		"публичный, таймаут TLS":  {fakenet.Site{Addrs: []string{v4}, TLS: fakenet.Hang}, []string{"через VPN"}},
+		"публичный, просрочен":    {fakenet.Site{Addrs: []string{v4}, TLS: fakenet.Expired}, nil},
+		"публичный, HTTP молчит":  {fakenet.Site{Addrs: []string{v4}, HTTP: fakenet.Hang}, nil},
+		"внутренний открыт":       {fakenet.Site{Addrs: []string{lan}}, []string{lan + " - внутренний адрес"}},
+		"внутренний, таймаут TLS": {fakenet.Site{Addrs: []string{lan}, TLS: fakenet.Hang}, []string{lan + " - внутренний адрес", "через VPN"}},
+		"ULA": {fakenet.Site{Addrs: []string{ula}}, []string{ula + " - внутренний адрес"}},
+		"ответил публичный из двух":    {fakenet.Site{Addrs: []string{lan, v4}, Dead: []string{lan}}, nil},
+		"ответил внутренний из двух":   {fakenet.Site{Addrs: []string{v4, lan}, Dead: []string{v4}}, []string{lan + " - внутренний адрес"}},
+		"смешанный без соединения":     {fakenet.Site{Addrs: []string{lan, v4}, TCP: fakenet.Refused}, nil},
+		"оба внутренние, нет ответа":   {fakenet.Site{Addrs: []string{lan, ula}, TCP: fakenet.Refused}, []string{"Все адреса внутренние"}},
+		"внутренний, соединения нет":   {fakenet.Site{Addrs: []string{lan}, TCP: fakenet.Refused}, []string{lan + " - внутренний адрес"}},
+		"имени нет, говорить не о чем": {fakenet.Site{}, nil},
+	} {
+		network(t, nil, map[string]fakenet.Site{"shop.invalid": c.site})
+		got := Run(context.Background(), "shop.invalid", quick()).Caveats()
+		if !slices.EqualFunc(got, c.want, strings.Contains) {
+			t.Errorf("%s: %q, жду %q", name, got, c.want)
+		}
+	}
+	network(t, nil, map[string]fakenet.Site{"shop.invalid": {Addrs: []string{v4}, TLS: fakenet.Hang}})
+	o := quick()
+	o.Way = func(netip.Addr, netip.Addr) Way { return Way{Iface: "en0"} }
+	if got := Run(context.Background(), "shop.invalid", o).Caveats(); got != nil {
+		t.Errorf("мимо VPN: %q", got)
+	}
+}

@@ -48,6 +48,8 @@ type state struct {
 	Last  time.Time           `json:"last"`
 	// Prev: прошлый снимок по видам - из него "было" у нового значения (запись DNS сменилась).
 	Prev map[string][]string `json:"prev,omitempty"`
+	// Read: когда вид прочитан последний раз, если позже его не читали; у остальных это Last.
+	Read map[string]time.Time `json:"read,omitempty"`
 }
 
 func path(object string) string { return cache.Path(paths.State("baseline"), object) }
@@ -60,6 +62,9 @@ func load(object string) state {
 	}
 	if s.Prev == nil {
 		s.Prev = map[string][]string{}
+	}
+	if s.Read == nil {
+		s.Read = map[string]time.Time{}
 	}
 	return s
 }
@@ -75,12 +80,18 @@ func store(object string, s state) error {
 }
 
 // Observe сравнивает снимок со своим и запоминает. Пропавшее из нового уходит само; своё не забывается,
-// чтобы закрытый и снова открытый порт не стал тревогой.
-func Observe(object string, snap Snapshot, now time.Time) Result {
+// чтобы закрытый и снова открытый порт не стал тревогой. unread - виды, которые в этот раз не читали: их прошлое
+// наблюдение остается прежним.
+func Observe(object string, snap Snapshot, now time.Time, unread ...string) Result {
 	mu.Lock()
 	defer mu.Unlock()
 	s := load(object)
 	res := Result{First: map[string]int{}}
+	for _, kind := range unread {
+		if _, known := s.Known[kind]; known && s.Read[kind].IsZero() {
+			s.Read[kind] = s.Last
+		}
+	}
 	for kind, items := range snap {
 		present := map[string]bool{}
 		for _, it := range items {
@@ -90,7 +101,11 @@ func Observe(object string, snap Snapshot, now time.Time) Result {
 		for _, it := range items {
 			keys = append(keys, it.Key)
 		}
-		prev := s.Prev[kind]
+		prev, last := s.Prev[kind], s.Last
+		if at, ok := s.Read[kind]; ok {
+			last = at
+			delete(s.Read, kind)
+		}
 		s.Prev[kind] = keys
 		known, seen := s.Known[kind]
 		if !seen {
@@ -109,7 +124,7 @@ func Observe(object string, snap Snapshot, now time.Time) Result {
 			if slices.Contains(known, it.Key) || slices.ContainsFunc(s.New, func(n Item) bool { return n.Kind == kind && n.Key == it.Key }) {
 				continue
 			}
-			it.Kind, it.Seen, it.After = kind, now, s.Last
+			it.Kind, it.Seen, it.After = kind, now, last
 			if it.Prev == "" {
 				it.Prev = strings.Join(gone, ", ")
 			}

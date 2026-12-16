@@ -32,6 +32,7 @@ type stepsView struct {
 	Tunnel   bool         `json:"tunnel,omitempty"`
 	Redirect string       `json:"redirect,omitempty"`
 	Proxy    bool         `json:"proxy,omitempty"`
+	Caveats  []string     `json:"caveats,omitempty"` // чего проверка не доказывает
 
 	open *opened // чем кончилась последняя законченная, даже если уже идет новая
 }
@@ -70,6 +71,7 @@ func (a *desk) stepsOf(host string) *stepsView {
 	default:
 		out.Started, out.Ended, out.Level, out.Text, out.Fix = millis(last.Started), millis(last.Ended), last.Level, last.Text, last.Fix
 		out.Redirect, out.Proxy, out.Tunnel = last.Redirect, last.Proxy, last.Way != nil && last.Way.Tunnel
+		out.Caveats = last.Caveats()
 		if last.Stop != "" {
 			out.Stop = last.Step(last.Stop).Name
 		}

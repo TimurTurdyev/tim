@@ -202,10 +202,8 @@ func (w *walk) route(local, peer netip.Addr) {
 	if way.Iface == "" {
 		l = report.Skip
 	}
+	w.r.Step(Route).Rule = w.o.Rule(peer)
 	w.done(Route, 0, l, way.words(), way.Note)
-	if rule := w.o.Rule(peer); rule != "" {
-		w.tell(Route, func(s *Step) { s.Rule = rule })
-	}
 }
 
 // unrouted: без соединения фактического маршрута нет, есть только запись таблицы для одного из адресов.

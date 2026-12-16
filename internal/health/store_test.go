@@ -186,3 +186,31 @@ func TestFillUnread(t *testing.T) {
 		t.Errorf("прежняя версия, сбой и запоздалый ответ: %+v", got)
 	}
 }
+
+// Прежняя версия записала срок домена временем вопроса, а не ответа реестра. Старый ответ из кеша его не меняет,
+// следующий ответ реестра исправляет, а запоздалый прежний уже не портит.
+func TestOldRegTime(t *testing.T) {
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	asked := time.Now().Add(-30 * time.Hour).Round(0)
+	save := func(text string, at time.Time) (string, time.Time) {
+		SaveRows([]Row{{Name: "shop", Checks: []Check{{Name: "сайт", Level: level.OK, Text: "200", At: time.Now()}, {Name: "домен", Level: level.OK, Text: text, At: at}}}})
+		got, _ := SavedRow("shop")
+		return got.Get("домен").Text, got.Get("домен").At
+	}
+	reply, next := asked.Add(-20*time.Hour), asked.Add(5*time.Hour)
+	save("124 дн", asked)
+	for _, c := range []struct {
+		text string
+		at   time.Time
+		want string
+		when time.Time
+	}{
+		{"124 дн", reply, "124 дн", asked},
+		{"489 дн", next, "489 дн", next},
+		{"124 дн", reply, "489 дн", next},
+	} {
+		if text, at := save(c.text, c.at); text != c.want || !at.Equal(c.when) {
+			t.Errorf("ответ от %v: в карточке %s от %v", c.at, text, at)
+		}
+	}
+}

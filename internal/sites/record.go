@@ -129,7 +129,7 @@ func bypassRule(hosts []config.Host, host string, peer netip.Addr) string {
 		}
 	}
 	if nets {
-		return "Обход VPN не настроен, сети as: не сверялись"
+		return "Среди имен и адресов обхода VPN нет, сети as: не сверялись"
 	}
 	return "Обход VPN не настроен"
 }

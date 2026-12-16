@@ -93,7 +93,10 @@ func watchDomain(domain string, quiet bool) domainWatch {
 			}
 		}
 	}
-	if w.CertErr == nil {
+	var unread []string
+	if w.CertErr != nil {
+		unread = []string{"ct", "ct-issuer"}
+	} else {
 		snap["ct"], snap["ct-issuer"] = []baseline.Item{}, []baseline.Item{}
 		for _, c := range w.Certs {
 			snap["ct"] = append(snap["ct"], baseline.Item{Key: c.ID, Text: certText(c)})
@@ -102,7 +105,7 @@ func watchDomain(domain string, quiet bool) domainWatch {
 			}
 		}
 	}
-	baseline.Observe(domainObject(domain), snap, time.Now())
+	baseline.Observe(domainObject(domain), snap, time.Now(), unread...)
 	return w
 }
 

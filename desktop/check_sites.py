@@ -56,6 +56,23 @@ def run(c, home):
     shot("sites-steps")
     shot("sites-steps-light", light=True)
 
+    ok("через VPN соединение не выдано за ответ сайта", js("document.querySelectorAll('.hops .caveat').length") == 1 and js("text('.hops .caveat')").startswith("TCP через VPN установлен"), js("text('.hops')"))
+
+    # Внутренний адрес: назван тот, с которым соединились, и только он.
+    network(shop={"addrs": ["192.168.50.7"], "dead": [], "tls": "hang"})
+    click("aside [data-act=steps]")
+    ok("внутренний адрес назван", wait("document.querySelectorAll('.hops .caveat').length === 2 && text('.hops .caveat').startsWith('192.168.50.7 - внутренний адрес')", 15), js("text('.hops')"))
+    ok("пометки не шире карточки", js("(b => b.scrollWidth <= b.clientWidth)($('aside'))"))
+    js("$('.hops').scrollIntoView() ?? 1")
+    shot("sites-inner")
+    shot("sites-inner-light", light=True)
+    network(shop={"addrs": ["192.168.50.7", "192.0.2.17"], "dead": ["192.168.50.7"]})
+    click("aside [data-act=steps]")
+    ok("публичный не обвинен из-за соседнего", wait("text('.hops').includes('Дошло до ответа') && text('.hops').includes('Ответил 192.0.2.17') && !$('.hops .caveat')", 15), js("text('.hops')"))
+    network(shop={"tls": "hang"})
+    click("aside [data-act=steps]")
+    wait("text('.hops').includes('Остановилось на шаге TLS')", 15)
+
     # Повтор: прежний итог стоит, пока идут новые шаги, а остановка его возвращает.
     hold("shop.invalid", "tcp")
     click("aside [data-act=steps]")

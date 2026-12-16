@@ -78,6 +78,7 @@ const step = (s) => h("li", { key: s.id, class: `hop is-${s.state}`, "data-step-
 const ladder = (s, p) => h("div", { key: "steps", class: "hops", role: "group", "aria-label": "Проверка по шагам" },
   h("h2", null, !p.busy && s.open && s.open.from !== "steps" ? h("span", { class: "dim" }, "Ранее. ") : "", p.busy ? "Проверяю по шагам" : p.stop ? `Остановилось на шаге ${p.stop}` : p.proxy ? "По шагам не проверить" : "Дошло до ответа"),
   h("div", { class: "dim small" }, p.busy ? "Прежние ответы остаются на месте, пока не пришли новые" : s.open?.from === "steps" ? "" : `Проверено ${ago(p.ended ?? 0)}`),
+  (p.caveats ?? []).map((t) => h("p", { key: t, class: "caveat wrap" }, t)),
   h("ol", { class: "sel" }, p.list.map(step)),
   !p.busy && p.fix && h("p", { class: "info wrap" }, p.fix),
   h("p", { class: "dim small" }, p.busy || p.proxy ? "" : `Это один запрос с этой машины${p.tunnel ? " через VPN" : ""}: как сайт открывается у других, по нему не узнать.`));

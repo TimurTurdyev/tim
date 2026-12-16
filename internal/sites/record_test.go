@@ -124,7 +124,7 @@ func TestRemovedInQueue(t *testing.T) {
 func TestBypassRule(t *testing.T) {
 	peer := netip.MustParseAddr("192.0.2.17")
 	for addr, want := range map[string]string{"shop.invalid": "настроен: shop", "192.0.2.17": "настроен: 192", "192.0.2.0/24": "настроен: 192.0.2.0/24",
-		"other.invalid": "не настроен", "as:64500": "не сверялись"} {
+		"other.invalid": "не настроен", "as:64500": "Среди имен и адресов обхода VPN нет, сети as: не сверялись"} {
 		if got := bypassRule([]config.Host{{Addr: addr}}, "shop.invalid", peer); !strings.Contains(got, want) {
 			t.Errorf("%s: %s", addr, got)
 		}

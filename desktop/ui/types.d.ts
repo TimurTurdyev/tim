@@ -22,7 +22,7 @@ export interface LoginAnswer { plan?: LoginPlan; done?: { backup: string; restor
 export interface Check { name: string; level: Level; text: string; why?: string; fix?: string; at?: number; retry?: { unread: string; since: number }; part?: boolean; unread?: string; parts?: { name: string; level: Level; why?: string; at?: number; old?: boolean }[] }
 /** was - прошлый удачный ответ, rule - что настроено, а не что было. */
 export interface SiteStep { id: string; name: string; state: "wait" | "ask" | "done" | "fail" | "late" | "skip"; level: Level; text?: string; note?: string; rule?: string; at?: number; was?: { text: string; at: number } }
-export interface Steps { busy: boolean; started: number; ended?: number; list: SiteStep[]; stop?: string; level: Level; text?: string; fix?: string; tunnel?: boolean; redirect?: string; proxy?: boolean }
+export interface Steps { busy: boolean; started: number; ended?: number; list: SiteStep[]; stop?: string; level: Level; text?: string; fix?: string; tunnel?: boolean; redirect?: string; proxy?: boolean; caveats?: string[] }
 export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null; open?: { level: Level; text: string; brief?: string; at: number; from: "check" | "steps" | "watch" }; steps?: Steps; follow?: Follow }
 export interface Follow { every: number; started: number; asked?: number; text?: string; state?: "up" | "down"; held?: number; count: number }
 export interface SitePlan { file: string; diff: { line: number; sign: string; text: string }[]; code: string; notes?: string[]; host?: string }

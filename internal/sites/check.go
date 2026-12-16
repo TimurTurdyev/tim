@@ -82,7 +82,7 @@ func check(env *app.Env, args []string, o checkOptions) error {
 	}
 	rows := checkRows(hosts, aliases, from)
 	domains := roundDomains(hosts)
-	watchDomains(domains)
+	watchDomains(domains, !o.notify)
 	if o.notify {
 		watchOutsides(env, domains)
 	}
