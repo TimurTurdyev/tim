@@ -122,7 +122,8 @@ func parseMod(c Command, settings string) Mod {
 
 // Load запускает мод: отчет разобранный и как он есть - второй получает окно.
 func (m Mod) Load(args ...string) (report.Report, json.RawMessage, error) {
-	env := environ()
+	// Мод запускается и сам, по расписанию: с этой меткой tim request из него ничего не отправит.
+	env := append(environ(), "TIM_MOD=1")
 	if runner.DryRun {
 		env = append(env, "TIM_DRY_RUN=1")
 	}

@@ -24,7 +24,7 @@ var (
 	// конфига tim.
 	public       = []string{"report", "sitecheck"}
 	publicDenied = []string{"app", "config", "privileged", "runner", "tui", "ui", "view"}
-	sections     = []string{"bypass", "disk", "ext", "home", "local", "machine", "motd", "servers", "shell", "sites",
+	sections     = []string{"bypass", "disk", "ext", "home", "local", "machine", "motd", "request", "servers", "shell", "sites",
 		"tools"}
 	// Разрешённые зависимости раздела от раздела: строго в одну сторону.
 	sectionDeps = map[string][]string{

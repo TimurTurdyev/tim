@@ -189,7 +189,8 @@ func setupHelp() {
 			names[i] = ui.Label(n)
 		}
 		return strings.Join(names, " ") + ui.Dim("  - что каждая делает: tim help utils") +
-			"\n  " + ui.Label("tool") + "  инструменты для файлов и потоков: JSON, CSV, YAML, JWT, картинки" + ui.Dim("  - каталог: tim tool")
+			"\n  " + ui.Label("tool") + "  инструменты для файлов и потоков: JSON, CSV, YAML, JWT, картинки" + ui.Dim("  - каталог: tim tool") +
+			"\n  " + ui.Label("request") + "  HTTP-запрос с телом и авторизацией, шаблоны, сравнение ответов" + ui.Dim("  - tim request --help")
 	})
 	cobra.AddTemplateFunc("useline", func(s string) string { return strings.Replace(s, "[flags]", ui.Dim("[флаги]"), 1) })
 	root.SetUsageTemplate(usageTemplate)

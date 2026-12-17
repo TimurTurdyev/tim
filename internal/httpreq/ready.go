@@ -97,6 +97,38 @@ func Prepare(t Template, list []Var, file []byte, limit time.Duration) (*Ready, 
 	return r, nil
 }
 
+// Preview: что уйдет, когда секретов еще нет или их не стоит читать. Вместо них - условные значения, которых не видно.
+// С ошибкой возвращается и цель, если она уже понятна.
+func Preview(t Template, list []Var, file []byte) (Look, error) {
+	list, t.Query, t.Headers = slices.Clone(list), slices.Clone(t.Query), slices.Clone(t.Headers)
+	for i := range list {
+		if list[i].Secret {
+			list[i].Value = "1"
+		}
+	}
+	for _, rows := range [][]Pair{t.Query, t.Headers} {
+		for i, p := range rows {
+			if p.Value == "" && p.Name != "" && (p.Secret || SecretName(p.Name)) {
+				rows[i].Value, rows[i].Secret = "1", true
+			}
+		}
+	}
+	if t.Auth.Kind != "" && t.Auth.Value == "" {
+		t.Auth.Value = "1"
+	}
+	r, err := Prepare(t, list, file, UsualTime)
+	if err == nil {
+		return r.Look(), nil
+	}
+	look := Look{Method: t.Method, Changes: Changes(t.Method), Headers: []Field{}}
+	if v, bad := newVars(list); bad == nil {
+		if a, bad := v.address(t); bad == nil {
+			look.Origin, look.Path = a.Origin(), a.shown
+		}
+	}
+	return look, err
+}
+
 // Origin: схема, имя и порт цели.
 func (r *Ready) Origin() string { return r.addr.Origin() }
 
@@ -208,6 +240,9 @@ func (r *Ready) rows(v *vars, rows []Pair) error {
 		value = strings.Trim(value, " \t")
 		if !headerValue(value) {
 			return fault("headers", "в значении заголовка %s перевод строки или управляющий символ", name)
+		}
+		if value == "" && len(v.missing) == 0 && (p.Secret || SecretName(name)) {
+			return fault("headers", "впиши значение заголовка %s: оно не хранится", name)
 		}
 		h := Field{Name: name, Value: value, Secret: p.Secret || secret || SecretName(name)}
 		r.secret = r.secret || h.Secret && value != ""

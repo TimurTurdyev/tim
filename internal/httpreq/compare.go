@@ -22,6 +22,7 @@ type Difference struct {
 	// Body: same, diff, none - сравнивать нечего, unread - построчно сравнить нельзя, причина в Notes.
 	Body  string    `json:"body"`
 	Rows  []kit.Row `json:"rows,omitempty"`
+	Patch string    `json:"-"` // то же в виде unified diff
 	Notes []string  `json:"notes,omitempty"`
 }
 
@@ -83,7 +84,7 @@ func (d *Difference) body(ctx context.Context, a, b *Response, pretty bool) {
 		d.Notes = append(d.Notes, "Тела разные, построчно сравнить не вышло: "+r.Fault.Quiet())
 		return
 	}
-	d.Body, d.Rows = "diff", r.Diff
+	d.Body, d.Rows, d.Patch = "diff", r.Diff, r.Text
 	for _, n := range r.Notes {
 		d.Notes = append(d.Notes, n.Text)
 	}

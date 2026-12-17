@@ -24,9 +24,14 @@ import (
 	"github.com/TimurTurdyev/tim/report"
 )
 
+// manual: дерево, которое выполняется только набранной в терминале командой. Экран, поиск и недавнее его не запускают.
+const manual = "request"
+
+var errManual = errors.New("запросы отсюда не отправляются: набери tim request в терминале или открой раздел \"Запросы\" в окне")
+
 // notRemembered: команды, которые не предлагать в недавнем: справка, служебные, шим, сводка терминала.
 var notRemembered = map[string]bool{"help": true, "completion": true, "__complete": true, "__completeNoDesc": true,
-	"version": true, "init": true, "status": true, "go": true, "ui": true}
+	"version": true, "init": true, "status": true, "go": true, "ui": true, manual: true}
 
 // argsHidden: команды, чьи аргументы не пишутся в недавнее - в них бывают токены, заголовки и чужие команды.
 var argsHidden = map[string]bool{"http": true, "ssh": true, "each": true, "hook": true, "tool": true}
@@ -179,6 +184,9 @@ func (h *Home) inside(args []string) (string, error) {
 // capture: команда без терминала, вывод собирается. С withReport отчёт команды забирает окно результата,
 // а не текст: фоновым вызовам (Env.Inside) нужен именно текст.
 func (h *Home) capture(args []string, withReport bool) (string, *report.Report, error) {
+	if isManual(args) {
+		return "", nil, errManual
+	}
 	prevIn, prevDis := runner.NoInput, tui.Disabled
 	runner.NoInput, tui.Disabled = true, true
 	defer func() { runner.NoInput, tui.Disabled = prevIn, prevDis }()
@@ -207,9 +215,19 @@ func (h *Home) capture(args []string, withReport bool) (string, *report.Report, 
 	return out, rep, err
 }
 
+// isManual: первое слово после общих флагов - manual.
+func isManual(args []string) bool {
+	i := slices.IndexFunc(args, func(a string) bool { return !strings.HasPrefix(a, "-") && a != "tim" })
+	return i >= 0 && args[i] == manual
+}
+
 // after выполняет команду уже в терминале, после закрытия экрана; строка с "$" - чтобы было видно,
 // что экран закрылся ради неё, а не упал.
 func (h *Home) after(args []string) {
+	if isManual(args) {
+		ui.Println(ui.Warn(errManual.Error()))
+		return
+	}
 	ui.Println(ui.Dim("$ tim " + strings.Join(args, " ")))
 	h.resetFlags(args)
 	h.root.SetArgs(args)
@@ -250,6 +268,9 @@ func (h *Home) recentEntries() []tui.CommandEntry {
 	}
 	var items []item
 	for line, e := range visits.Commands() {
+		if isManual(strings.Fields(line)) {
+			continue
+		}
 		items = append(items, item{line, e.Last})
 	}
 	slices.SortFunc(items, func(a, b item) int { return b.last.Compare(a.last) })
@@ -291,7 +312,7 @@ func (h *Home) collectCommands() []tui.CommandEntry {
 	var walk func(c *cobra.Command, path string)
 	walk = func(c *cobra.Command, path string) {
 		for _, sub := range c.Commands() {
-			if sub.Hidden || sub.Name() == "help" || sub.Name() == "completion" || sub.Name() == "ui" {
+			if sub.Hidden || sub.Name() == "help" || sub.Name() == "completion" || sub.Name() == "ui" || sub.Name() == manual {
 				continue
 			}
 			line := strings.TrimSpace(path + " " + sub.Name())

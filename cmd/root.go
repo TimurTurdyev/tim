@@ -21,6 +21,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/local"
 	"github.com/TimurTurdyev/tim/internal/machine"
 	"github.com/TimurTurdyev/tim/internal/motd"
+	"github.com/TimurTurdyev/tim/internal/request"
 	"github.com/TimurTurdyev/tim/internal/runner"
 	"github.com/TimurTurdyev/tim/internal/servers"
 	"github.com/TimurTurdyev/tim/internal/shell"
@@ -68,7 +69,7 @@ var groups = []struct {
 	{"servers", "Серверы", []string{"server", "servers", "ssh", "tunnel"}},
 	{"net", "Сеть", []string{"vpn", "route", "direct", "net", "ip"}},
 	{"sites", "Сайты", []string{"site", "audit", "domain", "mail", "dns", "cert", "http", "check", "notify"}},
-	{"util", "Утилиты", append([]string{"tool"}, utilCmds...)},
+	{"util", "Утилиты", append([]string{"tool", "request"}, utilCmds...)},
 	{"self", "Сам tim", []string{"init", "config", "data", "doctor", "version", "self-update", "render", "mod"}},
 }
 
@@ -107,6 +108,7 @@ func init() {
 func sectionCommands() [][]*cobra.Command {
 	return [][]*cobra.Command{
 		tools.Commands(),
+		request.Commands(),
 		local.Commands(env),
 		shell.Commands(env),
 		machine.Commands(env),
