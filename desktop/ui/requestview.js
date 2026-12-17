@@ -5,7 +5,7 @@ import { panel } from "./requestbook.js";
 import { auths, bodies, hidden, methods } from "./requestdraft.js";
 import { changes, code } from "./toolview.js";
 
-/** @import { Answer, Book, Difference, Pair } from "./types.js" */
+/** @import { Answer, Book, Pair } from "./types.js" */
 /** @import { Does, State } from "./requests.js" */
 /** @typedef {{ s: State, book: Book, back: string, does: Does }} View */
 /** @typedef {import("./vendor/preact/index.js").ComponentChildren} Kids */
@@ -32,7 +32,7 @@ function pairs(v, kind) {
   /** @param {number} i @param {Partial<Pair> | null} part */
   const put = (i, part) => {
     const next = [...list];
-    if (!part) next.splice(i, 1); else next[i] = { ...(next[i] ?? { name: "" }), ...part };
+    if (!part) { next.splice(i, 1); v.does.cover(kind); } else next[i] = { ...(next[i] ?? { name: "" }), ...part };
     v.does.edit({ [kind]: next });
   };
   return h("div", { class: "q-rows" }, [...list, /** @type {Pair} */ ({ name: "" })].map((p, i) => {
@@ -124,15 +124,16 @@ function content(a, s) {
 /** @param {View} v @param {Answer} a */
 const heads = ({ s, does }, a) => h("dl", { class: "q-heads sel mono" }, a.headers.map((f, i) => [h("dt", { key: `${i}k` }, f.name), h("dd", { key: `${i}v` }, f.secret && !s.seen.has(`head${i}`) ? h("button", { class: "quiet", onClick: () => { s.seen.add(`head${i}`); does.draw(); } }, "Показать") : f.value)]));
 
-/** @param {Difference | null} d @returns {Kids} */
-function difference(d) {
+/** @param {State} s @returns {Kids} */
+function difference({ diff: d, pinned, got }) {
+  const apart = pinned?.env !== got?.env, of = (/** @type {string | undefined} */ env) => apart ? `, ${env || "без окружения"}` : "";
   if (!d) return h("div", { class: "empty" }, "Закрепи ответ и отправь запрос еще раз");
   if (d.error) return h("div", { class: "empty" }, d.error);
   const body = { same: "то же", diff: "отличается", none: "пустое у обоих", unread: "отличается" }[d.body];
   return [h("div", { key: "code", class: "q-code" }, h("span", null, "Код ", d.was_status === d.now_status ? `${d.now_status}, тот же` : h("b", { class: "warn" }, `${d.was_status} -> ${d.now_status}`)),
     h("span", null, `Тело ${body}`), h("span", null, d.headers.length ? `Заголовки отличаются: ${d.headers.length}` : "Заголовки те же")),
   (d.notes ?? []).map((t) => h("div", { key: t, class: "say info" }, h("i", { class: "dot" }), h("span", null, t))),
-  d.rows && [h("div", { key: "legend", class: "q-legend small dim" }, h("span", null, "закрепленный"), h("span", null, "новый")), raw(d, "rows", () => changes(d.rows ?? []))],
+  d.rows && [h("div", { key: "legend", class: "q-legend small dim" }, h("span", { class: "cut" }, `закрепленный${of(pinned?.env)}`), h("span", { class: "cut" }, `новый${of(got?.env)}`)), raw(d, "rows", () => changes(d.rows ?? []))],
   d.headers.length > 0 && h("div", { key: "heads", class: "q-changed sel mono" }, d.headers.map((x) => h("div", { key: x.name }, h("b", null, x.name), x.secret ? h("span", { class: "dim" }, "отличается, значение скрыто") : [h("span", { class: "minus" }, x.was?.join("\n") || "не было"), h("span", { class: "plus" }, x.now?.join("\n") || "пропал")])))];
 }
 
@@ -164,7 +165,7 @@ function right(v) {
   a.status >= 300 && a.status < 400 && a.headers.some((f) => f.name === "Location") && h("div", { class: "say info" }, h("i", { class: "dot" }), h("span", null, `Перехода не было. Сервер зовет на ${a.headers.find((f) => f.name === "Location")?.value}`)),
   tablist(tabs, s.side, (side) => { does.set({ side, said: "" }); if (s.query) does.seek(0); }, "", [h("span", { key: "grow", class: "grow" }), a.json && s.side !== "headers" && button(s.pretty ? "Показать как пришло" : "Показать с отступами", "indent", does.pretty, { bare: true, cls: "quiet", on: s.pretty }),
     s.side !== "headers" && input("Найти", s.query, (query) => { does.set({ query }); does.seek(0); }, { id: "q-find" }), s.side !== "headers" && s.query && h("span", { key: "said", class: "dim small" }, s.said)]),
-  h("div", { class: "q-out", id: "q-out", key: `${s.got?.id} ${s.side}` }, s.side === "headers" ? heads(v, a) : s.side === "diff" ? difference(s.diff) : content(a, s)));
+  h("div", { class: "q-out", id: "q-out", key: `${s.got?.id} ${s.side}` }, s.side === "headers" ? heads(v, a) : s.side === "diff" ? difference(s) : content(a, s)));
 }
 
 /** @param {View} v */

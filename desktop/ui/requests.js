@@ -62,11 +62,15 @@ function forget(why) {
   s.seen.clear();
 }
 
+/** Раскрытое помнится по месту в списке: список сменился - все снова прикрыто. @param {string} list */
+const cover = (list) => s.seen.forEach((id) => { if (id.startsWith(list)) s.seen.delete(id); });
+
 /** Набранное больше не про прежний запрос: идущий останавливается, поздний ответ не покажется. */
 function turnOver() {
   turn++;
   if (s.phase !== "idle") { post("stop", { seq: ++seq }); s.phase = "idle"; }
   s.got = s.failed = s.diff = null;
+  cover("head");
   if (s.side === "diff") s.side = "body";
 }
 
@@ -172,6 +176,7 @@ async function send() {
 async function fly(ticket, mine) {
   if (mine !== turn || s.phase !== "idle" || !root) return;
   Object.assign(s, { phase: "wait", since: Date.now(), failed: null, got: null, diff: null, said: "", side: "body" });
+  cover("head");
   const name = env()?.name ?? "";
   draw();
   /** @type {Arrived} */
@@ -214,7 +219,7 @@ function openSaved(r) {
 const unlessLost = (title, run) => print(s.draft) === s.clean ? run() : host.ask(title, "Несохраненные правки запроса пропадут.", "Продолжить", "danger", run);
 
 const does = {
-  draw, look, send, change,
+  draw, look, send, change, cover,
   edited: () => print(s.draft) !== s.clean,
   /** Правка черновика. @param {Partial<Draft>} part */
   edit(part) {
@@ -280,11 +285,21 @@ const does = {
     if (s.diff) await compare(s.side);
     draw();
   },
-  /** @param {string} what @param {boolean} file */
-  async take(what, file) {
-    const whole = s.got?.answer.whole;
+  /** Скрытое и неполное наружу - только после вопроса. Номер ответа берется до него: уйдет тот, о котором спросили. @param {string} what @param {boolean} file */
+  take(what, file) {
+    const got = s.got;
+    if (!got) return;
+    const { whole, headers } = got.answer, go = () => { does.export(got.id, whole, what, file); };
+    const names = [...new Set(headers.filter((f) => f.secret).map((f) => f.name))].join(", "), part = whole || what === "headers" ? "" : "Это только часть ответа: целиком он не пришел.";
+    if (what === "snapshot") return host.ask(whole ? "Сохранить снимок ответа?" : "Сохранить снимок части ответа?", [`В файл попадут тело и все заголовки${names ? `, со скрытыми значениями: ${names}` : ""}.`, part].filter(Boolean).join("\n"), "Сохранить снимок", "main", go);
+    if (what === "headers" && names) return host.ask("Скопировать со скрытыми значениями?", `В буфер попадут и они: ${names}.`, "Скопировать все", "main", go);
+    if (file && part) return host.ask("Сохранить только часть?", part, "Сохранить часть", "main", go);
+    go();
+  },
+  /** @param {string} id @param {boolean} whole @param {string} what @param {boolean} file */
+  async export(id, whole, what, file) {
     /** @type {{ path?: string, error?: string }} */
-    const r = await post("take", { id: s.got?.id ?? "", what, file });
+    const r = await post("take", { id, what, file });
     if (r.error) host.toast(r.error);
     else if (r.path) host.toast(`Сохранено: ${r.path.split("/").at(-1)}${whole ? "" : ", это только часть ответа"}`);
     else if (!file) host.toast(whole || what === "headers" ? "Скопировано" : "Скопирована только пришедшая часть");

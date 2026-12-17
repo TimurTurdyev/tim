@@ -33,7 +33,6 @@ type Ready struct {
 	headers []Field
 	body    []byte
 	has     bool // тело есть, пусть и пустое
-	names   []string
 	secret  bool
 	proxy   *url.URL
 	notes   []string

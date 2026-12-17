@@ -58,8 +58,7 @@ func (a address) hostPort(always bool) string {
 }
 
 func (a address) target() string {
-	switch {
-	case a.query != "" || a.force:
+	if a.query != "" || a.force {
 		return a.path + "?" + a.query
 	}
 	return a.path
