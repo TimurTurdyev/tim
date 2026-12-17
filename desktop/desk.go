@@ -94,11 +94,12 @@ type desk struct {
 	win, menu *application.WebviewWindow
 	tray      *application.SystemTray
 	tools     *desktopTools
+	requests  *desktopRequests
 	album     *album
 	quick     *application.WebviewWindow // только на Mac
 	key       *quickKey
 	active    atomic.Bool // tim - активная программа
-	leaving   atomic.Bool // человек подтвердил выход с работающей очередью
+	leaving   atomic.Bool // человек подтвердил выход с незаконченным
 }
 
 func now() int64 { return time.Now().UnixMilli() }
@@ -185,14 +186,15 @@ func (a *desk) albumEnded(text string) { a.call("pictures", text) }
 // closeMain прячет окно и стирает все, что в нем было. Готовые картинки остаются на диске.
 func (a *desk) closeMain() {
 	a.album.clear()
+	a.requests.clear()
 	a.win.ExecJS("window.tim?.wipe()")
 	a.tools.haltIf(func(id string) bool { return !strings.HasPrefix(id, quickMark) })
 	a.win.Hide()
 }
 
-// mayQuit: с работающей очередью программа сначала спрашивает.
+// mayQuit: с работающей очередью и несохраненным запросом программа сначала спрашивает.
 func (a *desk) mayQuit() bool {
-	if a.leaving.Load() || !a.album.busy() {
+	if a.leaving.Load() || !a.album.busy() && !a.requests.busy() {
 		return true
 	}
 	go func() {

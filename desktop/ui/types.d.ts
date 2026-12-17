@@ -81,6 +81,33 @@ export interface Album {
   pictures: AlbumPicture[] | null; total: { done: number; failed: number; left: number; before: number; after: number };
 }
 
+/** Раздел "Запросы": поля те же, что в httpreq, reqbook и requests.go. */
+export interface Pair { name: string; value?: string; bare?: boolean; off?: boolean; secret?: boolean }
+export interface Auth { kind?: string; header?: string; user?: string; value?: string }
+export interface Template { method: string; url: string; query?: Pair[]; headers?: Pair[]; auth?: Auth; body_kind?: string; body?: string }
+export interface Var { name: string; value?: string; secret?: boolean }
+export interface Mark { id: string; rev: string }
+export interface Collection extends Mark { name: string }
+export interface SavedRequest extends Mark { collection: string; name: string; template: Template }
+export interface Env extends Mark { name: string; vars: Var[] }
+export interface Link { id: string; name?: string; state: "same" | "changed" | "gone" }
+export interface Past { at: string; method: string; outcome: string; status?: number; took_ms: number; from: string; template?: Link; env?: Link }
+export interface Book { collections: Collection[]; requests: SavedRequest[]; environments: Env[]; error?: string; stale?: boolean; saved?: Mark; runs?: Past[] }
+export interface Field { name: string; value: string; secret?: boolean }
+export interface Look { method: string; origin: string; path: string; headers: Field[]; proxy?: string; notes?: string[]; changes: boolean; secret: boolean }
+export interface Fault { part: string; text: string; missing?: string[]; offset: number }
+export interface Plan { look: Look; fault?: Fault; missing: string[]; stale?: boolean; ticket?: string; gone?: boolean }
+export interface Answer {
+  method: string; at: string; status: number; reason: string; headers: Field[]; took_ms: number; wire_bytes: number; broken?: string; cut?: boolean; packed?: string;
+  kind: "none" | "empty" | "text" | "binary"; json: boolean; size: number; whole: boolean; text: string; pretty?: string; clipped?: boolean; charset?: string;
+}
+export interface Failure { kind: string; text: string; sent: boolean; took_ms: number }
+export interface Arrived { id?: string; failure?: Failure; gone?: boolean; error?: string; answer?: Answer }
+export interface Difference {
+  same: boolean; was_status: number; now_status: number; headers: { name: string; was?: string[]; now?: string[]; secret?: boolean }[];
+  body: "same" | "diff" | "none" | "unread"; rows?: ToolRow[]; notes?: string[]; error?: string;
+}
+
 declare global {
   interface Window {
     tim?: {

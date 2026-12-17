@@ -54,6 +54,7 @@ check: types
 	go build -tags mcp -o build/tim-desktop-check .
 	python3 check.py
 	python3 check.py --sites
+	python3 check.py --requests
 
 types:
 	$(TSC) -p ui/jsconfig.json

@@ -4,6 +4,7 @@ import * as hotkey from "./hotkey.js";
 import { bytes, count, esc, icon } from "./html.js";
 import * as recipes from "./recipes.js";
 import * as rows from "./rows.js";
+import { find } from "./seek.js";
 import { fits, groups, guess, tools } from "./toolspec.js";
 import { outcome, paintWarn, refusal } from "./toolview.js";
 
@@ -371,42 +372,8 @@ function spent() {
 
 /** @param {number} by */
 function seek(by) {
-  const box = $("#t-out .res"), q = field("#t-in")?.value.toLowerCase() ?? "", hits = $("#t-hits");
-  // @ts-ignore: описания CSS.highlights нет в выбранной версии типов
-  const marks = window.CSS?.highlights, Mark = window.Highlight;
-  marks?.clear();
-  if (!box || !hits) return;
-  if (!q) { hits.textContent = ""; return; }
-  const all = (box.textContent ?? "").toLowerCase(), at = [];
-  for (let i = all.indexOf(q); i >= 0 && at.length < 5000; i = all.indexOf(q, i + q.length)) at.push(i);
-  const now = at.length ? (Number(box.dataset.at ?? 0) + by + at.length) % at.length : 0;
-  box.dataset.at = String(now);
-  hits.textContent = at.length ? `${now + 1} из ${at.length}` : "нет";
-  if (!at.length || !marks) return;
-  /** @type {Range[]} */
-  const ranges = [];
-  const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  let node = walk.nextNode(), from = 0;
-  /** @param {number} n @returns {[Node, number] | null} */
-  const spot = (n) => {
-    while (node && n > from + (node.nodeValue?.length ?? 0)) { from += node.nodeValue?.length ?? 0; node = walk.nextNode(); }
-    return node && [node, n - from];
-  };
-  for (const i of at) {
-    const a = spot(i), b = a && spot(i + q.length);
-    if (!a || !b) break;
-    const r = document.createRange();
-    r.setStart(...a);
-    r.setEnd(...b);
-    ranges.push(r);
-  }
-  marks.set("found", new Mark(...ranges));
-  const cur = ranges[now];
-  if (!cur) return;
-  marks.set("found-now", new Mark(cur));
-  cur.startContainer.parentElement?.scrollIntoView({ block: "nearest" });
-  const spotAt = cur.getBoundingClientRect(), frame = box.getBoundingClientRect();
-  if (spotAt.top < frame.top || spotAt.bottom > frame.bottom) box.scrollTop += spotAt.top - frame.top - frame.height / 2;
+  const hits = $("#t-hits");
+  if (hits) hits.textContent = find($("#t-out .res"), field("#t-in")?.value ?? "", by);
 }
 
 /** @param {File | null | undefined} f */

@@ -28,6 +28,8 @@ func TestJudgeLine(t *testing.T) {
 		"неизвестно":                        runAsk,
 		"disk":                              runTerminal,
 		"ssh prod":                          runTerminal,
+		"request http://localhost/":         runManual,
+		"tim -y request run shop/order":     runManual,
 		"":                                  runTerminal,
 		"tim":                               runTerminal,
 	}

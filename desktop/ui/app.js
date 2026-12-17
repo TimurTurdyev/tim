@@ -1,6 +1,8 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
 import { age, ago, bytes, esc, icon, put, span } from "./html.js";
+import * as album from "./album.js";
 import * as logins from "./logins.js";
+import * as requests from "./requests.js";
 import * as sites from "./sites.js";
 import * as siteList from "./sitelist.js";
 import * as tools from "./tools.js";
@@ -24,7 +26,7 @@ let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null,
   disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
   machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
-  { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }, { id: "disk", title: "Диск", icon: "disk" }, { id: "tools", title: "Инструменты", icon: "tools" }];
+  { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }, { id: "disk", title: "Диск", icon: "disk" }, { id: "tools", title: "Инструменты", icon: "tools" }, { id: "requests", title: "Запросы", icon: "send" }];
 /** Места внутри раздела: в меню слева их нет, выделен сам раздел. */
 const inner = [{ id: "logins", title: "Входы SSH", icon: "lock", of: "servers" }];
 const places = [...sections, ...inner];
@@ -53,7 +55,7 @@ const root = document.documentElement;
 const $ = (q) => document.querySelector(q);
 /** @param {string} what @param {...string} args */
 const act = (what, ...args) => fetch(`/api/do?${new URLSearchParams([["what", what], ...args.map((a) => ["arg", a])])}`, { method: "POST" });
-const isList = () => at !== "tools" && places.some((s) => s.id === at);
+const isList = () => at !== "tools" && at !== "requests" && places.some((s) => s.id === at);
 const openMod = () => data.mods?.find((m) => `mod:${m.name}` === at);
 const covered = () => !!$("#over")?.childElementCount;
 
@@ -104,8 +106,10 @@ function groups() {
 function draw() {
   if (inMenu) return drawMenu();
   const mod = openMod(), run = at.startsWith("run:");
+  if (at !== "requests") requests.leave();
   if (at === "tools") return drawTools();
   tools.leave();
+  if (at === "requests") return drawRequests();
   if (!mod && !run && !isList()) at = "now";
   fadeReturned();
   if (at === "now") pickTrouble();
@@ -133,6 +137,18 @@ function drawTools() {
   put($("nav"), views.nav(data, inner.find((x) => x.id === at)?.of ?? at, data.mac ? "\u2318K" : "Ctrl K"));
   const section = $(".tools"), id = tools.has(chosen.tools) ? chosen.tools : undefined;
   if (section) tools.show(section, id, backLink(), { open: openTool, home: () => jump("tools"), toast, ask: (title, text, yes, run) => ask(title, text, yes, "danger", run) });
+}
+
+/** Запросы, как и инструменты, рисуют себя сами. */
+function drawRequests() {
+  const app = $("#app");
+  if (app && app.dataset.kind !== "requests") {
+    app.dataset.kind = "requests";
+    app.innerHTML = '<nav></nav><main class="mod-view"><section class="requests"></section></main>';
+  }
+  put($("nav"), views.nav(data, at, data.mac ? "\u2318K" : "Ctrl K"));
+  const section = $(".requests");
+  if (section) requests.show(section, backLink(), { ask, toast });
 }
 
 /** Инструмент из каталога или из другого инструмента: Назад вернет туда. @param {string} id */
@@ -404,8 +420,16 @@ function backLink() {
   return `<button class="back" data-back title="Назад (Esc)">${icon("back")}<span class="cut">${esc(title)}</span></button>`;
 }
 
+/** Уход из запросов стирает несохраненное: сначала вопрос. Верно, если идти дальше должен ответ на него. @param {string} to @param {() => void} next */
+function kept(to, next) {
+  const lose = at === "requests" && to !== at ? requests.losing() : "";
+  if (lose) ask("Уйти из запросов?", lose, "Уйти", "danger", () => { requests.leave(); next(); });
+  return !!lose;
+}
+
 /** На то же место; из находки поиска - в поиск с тем же запросом. */
 function back() {
+  if (trail.length && kept("", back)) return;
   const p = trail.pop(), line = at.startsWith("run:") ? at.slice(4) : "";
   if (!p) return;
   close();
@@ -417,18 +441,20 @@ function back() {
   const input = /** @type {HTMLInputElement | null} */ ($("#filter")), scroll = $(".scroll");
   if (input) input.value = filter;
   if (scroll) scroll.scrollTop = p.scroll;
-  if (at !== "tools") blur();
+  if (at !== "tools" && at !== "requests") blur();
   if (p.search) find(p.search.query, p.search.pick, line);
 }
 
 /** Переход из содержимого: Esc вернет сюда. @param {string} section @param {string} [id] @param {Place} [origin] */
 function follow(section, id, origin = here()) {
+  if (kept(section, () => follow(section, id, origin))) return;
   if (section !== origin.at || origin.search || (section === "tools" && id !== origin.id)) trail.push(origin);
   go(section, id);
 }
 
 /** Переход из меню слева, по цифре или от значка: возвращаться некуда. @param {string} section @param {string} [id] */
 function jump(section, id) {
+  if (kept(section, () => jump(section, id))) return;
   const past = trail.splice(0);
   if (section === "tools") chosen.tools = id;
   go(section, id, past);
@@ -449,7 +475,7 @@ function go(section, id, past = trail) {
   if (id) { chosen[at] = id; picked = true; }
   if (moved || id) filter = "";
   draw();
-  if (section === "tools") return;
+  if (section === "tools" || section === "requests") return;
   const input = /** @type {HTMLInputElement | null} */ ($("#filter")), scroll = $(".scroll");
   if (input) input.value = filter;
   if (moved && scroll) scroll.scrollTop = 0;
@@ -581,6 +607,7 @@ document.addEventListener("keydown", (e) => {
   const command = data.mac ? e.metaKey : e.ctrlKey, el = document.activeElement;
   const press = el instanceof HTMLElement && el.matches("a, .row, .tile") ? () => el.click() : undefined;
   if (at === "tools" && !covered() && tools.key(e, command)) return;
+  if (at === "requests" && !covered() && requests.key(e, command)) return;
   /** @type {Record<string, (() => unknown) | undefined>} */
   const keys = command
     ? { KeyK: () => search ? close() : find(), KeyF: () => $("#filter")?.focus(), KeyR: refresh, BracketLeft: () => covered() ? close() : back(), ...Object.fromEntries(sections.map((s, i) => [`Digit${i + 1}`, () => jump(s.id)])) }
@@ -600,7 +627,11 @@ setInterval(() => { if (at === "disk" && data.disk.busy || data.runs?.some((r) =
 // Файл, брошенный мимо инструмента, не должен открыться вместо страницы.
 for (const type of ["dragover", "drop"]) document.addEventListener(type, (e) => { if (e instanceof DragEvent && e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
 
-/** Закрывают окно или программу, а очередь картинок еще идет. @param {string} how */
-const askLeave = (how) => ask("Остановить очередь картинок?", "Картинки еще сжимаются. Готовые останутся в папке, остальные сжаты не будут.", how === "quit" ? "Остановить и выйти" : "Остановить и закрыть", "danger", () => act(`${how}-sure`));
-window.tim = { wipe: tools.wipe, pictures: tools.pictures, dropped: tools.dropped, askStop: askLeave, pull, open, askRun, find: () => find(), go: jump, toast, result };
+/** Закрывают окно или программу, а в них есть незаконченное. @param {string} how */
+const askLeave = (how) => {
+  const lose = [album.busy() && "Картинки еще сжимаются. Готовые останутся в папке, остальные сжаты не будут.", requests.losing()].filter(Boolean).join("\n"), done = how === "quit" ? "выйти" : "закрыть";
+  if (!lose) return act(`${how}-sure`);
+  ask(album.busy() ? "Остановить очередь картинок?" : how === "quit" ? "Выйти из tim?" : "Закрыть окно?", lose, album.busy() ? `Остановить и ${done}` : done.charAt(0).toUpperCase() + done.slice(1), "danger", () => act(`${how}-sure`));
+};
+window.tim = { wipe: () => { tools.wipe(); requests.wipe(); }, pictures: tools.pictures, dropped: tools.dropped, askStop: askLeave, pull, open, askRun, find: () => find(), go: jump, toast, result };
 pull();

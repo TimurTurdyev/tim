@@ -29,6 +29,7 @@ const (
 	runNow      = iota // только читает
 	runAsk             // может что-то изменить
 	runTerminal        // без терминала не работает или идет слишком долго
+	runManual          // только из своего раздела
 )
 
 // reader: команда, которая ничего не меняет, и то, с чем ее можно выполнить без вопроса.
@@ -78,6 +79,9 @@ func judgeLine(line string) ([]string, int) {
 	if len(args) == 0 || slices.Contains(terminalCmds, args[0]) {
 		return args, runTerminal
 	}
+	if n := slices.IndexFunc(args, func(a string) bool { return !strings.HasPrefix(a, "-") }); n >= 0 && args[n] == "request" {
+		return args, runManual
+	}
 	i := slices.IndexFunc(readers, func(r reader) bool { return r.Name == args[0] })
 	if i < 0 {
 		return args, runAsk
@@ -120,6 +124,9 @@ func (a *desk) runLine(line string, sure bool) {
 	case how == runTerminal:
 		a.app.Clipboard.SetText("tim " + line)
 		a.say("Этой команде нужен терминал, она скопирована: tim " + line)
+		return
+	case how == runManual:
+		a.say("Запросы отсюда не отправляются: открой раздел \"Запросы\"")
 		return
 	case how == runAsk && !sure:
 		a.call("askRun", line)

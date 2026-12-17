@@ -36,7 +36,7 @@ const syntax = {
   sql: /(?<dim>--[^\n]*|\/\*[^]*?\*\/)|(?<str>'(?:[^']|'')*')|(?<num>\b\d[\d.]*\b)|(?<key>\b(?:select|from|where|and|or|not|in|is|null|as|on|join|left|right|inner|outer|full|cross|group|order|by|having|limit|offset|union|all|distinct|insert|into|values|update|set|delete|with|case|when|then|else|end|asc|desc|create|table|alter|exists|between|like|returning|over|partition)\b)/gi,
 };
 /** @param {string} text @param {string} [lang] */
-function code(text, lang) {
+export function code(text, lang) {
   const box = el("pre", "res sel mono"), rule = syntax[lang ?? ""];
   box.tabIndex = 0;
   if (text.length > 300_000) {
@@ -71,7 +71,7 @@ function hits(list) {
 }
 
 /** @param {ToolRow[]} rows */
-function changes(rows) {
+export function changes(rows) {
   const box = el("div", "diff sel mono");
   box.tabIndex = 0;
   for (const r of rows) {

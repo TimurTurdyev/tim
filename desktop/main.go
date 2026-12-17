@@ -65,6 +65,8 @@ func main() {
 	a.tools = a.newTools()
 	a.tools.api(mux)
 	recipesAPI(mux)
+	a.requests = &desktopRequests{tools: a.tools}
+	a.requests.api(mux)
 	a.album = a.newAlbum()
 	a.album.api(mux)
 	a.key = a.newQuickKey()
@@ -75,7 +77,7 @@ func main() {
 		Description:    "Что не так на Mac, сайтах и серверах",
 		Icon:           appIcon,
 		Assets:         application.AssetOptions{Handler: guard(mux), DisableLogging: true},
-		OnShutdown:     func() { a.album.halt(); a.haltSites(); runner.StopCaptures() },
+		OnShutdown:     func() { a.album.halt(); a.requests.clear(); a.haltSites(); runner.StopCaptures() },
 		ShouldQuit:     a.mayQuit,
 		Linux:          application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "tim-desktop"},
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: appID, OnSecondInstanceLaunch: func(application.SecondInstanceData) { a.show("") }},
@@ -114,7 +116,7 @@ func (a *desk) windows() {
 			switch {
 			case w != a.win:
 				w.Hide()
-			case a.album.busy():
+			case a.album.busy() || a.requests.busy():
 				a.call("askStop", "close")
 			default:
 				a.closeMain()

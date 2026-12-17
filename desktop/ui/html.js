@@ -36,9 +36,13 @@ const icons = {
   down: '<path d="m6 9 6 6 6-6"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
   steps: '<circle cx="5" cy="5" r="2"/><circle cx="5" cy="12" r="2"/><circle cx="5" cy="19" r="2"/><path d="M11 5h10M11 12h10M11 19h10"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4ZM22 2 11 13"/>',
+  pin: '<path d="M12 17v5M9 3h6l-1 7 4 4v3H6v-3l4-4Z"/>',
+  book: '<path d="M4 19V5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1-2-2 2 2 0 0 1 2-2h14"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  sheet: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M10.5 12 8.5 14l2 2M13.5 12l2 2-2 2"/>',
   code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
 };
 
