@@ -144,11 +144,12 @@ const clock = (at) => new Date(at).toLocaleTimeString("ru", { hour: "2-digit", m
 
 /** @param {View} v */
 function right(v) {
-  const { s, does } = v, a = s.got?.answer, pin = s.pinned, mine = !!pin && pin.id === s.got?.id;
+  const { s, does } = v, a = s.got?.answer, other = s.phase === "wait" || a || s.failed ? does.other() : "", pin = s.pinned, mine = !!pin && pin.id === s.got?.id;
   const pinned = pin && h("div", { class: "q-pin small" }, glyph("pin"), h("span", { class: "cut" }, mine ? "Закреплен этот ответ. Отправь еще раз, чтобы сравнить" : `Закреплен прежний: ${pin.status}, ${clock(pin.at)}${pin.env ? `, ${pin.env}` : ""}`), button("Снять", "", does.unpin, { cls: "quiet" }));
+  const about = other && h("div", { class: "say warn", id: "q-other" }, h("i", { class: "dot" }), h("span", null, `Это про прежний запрос: ${other}`));
   if (!a) {
     const f = s.failed;
-    return h("div", { class: "pane out", id: "q-right" }, pinned, h("div", { class: "invite" },
+    return h("div", { class: "pane out", id: "q-right" }, pinned, about, h("div", { class: "invite" },
       s.phase === "wait" ? [h("b", null, `Жду ответ, ${span((Date.now() - s.since) / 1000)}`), h("span", { class: "dim" }, "Остановка не отменит то, что сервер уже начал")]
         : f ? [h("b", { class: f.kind === "stopped" ? "" : "bad" }, f.text), h("span", { class: "dim" }, f.sent ? "Запрос успел уйти: сервер мог его выполнить. Сам tim не повторяет" : "Запрос не дошел до сервера")]
           : [h("b", null, "Здесь появится ответ"), h("span", { class: "dim" }, s.draft.url ? "Отправить - \u2318Enter" : "Заполни адрес и нажми \"Отправить\""), !s.draft.url && button("Показать пример", "sheet", does.example)]));
@@ -161,7 +162,7 @@ function right(v) {
     button(mine ? "Снять закрепление" : "Закрепить, чтобы сравнить со следующим", "pin", does.pin, { bare: true, on: mine }),
     button(a.whole ? "Сохранить тело в файл" : "Сохранить пришедшую часть", "save", () => does.take("body", true), { bare: true, off: !a.size }),
     button("Снимок ответа с заголовками, для tim request diff. В нем могут быть cookies", "report", () => does.take("snapshot", true), { bare: true }),
-    button("Скопировать", "copy", () => does.take(what, false), { bare: true, off: s.side !== "headers" && a.kind !== "text" })), pinned,
+    button("Скопировать", "copy", () => does.take(what, false), { bare: true, off: s.side !== "headers" && a.kind !== "text" })), pinned, about,
   a.status >= 300 && a.status < 400 && a.headers.some((f) => f.name === "Location") && h("div", { class: "say info" }, h("i", { class: "dot" }), h("span", null, `Перехода не было. Сервер зовет на ${a.headers.find((f) => f.name === "Location")?.value}`)),
   tablist(tabs, s.side, (side) => { does.set({ side, said: "" }); if (s.query) does.seek(0); }, "", [h("span", { key: "grow", class: "grow" }), a.json && s.side !== "headers" && button(s.pretty ? "Показать как пришло" : "Показать с отступами", "indent", does.pretty, { bare: true, cls: "quiet", on: s.pretty }),
     s.side !== "headers" && input("Найти", s.query, (query) => { does.set({ query }); does.seek(0); }, { id: "q-find" }), s.side !== "headers" && s.query && h("span", { key: "said", class: "dim small" }, s.said)]),

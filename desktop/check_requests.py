@@ -252,12 +252,11 @@ def run(c, home):
     ok("после сохранения логин и пароль еще в деле", len(send()) == 1 and (seen[-1]["auth"] or "").startswith("Basic "), str(seen[-1]))
     js("(window.fetch = window.slowKeep, 1)")
 
-    # Обычная переменная окружения в авторизации секретом не считается и отправке не мешает.
+    # Обычная переменная в авторизации не годится: она пережила бы смену сервера.
     now = next(e for e in book()["environments"] if e["id"] == test["id"])
     now["vars"].append({"name": "open", "value": "demo"})
     book({"do": "save-env", "env": now})
     push("Новый запрос")
-    put("#q-env", "", "change")
     push("Шаблоны")
     wait("!!$('.q-item')")
     key("Escape")
@@ -266,7 +265,47 @@ def run(c, home):
     tab("Доступ")
     put("[aria-label=Авторизация]", "bearer", "change")
     put(".q-veil input", "{{open}}")
-    ok("значение из окружения уходит само", [x["auth"] for x in send()] == ["Bearer demo"], js("text('.requests')"))
+    ok("обычная переменная в авторизации не уходит, сказано почему", send() == [] and wait("text('.q-target').includes('open обычная')"), js("text('.q-target')"))
+
+    # Окружение изменили, пока открыт вопрос: уйти по старой цели нельзя.
+    put("[aria-label=Авторизация]", "", "change")
+    put("#q-method", "POST", "change")
+    url("{{base}}/late", a + "/late")
+    was = len(seen)
+    click("#q-go")
+    wait("!!$('[data-yes]')")
+    now = next(e for e in book()["environments"] if e["id"] == test["id"])
+    next(x for x in now["vars"] if x["name"] == "base")["value"] = b
+    book({"do": "save-env", "env": now})
+    click("[data-yes]")
+    ok("согласие на прежнюю цель не действует, показана новая", wait(f"text('#toast').includes('запрос не ушел') && text('.q-target').includes({json.dumps(b)})") and len(seen) == was, js("text('.requests')"))
+    ok("новое согласие шлет на новую цель", [x["port"] for x in send(yes=True)] == [two.server_port])
+
+    # Ответ на прежний адрес подписан.
+    push("Новый запрос")
+    if js("!!$('[data-yes]')"):
+        click("[data-yes]")
+    Server.hold.clear()
+    url(a + "/slow", a + "/slow")
+    click("#q-go")
+    wait("text('.invite').includes('Жду ответ')")
+    url(b + "/new", b + "/new")
+    Server.hold.set()
+    ok("поздний ответ подписан своим запросом", wait(f"text('.q-status') === '200 OK' && text('#q-other').includes({json.dumps('GET ' + a + '/slow')})"), js("text('#q-right')"))
+    shot("requests-other")
+    send()
+    ok("на свой ответ подписи нет", js("!$('#q-other')") is True)
+
+    # Пример не стирает набранное молча.
+    push("Новый запрос")
+    if js("!!$('[data-yes]')"):
+        click("[data-yes]")
+    put("[aria-label='Вид тела']", "text", "change")
+    put("#q-body", "мой черновик")
+    push("Показать пример")
+    ok("пример спрашивает про набранное", wait("text('.ask').includes('пропадут')"), js("text('.ask')"))
+    key("Escape")
+    ok("черновик на месте", js("$('#q-body').value") == "мой черновик")
 
     # Виды ответов.
     push("Снять")

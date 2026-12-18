@@ -15,6 +15,7 @@ const blankPlan = () => /** @type {Plan} */ ({ look: { method: "", origin: "", p
 const start = () => ({
   draft: asDraft(), clean: print(asDraft()), from: /** @type {SavedRequest | null} */ (null), env: "", values: /** @type {Record<string, string>} */ ({}), bound: "", seconds: 30,
   plan: blankPlan(), fault: /** @type {Fault | null} */ (null), tab: "body", side: "body", pretty: true, seen: /** @type {Set<string>} */ (new Set()),
+  sent: /** @type {{ what: string, as: string } | null} */ (null),
   phase: /** @type {"idle" | "check" | "wait"} */ ("idle"), since: 0,
   got: /** @type {{ id: string, answer: Answer, env: string } | null} */ (null), failed: /** @type {Arrived["failure"] | null} */ (null), pinned: /** @type {Pinned | null} */ (null), diff: /** @type {Difference | null} */ (null),
   panel: /** @type {"" | "book" | "history" | "env" | "save"} */ (""), filter: "", editing: /** @type {EnvEdit | null} */ (null), saving: /** @type {Saving | null} */ (null), adding: "", query: "", said: "",
@@ -50,6 +51,8 @@ const secret = () => typed(s.draft) || Object.values(s.values).some(Boolean);
 export const dirty = () => !!root && (print(s.draft) !== s.clean || envChanged());
 const envChanged = () => !!s.editing && JSON.stringify(s.editing.env) !== s.editing.was;
 const env = () => book.environments.find((e) => e.id === s.env);
+/** По этому видно, что ответ пришел не на то, что сейчас на экране. */
+const face = () => `${print(s.draft)} ${s.env}`;
 /** @param {Mark | undefined | null} x */
 const mark = (x) => x ? { id: x.id, rev: x.rev } : undefined;
 
@@ -152,7 +155,7 @@ async function send() {
   if (s.phase !== "idle" || s.panel) return;
   s.phase = "check";
   s.fault = null;
-  const mine = ++turn;
+  const mine = ++turn, as = face();
   draw();
   /** @type {Plan} */
   const plan = await post("prepare", { seq: ++seq, template: full(s.draft), from: mark(s.from), env: mark(env()), bound: s.bound || (secret() ? s.plan.look.origin : ""), seconds: s.seconds,
@@ -166,16 +169,16 @@ async function send() {
     if (plan.look?.secret && s.bound && s.bound !== plan.look.origin) forget();
     return blame(plan.fault);
   }
-  const { method, origin, path, changes, proxy, notes = [] } = plan.look;
-  if (!changes) return fly(plan.ticket ?? "", mine);
+  const { method, origin, path, changes, proxy, notes = [] } = plan.look, sent = { what: `${method} ${origin}${path}`, as };
+  if (!changes) return fly(plan.ticket ?? "", mine, sent);
   draw();
-  host.ask(`Отправить ${method}?`, [`На ${origin}`, path, ...(proxy ? [`Через прокси ${proxy}`] : []), ...notes, "Запрос может что-то изменить на сервере."].join("\n"), `Отправить ${method}`, method === "DELETE" ? "danger" : "main", () => fly(plan.ticket ?? "", mine));
+  host.ask(`Отправить ${method}?`, [`На ${origin}`, path, ...(proxy ? [`Через прокси ${proxy}`] : []), ...notes, "Запрос может что-то изменить на сервере."].join("\n"), `Отправить ${method}`, method === "DELETE" ? "danger" : "main", () => fly(plan.ticket ?? "", mine, sent));
 }
 
-/** @param {string} ticket @param {number} mine */
-async function fly(ticket, mine) {
+/** @param {string} ticket @param {number} mine @param {NonNullable<State["sent"]>} sent */
+async function fly(ticket, mine, sent) {
   if (mine !== turn || s.phase !== "idle" || !root) return;
-  Object.assign(s, { phase: "wait", since: Date.now(), failed: null, got: null, diff: null, said: "", side: "body" });
+  Object.assign(s, { sent, phase: "wait", since: Date.now(), failed: null, got: null, diff: null, said: "", side: "body" });
   cover("head");
   const name = env()?.name ?? "";
   draw();
@@ -183,6 +186,7 @@ async function fly(ticket, mine) {
   const r = await post("send", { ticket });
   if (mine !== turn || r.gone || !root) return;
   s.phase = "idle";
+  if (r.stale) return reload("Окружение изменили, запрос не ушел. Проверь цель и отправь снова");
   if (r.error) host.toast(r.error);
   s.failed = r.failure ?? null;
   if (r.answer && r.id) s.got = { id: r.id, answer: r.answer, env: name };
@@ -221,6 +225,8 @@ const unlessLost = (title, run) => print(s.draft) === s.clean ? run() : host.ask
 const does = {
   draw, look, send, change, cover,
   edited: () => print(s.draft) !== s.clean,
+  /** На какой запрос ответ, если на экране уже другой. */
+  other: () => s.sent && s.sent.as !== face() ? s.sent.what : "",
   /** Правка черновика. @param {Partial<Draft>} part */
   edit(part) {
     Object.assign(s.draft, part);
@@ -252,7 +258,7 @@ const does = {
     draw();
   },
   fresh: () => unlessLost("Начать новый запрос?", () => { forget(); turnOver(); Object.assign(s, { draft: asDraft(), clean: print(asDraft()), from: null, fault: null, panel: "", tab: "body" }); look(0); draw(); $("#q-url")?.focus(); }),
-  example() { s.draft = example(); s.clean = print(s.draft); s.tab = "body"; look(0); draw(); },
+  example: () => unlessLost("Заменить примером?", () => { forget(); turnOver(); s.draft = example(); s.clean = print(s.draft); s.from = null; s.tab = "body"; look(0); draw(); }),
   /** @param {SavedRequest} r */
   open: (r) => unlessLost(`Открыть ${r.name}?`, () => openSaved(r)),
   /** Из истории: шаблон открывается нынешний, это сказано. @param {import("./types.js").Past} p */

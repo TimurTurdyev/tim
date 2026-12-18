@@ -87,7 +87,7 @@ func (in *input) template(ctx context.Context, args []string) (httpreq.Template,
 		if !ok || strings.TrimSpace(name) == "" {
 			return t, reject("--header: нужно \"Имя: значение\"")
 		}
-		t.Headers = append(t.Headers, httpreq.Pair{Name: strings.TrimSpace(name), Value: strings.TrimSpace(value)})
+		t.Headers = append(t.Headers, httpreq.Pair{Name: strings.Trim(name, " \t"), Value: strings.Trim(value, " \t")})
 	}
 	if err := in.fillAuth(&t); err != nil {
 		return t, err

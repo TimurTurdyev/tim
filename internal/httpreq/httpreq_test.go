@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -95,8 +96,49 @@ func TestBodyVars(t *testing.T) {
 	if string(r.body) != "a\"\\\n<\u044f>\r\n" {
 		t.Errorf("%q", r.body)
 	}
+	r = prepare(t, Template{Method: "POST", URL: "http://a.test", BodyKind: BodyJSON, Body: `{"k":"{{v}}"}`}, Var{Name: "v", Value: "{{literal text}}"})
+	if string(r.body) != `{"k":"{{literal text}}"}` {
+		t.Errorf("%s", r.body)
+	}
 	if empty, none := prepare(t, Template{Method: "POST", URL: "http://a.test", BodyKind: BodyText}), prepare(t, Template{Method: "POST", URL: "http://a.test"}); !empty.has || none.has {
 		t.Error("пустое тело не отличается от отсутствия")
+	}
+}
+
+// Отказ нужен до того, как подстановка займет память: собранное целиком весило бы гигабайты.
+func TestVarsRoom(t *testing.T) {
+	list := []Var{{Name: "x", Value: strings.Repeat("a", MaxSecret)}}
+	many := strings.Repeat("{{x}}", 100_000)
+	rows := slices.Repeat([]Pair{{Name: "X-A", Value: strings.Repeat("{{x}}", 5)}}, MaxRows)
+	for name, one := range map[string]Template{
+		"text":    {BodyKind: BodyText, Body: many},
+		"json":    {BodyKind: BodyJSON, Body: `{"a":"` + many + `"}`},
+		"query":   {Query: []Pair{{Name: "a", Value: many[:50_000]}}},
+		"headers": {Headers: rows},
+		"rows":    {Query: rows},
+	} {
+		one.Method, one.URL = "POST", "http://a.test"
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := Prepare(one, list, nil, UsualTime)
+		runtime.ReadMemStats(&after)
+		if used := after.TotalAlloc - before.TotalAlloc; err == nil || used > 300<<20 {
+			t.Errorf("%s: %v, памяти %d МБ", name, err, used>>20)
+		}
+	}
+}
+
+// Обычная переменная в секретном месте пережила бы смену цели.
+func TestSecretPlaces(t *testing.T) {
+	for i, one := range []Template{{Auth: Auth{Kind: AuthBearer, Value: "{{x}}"}}, {Auth: Auth{Kind: AuthBasic, User: "{{x}}", Value: "p"}}, {Auth: Auth{Kind: AuthKey, Value: "{{x}}"}},
+		{Headers: []Pair{{Name: "Cookie", Value: "a={{x}}"}}}, {Headers: []Pair{{Name: "X-Mark", Value: "{{x}}", Secret: true}}}, {Query: []Pair{{Name: "q", Value: "{{x}}", Secret: true}}}} {
+		one.Method, one.URL = "GET", "http://a.test"
+		if _, err := Prepare(one, []Var{{Name: "x", Value: "v"}}, nil, UsualTime); err == nil {
+			t.Errorf("%d: обычная переменная принята", i)
+		}
+		if r, err := Prepare(one, []Var{{Name: "x", Value: "v", Secret: true}}, nil, UsualTime); err != nil || !r.Look().Secret {
+			t.Errorf("%d: %v", i, err)
+		}
 	}
 }
 
@@ -113,7 +155,7 @@ func TestFormatJSON(t *testing.T) {
 
 func TestHeaders(t *testing.T) {
 	bad := [][]Pair{{{Name: "Host", Value: "b.test"}}, {{Name: "content-length", Value: "1"}}, {{Name: "Proxy-Authorization", Value: "x"}}, {{Name: "X A", Value: "1"}},
-		{{Name: "X-A", Value: "1\r\nX-B: 2"}}, {{Name: "X-A", Value: "{{crlf}}"}}, {{Name: "Authorization", Value: "x"}}, {{Name: "Cookie", Value: "a"}, {Name: "cookie", Value: "b"}}, {{Name: "", Value: "b"}}}
+		{{Name: "X-A", Value: "1\r\nX-B: 2"}}, {{Name: "X-A", Value: "{{crlf}}"}}, {{Name: "X-A", Value: "1\r\n"}}, {{Name: "X-A\n", Value: "1"}}, {{Name: "Authorization", Value: "x"}}, {{Name: "Cookie", Value: "a"}, {Name: "cookie", Value: "b"}}, {{Name: "", Value: "b"}}}
 	for _, rows := range bad {
 		_, err := Prepare(Template{Method: "GET", URL: "http://a.test", Headers: rows, Auth: Auth{Kind: AuthBearer, Value: "tok"}}, []Var{{Name: "crlf", Value: "a\r\nb"}}, nil, UsualTime)
 		if err == nil {
@@ -374,6 +416,13 @@ func TestSnapshotAndCompare(t *testing.T) {
 	for _, s := range []string{"", "{}", `{"schema":"tim.response/2"}`, strings.Replace(string(data), "base64", "other", 1)} {
 		if _, err := ReadSnapshot([]byte(s)); err == nil {
 			t.Errorf("%q принят", s)
+		}
+	}
+	for _, unit := range []string{"<", "\x01", "\"", "\u2028"} {
+		big := &Response{Status: 200, HasBody: true, Body: []byte(strings.Repeat(unit, MaxAnswer/len(unit)))}
+		data, _ = big.Snapshot()
+		if back, err = ReadSnapshot(data); err != nil || !bytes.Equal(back.Body, big.Body) {
+			t.Errorf("большой ответ из %q не прочитан: %v", unit, err)
 		}
 	}
 	win := &Response{Status: 200, HasBody: true, Body: []byte{0xcf, 0xf0, 0xe8}, Headers: []Field{{Name: "Content-Type", Value: "text/plain; charset=windows-1251"}}}

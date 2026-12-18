@@ -102,7 +102,7 @@ export interface Answer {
   kind: "none" | "empty" | "text" | "binary"; json: boolean; size: number; whole: boolean; text: string; pretty?: string; clipped?: boolean; charset?: string;
 }
 export interface Failure { kind: string; text: string; sent: boolean; took_ms: number }
-export interface Arrived { id?: string; failure?: Failure; gone?: boolean; error?: string; answer?: Answer }
+export interface Arrived { id?: string; failure?: Failure; gone?: boolean; stale?: boolean; error?: string; answer?: Answer }
 export interface Difference {
   same: boolean; was_status: number; now_status: number; headers: { name: string; was?: string[]; now?: string[]; secret?: boolean }[];
   body: "same" | "diff" | "none" | "unread"; rows?: ToolRow[]; notes?: string[]; error?: string;

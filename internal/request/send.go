@@ -123,10 +123,20 @@ func (in *input) send(ctx context.Context, t httpreq.Template, from *reqbook.Mar
 			run.Outcome = reqbook.OutcomeBroken
 		}
 	}
-	if err := reqbook.Record(epoch, run); err != nil {
-		ui.Aside(ui.Warn, "В историю не записано: "+err.Error())
+	noted := reqbook.Record(epoch, run)
+	err = in.finish(ready.Look(), res, bad)
+	if noted == nil {
+		return err
 	}
-	return in.finish(ready.Look(), res, bad)
+	text := "В историю не записано: " + noted.Error()
+	if bad == nil {
+		text += ". Сервер запрос уже получил, повторять его из-за этого не нужно"
+	}
+	ui.Aside(ui.Warn, text)
+	if err == nil {
+		return codeOwn
+	}
+	return err
 }
 
 // target: куда и что уходит, без секретов.

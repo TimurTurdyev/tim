@@ -96,10 +96,16 @@ func (v *vars) address(t Template) (address, error) {
 			if strings.Contains(full.String(), "://") && !hostPartRe.MatchString(one.Value) {
 				return address{}, fault("url", "в переменной %s лишнее для имени узла: там бывают только имя и порт", p.name)
 			}
+			if err := v.spend("url", len(one.Value)); err != nil {
+				return address{}, err
+			}
 			add(one.Value, one.Value)
 			continue
 		}
 		text := escape(one.Value, bare)
+		if err := v.spend("url", len(text)); err != nil {
+			return address{}, err
+		}
 		if one.Secret {
 			add(text, hiddenMark)
 		} else {
@@ -128,6 +134,9 @@ func (v *vars) table(a, b *address, rows []Pair) error {
 			return err
 		}
 		value, s2, err := v.plain("query", p.Value)
+		if p.Secret && err == nil {
+			value, err = v.private("query", p.Value)
+		}
 		if err != nil {
 			return err
 		}

@@ -193,7 +193,8 @@ func (r *Ready) fill(v *vars, t Template, file []byte) error {
 		if err != nil {
 			return err
 		}
-		if CheckJSON(body) != nil {
+		// Подставленное уже не шаблон: {{ в значении - просто текст.
+		if kit.CheckJSON(body) != nil {
 			return fault("body", "после подстановки переменных получился не JSON")
 		}
 		r.body, r.has, kind = []byte(body), true, "application/json"
@@ -233,6 +234,11 @@ func (r *Ready) rows(v *vars, rows []Pair) error {
 		if err != nil {
 			return err
 		}
+		if p.Secret || SecretName(name) {
+			if value, err = v.private("headers", p.Value); err != nil {
+				return err
+			}
+		}
 		if slices.Contains(single, name) && r.named(name) {
 			return fault("headers", "заголовок %s задан дважды", name)
 		}
@@ -251,7 +257,7 @@ func (r *Ready) rows(v *vars, rows []Pair) error {
 }
 
 func headerName(s string) (string, error) {
-	s = strings.TrimSpace(s)
+	s = strings.Trim(s, " \t")
 	if !httpguts.ValidHeaderFieldName(s) {
 		return "", fault("headers", "имя заголовка - латинские буквы, цифры и дефис, без пробелов и двоеточия")
 	}
@@ -268,7 +274,7 @@ func (r *Ready) auth(v *vars, a Auth) error {
 	if a.Kind == "" {
 		return nil
 	}
-	value, _, err := v.plain("auth", a.Value)
+	value, err := v.private("auth", a.Value)
 	if err != nil {
 		return err
 	}
@@ -280,7 +286,7 @@ func (r *Ready) auth(v *vars, a Auth) error {
 		}
 		value = prefixed("Bearer ", value)
 	case AuthBasic:
-		user, _, err := v.plain("auth", a.User)
+		user, err := v.private("auth", a.User)
 		if err != nil {
 			return err
 		}

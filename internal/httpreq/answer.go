@@ -152,14 +152,32 @@ func (r *Response) Snapshot() ([]byte, error) {
 	for _, h := range r.Headers {
 		s.Headers = append(s.Headers, [2]string{h.Name, h.Value})
 	}
-	if text := string(r.Body); utf8.Valid(r.Body) {
+	if text := string(r.Body); utf8.Valid(r.Body) && plainEnough(text) {
 		s.Text = &text
 	} else {
 		text = base64.StdEncoding.EncodeToString(r.Body)
 		s.Base64 = &text
 	}
-	b, err := json.MarshalIndent(s, "", "  ")
-	return append(b, '\n'), err
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	err := e.Encode(s)
+	return b.Bytes(), err
+}
+
+// plainEnough: в JSON текст выйдет не длиннее base64. Иначе снимок большого ответа не влез бы в свой же предел.
+func plainEnough(s string) bool {
+	extra := 0
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\' || r == '\n' || r == '\t' || r == '\r':
+			extra++
+		case r < ' ' || r == '\u2028' || r == '\u2029':
+			extra += 5
+		}
+	}
+	return extra <= len(s)/3
 }
 
 // ReadSnapshot читает файл, записанный Snapshot.
