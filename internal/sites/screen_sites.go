@@ -225,7 +225,7 @@ func listRow(s *siteState) tui.BoardRow {
 		if c.Level != level.Skip {
 			text := strings.TrimSuffix(c.Text, " дн")
 			if strings.HasPrefix(text, "не ") {
-				text = "нет"
+				text = "сбой"
 			}
 			if c.Incomplete() {
 				text += "?"
@@ -248,7 +248,7 @@ func oddRow(o Odd) tui.BoardRow {
 
 // card: итог выбранного сайта. Самое важное первым: в низком окне остаются только первые строки.
 func (s *siteState) card() *tui.Card {
-	c := &tui.Card{Title: s.host, Sub: s.seen(), About: []string{level.Lamp(s.headline())}, Enter: "домен целиком: имена, адреса, записи, почта"}
+	c := &tui.Card{Cut: true, Title: s.host, Sub: s.seen(), About: []string{level.Lamp(s.headline())}, Enter: "домен целиком: имена, адреса, записи, почта"}
 	add := func(label, value string) { c.Facts = append(c.Facts, tui.Fact{Label: label, Value: value}) }
 	if s.open != nil && s.open.why != "" && s.open.why != s.open.text {
 		add("причина", s.open.why)
@@ -265,11 +265,17 @@ func (s *siteState) card() *tui.Card {
 		}
 	}
 	for _, ch := range s.causes() {
-		if ch.Fix != "" {
+		if ch.Fix != "" && !s.advised(ch.Fix) {
 			add("", ui.Dim(ch.Name+": "+ch.Fix))
 		}
 	}
 	return c
+}
+
+// advised: ту же команду уже посоветовали под первой фразой.
+func (s *siteState) advised(fix string) bool {
+	_, cmd, ok := strings.Cut(fix, "tim ")
+	return ok && s.open != nil && strings.HasSuffix(s.open.fix, "tim "+cmd)
 }
 
 // fact: что известно об этой проверке и когда, если не вместе с ответом сайта.
@@ -317,7 +323,7 @@ func (s *siteState) ladderLine() string {
 func stepLamp(p reach.Step, text string) string {
 	switch p.State {
 	case reach.Asking:
-		return ui.Info("... " + text)
+		return ui.Info("\u25cb " + text)
 	case reach.Failed, reach.Late:
 		return level.Lamp(level.Bad, text)
 	case reach.Done:

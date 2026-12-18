@@ -1,6 +1,7 @@
 package sites
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -17,17 +18,18 @@ const usualTime = "09:30"
 
 // dailyScreen: что с ежедневной проверкой на самом деле. Читает систему при открытии, возврате и по r.
 func (d *siteDesk) dailyScreen() tui.Screen {
+	broke := &failure{}
 	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", "Расписание"}, Command: "tim site daily", Reread: true,
 		Load: func(string, bool) tui.PageData {
 			s := DailyState()
-			p := tui.PageData{Status: dailyWord(s), Lines: dailyLines(s)}
+			p := tui.PageData{Status: dailyWord(s), Lines: broke.above(dailyLines(s))}
 			if s.Error == "" && s.Conflict == "" {
 				p.Actions = append(p.Actions, tui.PageAction{Key: "enter", Label: dailyVerb(s), Do: func() tui.Action {
 					return tui.Action{Push: d.timeScreen(s.At)}
 				}})
 			}
 			if s.Exists && s.Foreign == "" && s.Error == "" {
-				p.Actions = append(p.Actions, tui.PageAction{Key: "x", Label: "выключить", Do: func() tui.Action { return dailyOffAction(s) }})
+				p.Actions = append(p.Actions, tui.PageAction{Key: "x", Label: "выключить", Do: func() tui.Action { return dailyOffAction(s, broke) }})
 			}
 			return p
 		}})
@@ -53,20 +55,47 @@ func dailyWord(d Daily) string {
 	return "выключена"
 }
 
-// dailyFailed: ошибка сама говорит, вернулось ли прежнее, а рядом - что стоит на самом деле.
-func dailyFailed(err error) error {
-	s, now := DailyState(), "выключена"
+// failure: чем кончилась последняя попытка. В строку состояния длинная ошибка не влезает, поэтому целиком она на
+// странице.
+type failure struct {
+	mu   sync.Mutex
+	text []string
+}
+
+// keep запоминает отказ; nil стирает прежний. Ошибка сама говорит, вернулось ли прежнее, а рядом - что стоит на деле.
+func (f *failure) keep(err error) error {
+	var text []string
+	if err != nil {
+		text = []string{ui.Bad("\u2715 Не вышло: " + err.Error()), "Ежедневная проверка сейчас: " + dailyNow(DailyState()), ""}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.text = text
+	if err != nil {
+		return errors.New("расписание: не вышло, подробности выше")
+	}
+	return nil
+}
+
+func (f *failure) above(rest func(int) []string) func(int) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	text := f.text
+	return func(w int) []string { return append(paragraphs(text)(w), rest(w)...) }
+}
+
+func dailyNow(s Daily) string {
 	switch {
 	case s.Error != "":
-		now = "неизвестно, состояние не читается"
+		return "неизвестно, состояние не читается"
 	case s.On:
-		now = "включена, каждый день в " + s.At
+		return "включена, каждый день в " + s.At
 	case s.Foreign != "":
-		now = "под этим именем стоит чужое задание"
+		return "под этим именем стоит чужое задание"
 	case s.Exists:
-		now = "файл задания есть, но система его не запускает"
+		return "файл задания есть, но система его не запускает"
 	}
-	return fmt.Errorf("%w. Ежедневная проверка сейчас: %s", err, now)
+	return "выключена"
 }
 
 func dailyLines(d Daily) func(int) []string {
@@ -137,6 +166,7 @@ type timeEdit struct {
 	program string
 	missing error
 	done    string
+	broke   failure
 }
 
 func (d *siteDesk) timeScreen(at string) tui.Screen {
@@ -172,7 +202,7 @@ func (e *timeEdit) load(text string, fresh bool) tui.PageData {
 		return tui.PageData{Lines: paragraphs([]string{"Проверка уже стоит на " + at + ". Впиши другое время."})}
 	}
 	program := e.program
-	return tui.PageData{Lines: timePlan(s, at, program), Actions: []tui.PageAction{{Key: "enter", Label: dailyVerb(s), Do: func() tui.Action {
+	return tui.PageData{Lines: e.broke.above(timePlan(s, at, program)), Actions: []tui.PageAction{{Key: "enter", Label: dailyVerb(s), Do: func() tui.Action {
 		lines := []string{"Каждый день в " + at + " tim проверит " + dailyScope(s)}
 		if s.Other != "" {
 			lines = append(lines, "Прежнее задание для "+s.Other+" будет заменено")
@@ -210,8 +240,8 @@ func timePlan(s Daily, at, program string) func(int) []string {
 }
 
 func (e *timeEdit) set(program, at, code string) (string, error) {
-	if err := DailyOn(program, at, code); err != nil {
-		return "", dailyFailed(err)
+	if err := e.broke.keep(DailyOn(program, at, code)); err != nil {
+		return "", err
 	}
 	if runner.DryRun {
 		return "--dry-run: расписание не менялось", nil
@@ -225,7 +255,7 @@ func (e *timeEdit) set(program, at, code string) (string, error) {
 	return "ежедневная проверка включена, каждый день в " + at, nil
 }
 
-func dailyOffAction(s Daily) tui.Action {
+func dailyOffAction(s Daily, broke *failure) tui.Action {
 	lines := []string{"Задание уйдет из системы, файл " + s.File + " удалится", "Список сайтов, прошлые ответы и история останутся"}
 	if s.Other != "" {
 		lines = append(lines, "Это задание живет по другому конфигу: "+s.Other)
@@ -235,8 +265,8 @@ func dailyOffAction(s Daily) tui.Action {
 	}
 	return tui.Action{Confirm: &tui.Dialog{Title: "Выключить ежедневную проверку?", Lines: lines, Note: "включить снова можно здесь же", OK: "Выключить", Danger: true,
 		Then: &tui.Action{Work: &tui.Work{Doing: "выключаю", Do: func() (string, error) {
-			if err := DailyOff(s.Code); err != nil {
-				return "", dailyFailed(err)
+			if err := broke.keep(DailyOff(s.Code)); err != nil {
+				return "", err
 			}
 			if runner.DryRun {
 				return "--dry-run: расписание не менялось", nil

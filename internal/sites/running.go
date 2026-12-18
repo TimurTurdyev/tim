@@ -224,11 +224,11 @@ func unsaved(losses []error) error {
 	}
 	switch {
 	case card != nil && log != nil:
-		return errors.New("ответ получен, но не записан ни в карточку, ни в историю, на экране прежний: " + first(card))
+		return errors.New("ответ не записан ни в карточку, ни в историю: " + first(card))
 	case card != nil:
-		return errors.New("ответ получен, но карточка не обновлена, в ней прежний: " + first(card))
+		return errors.New("в карточке прежний ответ, новый не записан: " + first(card))
 	case log != nil:
-		return errors.New("карточка обновлена, но в историю ответ не записан: " + first(log))
+		return errors.New("в историю ответ не записан, карточка новая: " + first(log))
 	}
 	return nil
 }

@@ -352,7 +352,7 @@ func (b *board) refillAt(cur string) {
 			}})
 		}
 		b.list.Rows = append(b.list.Rows, Row{Text: r.ID, Render: func(sel bool, w int) string {
-			if r.Long != "" && w != cardListW {
+			if r.Long != "" && b.long(w) {
 				return SelRow(sel, w, r.Long)
 			}
 			return SelRow(sel, w, r.Cells)

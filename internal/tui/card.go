@@ -39,6 +39,7 @@ type Card struct {
 	Enter      string   // что сделает enter, честно
 	Actions    []CardAction
 	Loading    bool // факты ещё считаются
+	Cut        bool // не влезли факты - многоточие без счета: все целиком на другом экране
 }
 
 // cardWidth: ширина карточки справа и стоит ли она справа.
@@ -92,7 +93,12 @@ func (c Card) Lines(w, maxH int) []string {
 		air, fixed = false, fixed-2
 	}
 	if fixed+len(path)+len(facts) > maxH {
-		facts = clipRows(facts, maxH-fixed-len(path))
+		n := maxH - fixed - len(path)
+		if c.Cut && n > 0 {
+			facts = append(slices.Clone(facts[:n-1]), ui.Clip(facts[n-1], w-4)+styleDim.Render(" ..."))
+		} else {
+			facts = clipRows(facts, n)
+		}
 		if fixed+len(path)+len(facts) > maxH {
 			path = nil
 		}

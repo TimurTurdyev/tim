@@ -80,7 +80,7 @@ func (s *siteState) page(w int, bad error) []string {
 			why = c.Text
 		}
 		add(0, level.Lamp(c.Level, c.Name+": "+why))
-		if c.Fix != "" {
+		if c.Fix != "" && !s.advised(c.Fix) {
 			add(2, ui.Info(c.Fix))
 		}
 	}

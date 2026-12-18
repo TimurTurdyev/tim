@@ -24,6 +24,7 @@ type listEdit struct {
 
 	mu    sync.Mutex
 	done  []string // что сказать, когда записано
+	broke string   // почему не записалось в прошлый раз
 	daily Daily
 }
 
@@ -104,9 +105,13 @@ func (e *listEdit) about() []string {
 }
 
 func (e *listEdit) plan(p ListPlan) func(int) []string {
+	broke := e.broke
 	return func(w int) []string {
 		var out []string
 		add := func(text string) { out = append(out, tui.PageText(text, w, 0)...) }
+		if broke != "" {
+			add(ui.Bad("\u2715 " + broke))
+		}
 		if e.drop {
 			add("Сам сайт не меняется, tim просто перестает его проверять. Прошлая история останется на диске.")
 		} else {
@@ -198,11 +203,15 @@ func (e *listEdit) confirm(p ListPlan) tui.Action {
 // write записывает ровно показанную правку. Файл изменился - отказ, и страница покажет новую разницу.
 func (e *listEdit) write(p ListPlan) (string, error) {
 	d, err := ApplyList(p.Host, e.was, p.Code)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.broke = ""
 	switch {
 	case errors.Is(err, safefile.ErrChanged):
 		return "", errors.New("ничего не записано, файл изменился: проверь новую разницу и повтори")
 	case d.Restore == "" && err != nil:
-		return "", fmt.Errorf("ничего не записано: %w", err)
+		e.broke = "Ничего не записано: " + err.Error()
+		return "", errors.New("ничего не записано, причина выше")
 	case runner.DryRun:
 		return "--dry-run: список не менялся", nil
 	}
@@ -214,8 +223,6 @@ func (e *listEdit) write(p ListPlan) (string, error) {
 		said = e.label + " заменен на " + p.Host
 	}
 	e.desk.choose(p.Host)
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.done = []string{ui.OK("\u25cf " + upper(said)), ""}
 	if err != nil {
 		e.done = append(e.done, ui.Warn("\u25b2 "+upper(err.Error())), "")

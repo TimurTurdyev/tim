@@ -132,12 +132,23 @@ func (p *page) Status() string {
 func (p *page) Keys() []Key {
 	var k []Key
 	for _, a := range p.data.Actions {
-		if a.Key == "enter" || !p.Typing() {
+		if a.Key == "enter" {
 			k = append(k, Key{a.Key, a.Label})
 		}
 	}
 	if p.opts.Reread && !p.Typing() {
 		k = append(k, Key{"r", "обновить"})
+	}
+	return k
+}
+
+// HelpKeys: действия по буквам и так видны внизу страницы, в справке они все вместе.
+func (p *page) HelpKeys() []Key {
+	k := p.Keys()
+	for _, a := range p.data.Actions {
+		if a.Key != "enter" && !p.Typing() {
+			k = append(k, Key{a.Key, a.Label})
+		}
 	}
 	return k
 }

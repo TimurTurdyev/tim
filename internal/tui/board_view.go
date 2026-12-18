@@ -40,7 +40,7 @@ func (b *board) View(width, height int) string {
 		return strings.Join(out, "\n")
 	}
 	columns := b.data.Columns
-	if width < cardBeside && b.data.Long != "" {
+	if b.long(width) {
 		columns = b.data.Long
 	}
 	if columns != "" {
@@ -94,6 +94,11 @@ func (b *board) View(width, height int) string {
 		out = append(append(out, ""), foot...)
 	}
 	return strings.Join(out, "\n")
+}
+
+// long: места хватает на длинные строки. Рядом с карточкой список всегда короткий.
+func (b *board) long(w int) bool {
+	return b.data.Long != "" && w != cardListW && w < cardBeside && w >= ui.Width(b.data.Long)+3
 }
 
 // controlLine: строка управления доски без вкладок - поиск слева, порядок справа.
