@@ -218,18 +218,15 @@ func (e *timeEdit) load(text string, fresh bool) tui.PageData {
 	}}}}
 }
 
-// steady: годится ли найденный tim для задания, которое переживет этот терминал. Временная сборка и папка из
-// относительного PATH завтра могут исчезнуть.
+// steady: годится ли найденный tim для задания, которое переживет этот терминал. Временная сборка завтра может
+// исчезнуть, а относительный PATH отсекает сам поиск программы.
 func steady(program string) error {
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if filepath.IsAbs(dir) {
-			continue
-		}
-		if at, err := filepath.Abs(filepath.Join(dir, filepath.Base(program))); err == nil && at == program {
-			return errors.New("tim найден через относительный путь в PATH, для расписания это ненадежно: поставь tim и укажи в PATH полный путь")
-		}
-	}
 	real, err := filepath.EvalSymlinks(program)
+	if err != nil {
+		return fmt.Errorf("%s не открыть: %w", paths.Show(program), err)
+	}
+	// В задание идет сам путь, а не то, куда ведет ссылка: временным не должно быть ни то ни другое.
+	home, err := filepath.EvalSymlinks(filepath.Dir(program))
 	if err != nil {
 		return fmt.Errorf("%s не открыть: %w", paths.Show(program), err)
 	}
@@ -237,8 +234,10 @@ func steady(program string) error {
 		if dir, err = filepath.EvalSymlinks(dir); err != nil {
 			continue
 		}
-		if in, err := filepath.Rel(dir, real); err == nil && filepath.IsLocal(in) {
-			return fmt.Errorf("первым в PATH стоит временный tim: %s. Когда его уберут, проверка перестанет работать. Поставь tim и открой экран заново", paths.Show(real))
+		for _, at := range []string{filepath.Join(home, filepath.Base(program)), real} {
+			if in, err := filepath.Rel(dir, at); err == nil && filepath.IsLocal(in) {
+				return fmt.Errorf("первым в PATH стоит временный tim: %s. Когда его уберут, проверка перестанет работать. Поставь tim и открой экран заново", paths.Show(at))
+			}
 		}
 	}
 	return nil
