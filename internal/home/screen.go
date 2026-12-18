@@ -42,17 +42,24 @@ var changingCmds = map[string][]string{"direct": {"", "list", "check", "watch"},
 func (h *Home) screen() tui.Screen {
 	index := sync.OnceValue(h.newIndex)
 	var projects atomic.Pointer[[]project]
+	var hosts atomic.Pointer[[]string]
 	return tui.NewHome(tui.HomeOpts{Load: h.load, Machine: h.machine, Reread: h.reread,
 		Prepare: func() {
 			list := findProjects(h.env.Cfg.Dev)
 			projects.Store(&list)
+			names := sites.Hosts(h.fresh().Cfg)
+			hosts.Store(&names)
 		},
 		Search: func(q string) []tui.Hit {
 			var list []project
 			if p := projects.Load(); p != nil {
 				list = *p
 			}
-			return h.search(index(), list, q)
+			ix := *index()
+			if p := hosts.Load(); p != nil {
+				ix.domains = *p
+			}
+			return h.search(&ix, list, q)
 		}})
 }
 

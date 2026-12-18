@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/TimurTurdyev/tim/internal/app"
+	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/runner"
 	"github.com/TimurTurdyev/tim/internal/shellq"
 	"github.com/TimurTurdyev/tim/internal/tui"
@@ -47,6 +48,7 @@ type Home struct {
 	utils     []string
 	entries   func() []tui.CommandEntry
 	last      atomic.Pointer[machineState]
+	cfg       atomic.Pointer[config.Config] // последний прочитанный конфиг
 }
 
 // Options: что экранному режиму нужно от корня.

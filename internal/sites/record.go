@@ -2,6 +2,7 @@ package sites
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -27,6 +28,32 @@ type stepsSaved struct {
 	Good map[string]reach.Step `json:"good"`
 }
 
+// lostError: ответ получен, но записан не везде. card - в карточке остался прежний, log - в истории его нет.
+type lostError struct{ card, log error }
+
+func (e lostError) Error() string {
+	if e.card != nil && e.log != nil && e.card.Error() == e.log.Error() {
+		return e.card.Error()
+	}
+	return errors.Join(e.card, e.log).Error()
+}
+
+// logError: только то, что не попало в журнал.
+func logError(err error) error {
+	if e, ok := errors.AsType[lostError](err); ok {
+		return e.log
+	}
+	return err
+}
+
+// lost: nil, если записано все.
+func lost(card, log error) error {
+	if card == nil && log == nil {
+		return nil
+	}
+	return lostError{card, log}
+}
+
 func stepsDir() string { return paths.State("steps") }
 
 // Forget: сайт убран из списка. Ответы на заданные раньше вопросы больше не нужны, даже если его добавят снова.
@@ -36,7 +63,7 @@ func Forget(host string) error { return health.Forget(host, stepsDir()) }
 // since - когда прочитан список, из которого взят сайт.
 func keepRow(row health.Row, from string, since time.Time) error {
 	at := time.Now()
-	health.SaveRowsSince([]health.Row{row}, since)
+	card := health.SaveRowsSince([]health.Row{row}, since)
 	e := history.Event{Kind: history.Check, From: from, Asked: row.Get("сайт").At, At: at}
 	for _, c := range row.Checks {
 		it := history.Item{Name: c.Name, Level: c.Level, Text: c.Text}
@@ -51,20 +78,26 @@ func keepRow(row health.Row, from string, since time.Time) error {
 		}
 		e.Items = append(e.Items, it)
 	}
-	return history.Add(row.Name, since, e)
+	return lost(card, history.Add(row.Name, since, e))
 }
 
 // Steps проверяет сайт по шагам и запоминает итог, не трогая общую проверку и ее давность. Остановленная ничего не
 // меняет. since - когда прочитан cfg.
 func Steps(ctx context.Context, cfg *config.Config, since time.Time, host, from string, onStep func(reach.Step)) (*reach.Result, error) {
-	r := reach.Run(ctx, host, reach.Options{OnStep: onStep, Rule: func(peer netip.Addr) string { return bypassRule(cfg.Hosts, host, peer) }})
-	if r.Canceled || !slices.Contains(siteHosts(cfg, nil), host) {
-		return r, nil
-	}
-	return r, saveSteps(r, from, since)
+	return stepsUntil(ctx, cfg, since, host, from, onStep, func() bool { return ctx.Err() == nil })
 }
 
-func saveSteps(r *reach.Result, from string, since time.Time) error {
+// stepsUntil: commit решает уже под замком записи, писать ли. После его согласия остановить нельзя.
+func stepsUntil(ctx context.Context, cfg *config.Config, since time.Time, host, from string, onStep func(reach.Step), commit func() bool) (*reach.Result, error) {
+	r := reach.Run(ctx, host, reach.Options{OnStep: onStep, Rule: func(peer netip.Addr) string { return bypassRule(cfg.Hosts, host, peer) }})
+	// Остановить могли и после последнего ответа.
+	if r.Canceled || ctx.Err() != nil || !slices.Contains(siteHosts(cfg, nil), host) {
+		return r, nil
+	}
+	return r, saveSteps(r, from, since, commit)
+}
+
+func saveSteps(r *reach.Result, from string, since time.Time, commit func() bool) error {
 	if runner.DryRun {
 		return nil
 	}
@@ -74,7 +107,11 @@ func saveSteps(r *reach.Result, from string, since time.Time) error {
 	}
 	unlock, err := cache.Hold(stepsDir())
 	if err != nil {
-		return err
+		return lost(err, err)
+	}
+	if !commit() {
+		unlock()
+		return nil
 	}
 	path := cache.Path(stepsDir(), r.Host)
 	old, _ := cache.Load[stepsSaved](path)
@@ -91,10 +128,7 @@ func saveSteps(r *reach.Result, from string, since time.Time) error {
 		err = cache.Store(path, now, 0o600)
 	}
 	unlock()
-	if err != nil {
-		return err
-	}
-	return history.Add(r.Host, since, e)
+	return lost(err, history.Add(r.Host, since, e))
 }
 
 // LastSteps: последняя проверка по шагам и последний ответ каждого шага - без сети. Тексты прежней версии обещали

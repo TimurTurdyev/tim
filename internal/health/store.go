@@ -1,6 +1,7 @@
 package health
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,12 +79,12 @@ func Forget(name string, more ...string) error {
 
 // SaveRows запоминает проверки; в dry-run ничего не пишет. Несделанная проверка оставляет прежний
 // ответ, а проверки, которых в строке больше нет (git, секреты), из кэша уходят.
-func SaveRows(rows []Row) { SaveRowsSince(rows, time.Time{}) }
+func SaveRows(rows []Row) { _ = SaveRowsSince(rows, time.Time{}) }
 
 // SaveRowsSince: то же для сайтов из списка, прочитанного в since: убранный после этого не записывается.
-func SaveRowsSince(rows []Row, since time.Time) {
+func SaveRowsSince(rows []Row, since time.Time) (err error) {
 	if runner.DryRun {
-		return
+		return nil
 	}
 	defer lock()()
 	for _, r := range rows {
@@ -98,8 +99,9 @@ func SaveRowsSince(rows []Row, since time.Time) {
 		if at.IsZero() {
 			at = time.Now()
 		}
-		_ = cache.StoreAt(cache.Path(checksDir(), r.Name), r, 0o644, at)
+		err = errors.Join(err, cache.StoreAt(cache.Path(checksDir(), r.Name), r, 0o644, at))
 	}
+	return err
 }
 
 // asked: когда спросили сам сайт; у серверов и прежних записей времени нет.

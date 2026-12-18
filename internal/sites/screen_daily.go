@@ -1,0 +1,246 @@
+package sites
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/TimurTurdyev/tim/internal/paths"
+	"github.com/TimurTurdyev/tim/internal/runner"
+	"github.com/TimurTurdyev/tim/internal/schedule"
+	"github.com/TimurTurdyev/tim/internal/tui"
+	"github.com/TimurTurdyev/tim/internal/ui"
+)
+
+const usualTime = "09:30"
+
+// dailyScreen: что с ежедневной проверкой на самом деле. Читает систему при открытии, возврате и по r.
+func (d *siteDesk) dailyScreen() tui.Screen {
+	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", "Расписание"}, Command: "tim site daily", Reread: true,
+		Load: func(string, bool) tui.PageData {
+			s := DailyState()
+			p := tui.PageData{Status: dailyWord(s), Lines: dailyLines(s)}
+			if s.Error == "" && s.Conflict == "" {
+				p.Actions = append(p.Actions, tui.PageAction{Key: "enter", Label: dailyVerb(s), Do: func() tui.Action {
+					return tui.Action{Push: d.timeScreen(s.At)}
+				}})
+			}
+			if s.Exists && s.Foreign == "" && s.Error == "" {
+				p.Actions = append(p.Actions, tui.PageAction{Key: "x", Label: "выключить", Do: func() tui.Action { return dailyOffAction(s) }})
+			}
+			return p
+		}})
+}
+
+func dailyVerb(d Daily) string {
+	switch {
+	case d.Other != "":
+		return "перевести сюда"
+	case d.On:
+		return "сменить время"
+	}
+	return "включить"
+}
+
+func dailyWord(d Daily) string {
+	switch {
+	case d.Error != "" || d.Conflict != "" || d.Other != "" || d.Exists && !d.On:
+		return "\u25b2 нужно внимание"
+	case d.On:
+		return "каждый день в " + d.At
+	}
+	return "выключена"
+}
+
+// dailyFailed: ошибка сама говорит, вернулось ли прежнее, а рядом - что стоит на самом деле.
+func dailyFailed(err error) error {
+	s, now := DailyState(), "выключена"
+	switch {
+	case s.Error != "":
+		now = "неизвестно, состояние не читается"
+	case s.On:
+		now = "включена, каждый день в " + s.At
+	case s.Foreign != "":
+		now = "под этим именем стоит чужое задание"
+	case s.Exists:
+		now = "файл задания есть, но система его не запускает"
+	}
+	return fmt.Errorf("%w. Ежедневная проверка сейчас: %s", err, now)
+}
+
+func dailyLines(d Daily) func(int) []string {
+	return func(w int) []string {
+		var out []string
+		add := func(text string) { out = append(out, tui.PageText(text, w, 0)...) }
+		switch {
+		case d.Error != "":
+			add(ui.Bad("\u2715 " + upper(d.Error)))
+		case d.Foreign != "":
+			add(ui.Warn("\u25b2 Под этим именем стоит чужое задание"))
+		case d.On && d.Other != "":
+			add(ui.Warn("\u25b2 Включена, каждый день в " + d.At + ", но не по этому списку"))
+		case d.On:
+			add(ui.OK("\u25cf Включена, каждый день в " + d.At))
+		case d.Stale:
+			add(ui.Warn("\u25b2 Система держит не то задание, что в файле. Время и список не подтвердить: включи заново или выключи"))
+		case d.Exists:
+			add(ui.Warn("\u25b2 Файл задания есть, но система его не запускает: включи заново или выключи"))
+		default:
+			add(ui.Dim("- ") + "Выключена")
+		}
+		if d.Conflict != "" {
+			add(upper(d.Conflict))
+		}
+		if d.Other != "" {
+			out = append(out, "")
+			add("В файле задания записан другой конфиг: " + d.Other + ". Что в нем за сайты, отсюда не видно.")
+		}
+		if d.On {
+			if _, err := os.Stat(d.Program); err != nil {
+				add(ui.Warn("\u25b2 Программы " + paths.Show(d.Program) + " на месте нет: поставь tim и включи заново"))
+			}
+		}
+		out = append(out, "")
+		fact := func(name, value string) { out = append(out, tui.PageFact(name, value, w)...) }
+		fact("сайты", dailyScope(d))
+		if d.Program != "" {
+			fact("запускает", paths.Show(d.Program))
+		}
+		fact("список", d.Config)
+		fact("задание", d.File)
+		fact("журнал", paths.Show(d.Log))
+		out = append(out, "")
+		add(ui.Dim("Ответ, сертификат, почта и срок домена. Уведомление - только на этой машине и только если стало хуже. Время местное, открытый tim не нужен."))
+		return out
+	}
+}
+
+func dailyScope(d Daily) string {
+	text := "список пуст"
+	if n := len(d.Names); n > 0 {
+		text = ui.Count(n, "сайт", "сайта", "сайтов") + ": " + strings.Join(d.Names[:min(n, 4)], ", ")
+		if n > 4 {
+			text += fmt.Sprintf(" и еще %d", n-4)
+		}
+	}
+	if d.Odd > 0 {
+		text += ". Без проверки: " + ui.Count(d.Odd, "запись", "записи", "записей") + ", поправить - в Сайтах"
+	}
+	return text
+}
+
+// timeEdit: время, на которое ставится проверка.
+type timeEdit struct {
+	mu      sync.Mutex
+	state   Daily
+	program string
+	missing error
+	done    string
+}
+
+func (d *siteDesk) timeScreen(at string) tui.Screen {
+	if at == "" {
+		at = usualTime
+	}
+	e := &timeEdit{}
+	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", "Расписание", "Время"}, Command: "tim site daily on --at " + at,
+		Field: "Время", Value: at, Example: usualTime, Every: sitesEvery, Stamp: Stamp, Load: e.load})
+}
+
+func (e *timeEdit) load(text string, fresh bool) tui.PageData {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if fresh {
+		e.state = DailyState()
+		e.program, e.missing = InstalledProgram()
+	}
+	s, at := e.state, strings.TrimSpace(text)
+	if e.done != "" {
+		return tui.PageData{Done: true, Status: dailyWord(s), Lines: dailyLines(s)}
+	}
+	_, _, wrong := schedule.ParseDaily(at)
+	if s.Error != "" || s.Conflict != "" {
+		return tui.PageData{Lines: dailyLines(s)}
+	}
+	for _, err := range []error{wrong, e.missing} {
+		if err != nil {
+			return tui.PageData{Lines: paragraphs([]string{ui.Bad("\u2715 " + upper(err.Error())), "", "Ничего не поменяется, пока это не исправить."})}
+		}
+	}
+	if s.On && s.Other == "" && s.At == at {
+		return tui.PageData{Lines: paragraphs([]string{"Проверка уже стоит на " + at + ". Впиши другое время."})}
+	}
+	program := e.program
+	return tui.PageData{Lines: timePlan(s, at, program), Actions: []tui.PageAction{{Key: "enter", Label: dailyVerb(s), Do: func() tui.Action {
+		lines := []string{"Каждый день в " + at + " tim проверит " + dailyScope(s)}
+		if s.Other != "" {
+			lines = append(lines, "Прежнее задание для "+s.Other+" будет заменено")
+		}
+		if runner.DryRun {
+			lines = append(lines, dryNote)
+		}
+		return tui.Action{Confirm: &tui.Dialog{Title: "Ежедневная проверка в " + at + "?", Lines: lines, Note: "выключить можно здесь же", OK: upper(dailyVerb(s)),
+			Then: &tui.Action{Work: &tui.Work{Doing: "ставлю расписание", Do: func() (string, error) { return e.set(program, at, s.Code) }}}}}
+	}}}}
+}
+
+func timePlan(s Daily, at, program string) func(int) []string {
+	return func(w int) []string {
+		var out []string
+		now := "выключена"
+		if s.At != "" {
+			now = s.At
+		}
+		out = append(out, tui.PageText("Сейчас "+now+", станет каждый день в "+ui.Strong(at)+" по местному времени", w, 0)...)
+		if s.Other != "" {
+			out = append(out, tui.PageText(ui.Warn("\u25b2 Задание живет по другому конфигу: "+s.Other+". Оно будет переведено на "+s.Config), w, 0)...)
+		}
+		out = append(out, "")
+		for _, f := range [][2]string{{"сайты", dailyScope(s)}, {"запускает", paths.Show(program)}, {"список", s.Config}, {"задание", s.File}, {"журнал", paths.Show(s.Log)}} {
+			out = append(out, tui.PageFact(f[0], f[1], w)...)
+		}
+		out = append(out, "")
+		out = append(out, tui.PageText(ui.Dim("Проверка пойдет и без открытого tim. Если машина спит, она пройдет после пробуждения."), w, 0)...)
+		if runner.DryRun {
+			out = append(out, tui.PageText(ui.Warn("\u25b2 "+dryNote), w, 0)...)
+		}
+		return out
+	}
+}
+
+func (e *timeEdit) set(program, at, code string) (string, error) {
+	if err := DailyOn(program, at, code); err != nil {
+		return "", dailyFailed(err)
+	}
+	if runner.DryRun {
+		return "--dry-run: расписание не менялось", nil
+	}
+	if s := DailyState(); !s.On || s.At != at {
+		return "", fmt.Errorf("задание записано, но система его не подтвердила: открой расписание и проверь")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.done = at
+	return "ежедневная проверка включена, каждый день в " + at, nil
+}
+
+func dailyOffAction(s Daily) tui.Action {
+	lines := []string{"Задание уйдет из системы, файл " + s.File + " удалится", "Список сайтов, прошлые ответы и история останутся"}
+	if s.Other != "" {
+		lines = append(lines, "Это задание живет по другому конфигу: "+s.Other)
+	}
+	if runner.DryRun {
+		lines = append(lines, dryNote)
+	}
+	return tui.Action{Confirm: &tui.Dialog{Title: "Выключить ежедневную проверку?", Lines: lines, Note: "включить снова можно здесь же", OK: "Выключить", Danger: true,
+		Then: &tui.Action{Work: &tui.Work{Doing: "выключаю", Do: func() (string, error) {
+			if err := DailyOff(s.Code); err != nil {
+				return "", dailyFailed(err)
+			}
+			if runner.DryRun {
+				return "--dry-run: расписание не менялось", nil
+			}
+			return "ежедневная проверка выключена", nil
+		}}}}}
+}

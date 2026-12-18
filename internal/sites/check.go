@@ -136,7 +136,7 @@ func checkRows(hosts, aliases []string, from string) []health.Row {
 		r := SiteRow(h, &shared)
 		if !slices.Contains(mine, h) {
 			health.SaveRows([]health.Row{r})
-		} else if err := keepRow(r, from, since); err != nil {
+		} else if err := logError(keepRow(r, from, since)); err != nil {
 			ui.Aside(ui.Warn, "журнал проверок не записан: "+err.Error())
 		}
 		return r

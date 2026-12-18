@@ -46,7 +46,7 @@ func Each(hosts []string, since time.Time, from string, fn func(host string, err
 			fn(h, nil)
 			return struct{}{}
 		}
-		fn(h, keepRow(SiteRow(h, &shared), from, since))
+		fn(h, logError(keepRow(SiteRow(h, &shared), from, since)))
 		return struct{}{}
 	})
 }

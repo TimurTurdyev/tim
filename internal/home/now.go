@@ -1,12 +1,15 @@
 package home
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/app"
+	"github.com/TimurTurdyev/tim/internal/config"
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/machine"
@@ -122,7 +125,23 @@ func savedMark() string {
 			out.WriteString(dir + st.ModTime().String())
 		}
 	}
+	if st, err := os.Stat(config.Path()); err == nil {
+		fmt.Fprint(&out, "config", st.ModTime().UnixNano(), st.Size())
+	}
 	return out.String()
+}
+
+// fresh: окружение с конфигом, какой он сейчас: список сайтов правят и другой экран, и окно, и редактор. Общее не
+// меняется, его читают в фоне. Конфиг не прочитался - действует прежний.
+func (h *Home) fresh() *app.Env {
+	env := *h.env
+	if cfg, err := config.Load(); err == nil {
+		h.cfg.Store(cfg)
+	}
+	if cfg := h.cfg.Load(); cfg != nil {
+		env.Cfg = cfg
+	}
+	return &env
 }
 
 // machine: беды, состояние машины и содержимое разделов.
@@ -147,11 +166,11 @@ func (h *Home) reread() (tui.HomeMachine, bool) {
 
 func (h *Home) pages(s *machineState) tui.HomeMachine {
 	lines, m := s.lines, s.health
-	srv, web := servers.Known(h.env), sites.Known(h.env.Cfg)
+	srv, web := servers.Known(h.env), sites.Known(h.fresh().Cfg)
 	list := h.machineTroubles(m, s.forgotten)
 	siteOf := func(name string) trouble {
 		return trouble{section: secSites, kind: "сайт", enter: "проверить домен", goes: "открыть и проверить домен",
-			open: func() tui.Action { return tui.Action{Push: sites.SiteScreen(h.env, name)} }}
+			open: func() tui.Action { return tui.Action{Push: sites.SiteScreen(h.fresh(), name)} }}
 	}
 	serverOf := func(name string) trouble {
 		return trouble{section: secServers, kind: "сервер", enter: "обновить по ssh", goes: "открыть и обновить по ssh",
@@ -164,7 +183,7 @@ func (h *Home) pages(s *machineState) tui.HomeMachine {
 			secServers: knownNote("серверы", srv, false), secSites: knownNote("сайты", web, false),
 		},
 		Empty: map[string]string{"": nowEmpty(web, srv),
-			secServers: "серверов нет: tim берет их из ~/.ssh/config", secSites: "сайтов нет: их список - sites в конфиге"}}
+			secServers: "серверов нет: tim берет их из ~/.ssh/config", secSites: "сайтов нет: открой Сайты и нажми n, чтобы добавить первый"}}
 	if err := servers.OffError(); err != nil {
 		off := "серверы не опрашиваются: список отключенных не читается"
 		out.Notes[""], out.Notes[secServers] = knownNote("сайты", web, true)+" \u00b7 "+off, off

@@ -112,7 +112,7 @@ func TestRemovedInQueue(t *testing.T) {
 	}
 	Each([]string{"shop.invalid"}, since, history.App, func(string, error) {})
 	r := &reach.Result{Host: "shop.invalid", Started: time.Now(), Ended: time.Now(), Steps: reach.Blank()}
-	if err := saveSteps(r, history.App, since); err != nil {
+	if err := saveSteps(r, history.App, since, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	last, _ := LastSteps("shop.invalid")
