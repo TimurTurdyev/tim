@@ -85,8 +85,10 @@ func (c *confirmOverlay) keys() []Key {
 func (c *confirmOverlay) compose(base []string, width, height int) []string {
 	w := min(width-4, 92)
 	rows := []string{""}
-	for _, l := range c.d.Lines {
-		rows = append(rows, "  "+styleText.Render(l))
+	for _, text := range c.d.Lines {
+		for _, l := range ui.Wrap(text, w-8) {
+			rows = append(rows, "  "+styleText.Render(l))
+		}
 	}
 	if c.d.Command != "" {
 		rows = append(rows, "")
@@ -114,6 +116,12 @@ func (c *confirmOverlay) compose(base []string, width, height int) []string {
 		}
 	} else {
 		btnNo = styleBtnMain.Render("Отмена")
+	}
+	// Без цвета выбранную кнопку от соседней не отличить.
+	if on, _ := ui.Colors(); !on && c.onYes {
+		btnYes = symPointer + btnYes
+	} else if !on {
+		btnNo = symPointer + btnNo
 	}
 	rows = append(rows, "", "  "+btnYes+"   "+btnNo, "")
 	box := Pane(c.d.Title, "", rows, w)
@@ -157,6 +165,9 @@ func (h *helpOverlay) compose(base []string, width, height int) []string {
 	}
 	colW := (w - 8) / cols
 	screen, list := []Key{}, slices.Clone(listKeys)
+	if slices.ContainsFunc(h.ks, func(k Key) bool { return k.K == "h" }) {
+		list = slices.DeleteFunc(list, func(k Key) bool { return k.K == "h l" }) // тут h - свое действие
+	}
 	for _, k := range h.ks {
 		switch k.K {
 		case "/", "r", "space", "tab":
@@ -189,7 +200,7 @@ func (h *helpOverlay) compose(base []string, width, height int) []string {
 	if ru := layoutLine(screen); ru != "" {
 		rows = append(rows, "  "+styleDim.Render(ui.Clip(ru, w-6)))
 	}
-	rows = append(rows, "  "+styleDim.Render("убрать - всегда в Корзину и с подтверждением; команда для терминала - внизу справа"), "")
+	rows = append(rows, "  "+styleDim.Render("убрать - с подтверждением, файлы - в Корзину; команда - внизу справа"), "")
 	box := Pane("Клавиши: "+h.title, "", rows, w)
 	return overlayAt(base, box, max(0, height-len(box)), 2)
 }
@@ -215,7 +226,9 @@ func layoutLine(keys []Key) string {
 			continue
 		}
 		if ru, ok := back[r[0]]; ok {
-			pairs = append(pairs, string(ru)+" = "+k.K)
+			if pair := string(ru) + " = " + k.K; !slices.Contains(pairs, pair) {
+				pairs = append(pairs, pair)
+			}
 		}
 	}
 	if len(pairs) == 0 {

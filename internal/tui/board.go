@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
@@ -9,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/TimurTurdyev/tim/internal/fuzzy"
-	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
 // Доска: список строк с шапкой колонок и группами, карточка выбранной строки, действия буквами. На
@@ -29,6 +27,8 @@ type BoardRow struct {
 	Title string
 	Sub   string
 	Pane  []string
+	// Long: ячейки, когда карточка под списком и у строки вся ширина; пусто - те же Cells.
+	Long string
 }
 
 // BoardData: всё, что показывает доска за один раз.
@@ -38,6 +38,9 @@ type BoardData struct {
 	Head    []string // над списком: полосы, сводка
 	Lamps   []string // короткие состояния под шапкой: по два в ряд, если влезают
 	Columns string   // шапка таблицы прямо над строками
+	Long    string   // шапка для Long
+	Pick    string   // поставить курсор на эту строку
+	Busy    bool     // работа идет: у статуса бегунок
 	Wide    bool     // строки шире 56 колонок: карточка всегда под списком
 	Rows    []BoardRow
 	Foot    []string // под списком: замечания
@@ -55,6 +58,7 @@ type BoardAction struct {
 	Run        func(row *BoardRow) (string, error)
 	Free       bool
 	Hidden     bool // только в справке "?": нужно редко
+	Loose      bool // Run не останавливает клавиши экрана
 	// When: действие строки есть только у таких строк - например "отметить своим" у нового.
 	When func(row *BoardRow) bool
 }
@@ -88,6 +92,9 @@ type BoardOpts struct {
 	Enter func(row *BoardRow) string
 	// Palette: своя группа палитры ":" - заголовок и строки; см. Paletter.
 	Palette func() (string, []CommandEntry)
+	Quiet   bool         // перечитывание по Every не показывать в статусе
+	Renew   *BoardAction // r делает это вместо Load(true)
+	Closed  func()
 }
 
 type board struct {
@@ -98,6 +105,8 @@ type board struct {
 	input   textinput.Model
 	have    bool
 	loading bool
+	note    string // справа от поиска, до следующей клавиши
+	silent  bool   // идущая загрузка началась сама
 	stamp   string
 	inTabs  bool // строку поиска рисуют вкладки
 	moved   bool // курсор двигали: до этого свежие данные ставят его на первую строку
@@ -132,11 +141,28 @@ func (b *board) load(fresh bool) tea.Cmd {
 	if b.loading {
 		return nil
 	}
-	b.loading = true
+	b.loading, b.silent = true, false
 	if b.opts.Stamp != nil {
 		b.stamp = b.opts.Stamp()
 	}
 	return func() tea.Msg { return boardDataMsg{b.opts.Load(fresh)} }
+}
+
+// reread: перечитать, если отметка другая. Стоящую загрузку не ждет: следующий тик увидит то же самое.
+func (b *board) reread() tea.Cmd {
+	if b.loading || b.opts.Stamp != nil && b.opts.Stamp() == b.stamp {
+		return nil
+	}
+	cmd := b.load(false)
+	b.silent = b.opts.Quiet
+	return cmd
+}
+
+// Closed: экран закрыли.
+func (b *board) Closed() {
+	if b.opts.Closed != nil {
+		b.opts.Closed()
+	}
 }
 
 func (b *board) tick() tea.Cmd {
@@ -166,9 +192,11 @@ func (b *board) Status() string {
 	switch {
 	case !b.have:
 		return spinFrames[0] + " смотрю"
-	case b.loading && b.data.Status != "":
+	case b.data.Busy:
+		return spinFrames[0] + " " + b.data.Status
+	case b.loading && !b.silent && b.data.Status != "":
 		return spinFrames[0] + " " + b.data.Status + " " + symSep + " обновляю"
-	case b.loading:
+	case b.loading && !b.silent:
 		return spinFrames[0] + " обновляю"
 	}
 	return b.data.Status
@@ -193,11 +221,14 @@ func (b *board) Typing() bool { return b.input.Focused() }
 // Escape: первый esc уходит из поиска, второй его очищает.
 func (b *board) Escape() bool {
 	switch {
-	case b.input.Focused():
+	case b.input.Focused() && len(b.shown) > 0:
 		b.input.Blur()
 	case b.input.Value() != "":
+		b.input.Blur()
 		b.input.SetValue("")
 		b.refill()
+	case b.input.Focused():
+		b.input.Blur()
 	default:
 		return false
 	}
@@ -231,14 +262,17 @@ func (b *board) Keys() []Key {
 	}
 	var k []Key
 	for _, a := range b.opts.Actions {
-		if (a.Key == "enter" && b.current() != nil || a.Free) && !a.Hidden {
+		if (a.Key == "enter" && b.current() != nil && a.fits(b.current()) || a.Free) && !a.Hidden {
 			k = append(k, Key{a.Key, a.Label})
 		}
 	}
 	if b.opts.Search && len(b.data.Rows) > 0 {
 		k = append(k, Key{"/", "найти"})
 	}
-	if !b.opts.Static {
+	switch {
+	case b.opts.Renew != nil:
+		k = append(k, Key{"r", b.opts.Renew.Label})
+	case !b.opts.Static:
 		k = append(k, Key{"r", "обновить"})
 	}
 	return k
@@ -317,7 +351,12 @@ func (b *board) refillAt(cur string) {
 				return "   " + styleHead.Render(r.Group)
 			}})
 		}
-		b.list.Rows = append(b.list.Rows, Row{Text: r.ID, Render: func(sel bool, w int) string { return SelRow(sel, w, r.Cells) }})
+		b.list.Rows = append(b.list.Rows, Row{Text: r.ID, Render: func(sel bool, w int) string {
+			if r.Long != "" && w != cardListW {
+				return SelRow(sel, w, r.Long)
+			}
+			return SelRow(sel, w, r.Cells)
+		}})
 	}
 	// Курсор остаётся на той же строке, даже если она уехала по списку.
 	b.list.Cursor = min(b.list.Cursor, max(0, len(b.list.Rows)-1))
@@ -329,26 +368,38 @@ func (b *board) refillAt(cur string) {
 	b.list.Skip(1)
 }
 
+// showPicked: строка, на которую просили встать, не прячется за поиском.
+func (b *board) showPicked(id string) {
+	if id == "" || b.currentID() == id || b.input.Value() == "" {
+		return
+	}
+	b.input.SetValue("")
+	b.input.Blur()
+	b.refillAt(id)
+	b.note = "поиск сброшен: " + id + " под него не подходит"
+}
+
 func (b *board) Update(msg tea.Msg, app *App) tea.Cmd {
 	switch msg := msg.(type) {
 	case boardDataMsg:
 		// Выделенную строку спросить до подмены: номера shown относятся к прежним строкам.
 		cur := b.currentID()
+		if msg.data.Pick != "" {
+			cur, b.moved = msg.data.Pick, true
+		}
 		b.data, b.have, b.loading = msg.data, true, false
 		if b.opts.Refresh && !b.moved {
 			cur, b.list = "", List{}
 		}
 		b.refillAt(cur)
+		b.showPicked(msg.data.Pick)
 		if b.opts.Refresh && !b.fresh {
 			b.fresh = true
 			return b.load(true)
 		}
 		return nil
 	case boardTickMsg:
-		if b.opts.Stamp != nil && b.opts.Stamp() == b.stamp {
-			return b.tick()
-		}
-		return tea.Batch(b.load(false), b.tick())
+		return tea.Batch(b.reread(), b.tick())
 	case JobDone:
 		return b.load(false)
 	case tea.KeyPressMsg:
@@ -359,6 +410,7 @@ func (b *board) Update(msg tea.Msg, app *App) tea.Cmd {
 
 func (b *board) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
 	k := msg.String()
+	b.note = ""
 	if b.input.Focused() {
 		if k == "enter" {
 			b.input.Blur()
@@ -383,6 +435,8 @@ func (b *board) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
 	switch {
 	case k == "/" && b.opts.Search:
 		return b.input.Focus()
+	case k == "r" && b.opts.Renew != nil:
+		return b.run(*b.opts.Renew, nil, app)
 	case k == "r" && !b.opts.Static:
 		return b.load(true)
 	}
@@ -391,98 +445,21 @@ func (b *board) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
 		if a.Key != k || !a.Free && !a.fits(row) {
 			continue
 		}
-		switch {
-		case a.Run != nil:
-			doing := a.Doing
-			if doing == "" {
-				doing = a.Label
-			}
-			return app.Job(doing, func() (string, error) { return a.Run(row) })
-		case a.Do != nil:
-			return app.Do(a.Do(row))
-		}
+		return b.run(a, row, app)
 	}
 	return nil
 }
 
-func (b *board) View(width, height int) string {
-	out := []string{""}
-	if b.opts.Search && !b.inTabs {
-		out = []string{b.controlLine(width), ""}
-	}
-	if !b.have && b.opts.Wait != nil {
-		return strings.Join(b.opts.Wait(width), "\n")
-	}
-	if !b.have {
-		text := b.opts.Loading
-		if text == "" {
-			text = "смотрю"
-		}
-		for _, l := range ui.Wrap(text, width-6) {
-			out = append(out, "   "+styleDim.Render(l))
-		}
-		return strings.Join(out, "\n")
-	}
-	out = append(out, b.head(width)...)
-	if len(b.data.Rows) == 0 {
-		// Пусто - заметка: заголовок до двоеточия, пояснение - после.
-		title, rest, _ := strings.Cut(b.data.Empty, ": ")
-		lines := append(ui.Wrap(rest, max(20, width-22)), "", "")
-		out = append(out[:len(out)-len(b.head(width))], Notice(title, styleDim.Render(lines[0]), lines[1], width)...)
-		if len(b.data.Head) > 0 || len(b.data.Lamps) > 0 {
-			out = append(append(out, ""), b.head(width)...)
-		}
-		return strings.Join(out, "\n")
-	}
-	if b.data.Columns != "" {
-		out = append(out, "   "+styleHead.Render(b.data.Columns))
-	}
-	if len(b.shown) == 0 {
-		q := strings.TrimSpace(b.input.Value())
-		line := fmt.Sprintf("ничего похожего на \"%s\" из %d", q, len(b.data.Rows))
-		if b.opts.Miss != nil {
-			text, _ := b.opts.Miss(q)
-			line += " " + symSep + " enter " + text
-		}
-		out = append(out, "   "+styleDim.Render(line))
-		return strings.Join(out, "\n")
-	}
-	var foot []string
-	for _, f := range b.data.Foot {
-		for _, l := range ui.Wrap(f, width-6) {
-			foot = append(foot, "   "+l)
-		}
-	}
-	room := height - len(out)
-	if len(foot) > 0 {
-		room -= len(foot) + 1
-	}
-	cw, beside := cardWidth(width)
-	if b.data.Wide {
-		cw, beside = width-6, false
-	}
-	card := b.card(b.current())
+func (b *board) run(a BoardAction, row *BoardRow, app *App) tea.Cmd {
 	switch {
-	case card != nil && beside:
-		list := b.listLines(cardListW, room)
-		lines := card.Lines(cw, room)
-		out = append(out, besideList(list, lines, width)...)
-	case card != nil:
-		// Под списком: короткому списку - сколько нужно, карточке - остальное; длинному - карточка не выше
-		// трети тела, а в низком окне - половины: в пять строк не влезает ни одного факта.
-		need := len(b.list.Rows) + 1
-		cardH := min(len(card.Lines(cw, room)), max(5, room/3, min(8, room/2), room-need-1))
-		list := b.listLines(width, room-cardH-1)
-		out = append(out, list...)
-		out = append(out, "")
-		for _, l := range card.Lines(cw, cardH) {
-			out = append(out, "   "+l)
+	case a.Run != nil:
+		doing := a.Doing
+		if doing == "" {
+			doing = a.Label
 		}
-	default:
-		out = append(out, b.listLines(width, room)...)
+		return app.work(Work{Doing: doing, Do: func() (string, error) { return a.Run(row) }, Loose: a.Loose})
+	case a.Do != nil:
+		return app.Do(a.Do(row))
 	}
-	if len(foot) > 0 {
-		out = append(append(out, ""), foot...)
-	}
-	return strings.Join(out, "\n")
+	return nil
 }

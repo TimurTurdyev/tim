@@ -10,11 +10,100 @@ import (
 
 // Части доски: строка управления, строки списка, шапка с лампами.
 
+func (b *board) View(width, height int) string {
+	out := []string{""}
+	if b.opts.Search && !b.inTabs {
+		out = []string{b.controlLine(width), ""}
+	}
+	if !b.have && b.opts.Wait != nil {
+		return strings.Join(b.opts.Wait(width), "\n")
+	}
+	if !b.have {
+		text := b.opts.Loading
+		if text == "" {
+			text = "смотрю"
+		}
+		for _, l := range ui.Wrap(text, width-6) {
+			out = append(out, "   "+styleDim.Render(l))
+		}
+		return strings.Join(out, "\n")
+	}
+	out = append(out, b.head(width)...)
+	if len(b.data.Rows) == 0 {
+		// Пусто - заметка: заголовок до двоеточия, пояснение - после.
+		title, rest, _ := strings.Cut(b.data.Empty, ": ")
+		lines := append(ui.Wrap(rest, max(20, width-22)), "", "")
+		out = append(out[:len(out)-len(b.head(width))], Notice(title, styleDim.Render(lines[0]), lines[1], width)...)
+		if len(b.data.Head) > 0 || len(b.data.Lamps) > 0 {
+			out = append(append(out, ""), b.head(width)...)
+		}
+		return strings.Join(out, "\n")
+	}
+	columns := b.data.Columns
+	if width < cardBeside && b.data.Long != "" {
+		columns = b.data.Long
+	}
+	if columns != "" {
+		out = append(out, "   "+styleHead.Render(columns))
+	}
+	if len(b.shown) == 0 {
+		q := strings.TrimSpace(b.input.Value())
+		line := fmt.Sprintf("ничего похожего на \"%s\" из %d", q, len(b.data.Rows))
+		if b.opts.Miss != nil {
+			text, _ := b.opts.Miss(q)
+			line += " " + symSep + " enter " + text
+		}
+		out = append(out, "   "+styleDim.Render(line), "   "+styleDim.Render("esc - сбросить поиск и показать весь список"))
+		return strings.Join(out, "\n")
+	}
+	var foot []string
+	for _, f := range b.data.Foot {
+		for _, l := range ui.Wrap(f, width-6) {
+			foot = append(foot, "   "+l)
+		}
+	}
+	room := height - len(out)
+	if len(foot) > 0 {
+		room -= len(foot) + 1
+	}
+	cw, beside := cardWidth(width)
+	if b.data.Wide {
+		cw, beside = width-6, false
+	}
+	card := b.card(b.current())
+	switch {
+	case card != nil && beside:
+		list := b.listLines(cardListW, room)
+		lines := card.Lines(cw, room)
+		out = append(out, besideList(list, lines, width)...)
+	case card != nil:
+		// Под списком: короткому списку - сколько нужно, карточке - остальное; длинному - карточка не выше
+		// трети тела, а в низком окне - половины: в пять строк не влезает ни одного факта.
+		need := len(b.list.Rows) + 1
+		cardH := min(len(card.Lines(cw, room)), max(5, room/3, min(8, room/2), room-need-1))
+		list := b.listLines(width, room-cardH-1)
+		out = append(out, list...)
+		out = append(out, "")
+		for _, l := range card.Lines(cw, cardH) {
+			out = append(out, "   "+l)
+		}
+	default:
+		out = append(out, b.listLines(width, room)...)
+	}
+	if len(foot) > 0 {
+		out = append(append(out, ""), foot...)
+	}
+	return strings.Join(out, "\n")
+}
+
 // controlLine: строка управления доски без вкладок - поиск слева, порядок справа.
 func (b *board) controlLine(width int) string {
 	left := "   " + b.SearchLine()
 	right := ""
-	if b.opts.Order != "" {
+	switch {
+	case b.note != "":
+		right = styleDim.Render(ui.Clip(b.note, width-ui.Width(left)-3)) + " "
+	case b.opts.Order != "":
 		right = styleDim.Render(b.opts.Order) + " "
 	}
 	return left + strings.Repeat(" ", max(1, width-ui.Width(left)-ui.Width(right))) + right

@@ -44,6 +44,14 @@ type (
 	}
 )
 
+// Work: работа в фоне и что писать, пока она идет. Loose - клавиши экрана при этом живут; такая работа сама следит,
+// чтобы ее не запустили дважды.
+type Work struct {
+	Doing string
+	Do    func() (string, error)
+	Loose bool
+}
+
 // sayState: строка состояния - исход действия, предупреждение, ошибка или подсказка.
 type sayState struct {
 	text  string
@@ -57,6 +65,7 @@ type job struct {
 	id, owner int
 	text      string
 	start     time.Time
+	loose     bool
 }
 
 // markOutcome запоминает исход действия для настроения маскота.
@@ -126,11 +135,15 @@ func (a *App) LastError() string { return a.lastErr }
 // секундами, клавиши экрана стоят; исход - там же, текст или ошибка. Экран получает
 // JobDone, если ещё открыт; закрытый экран работу не отменяет.
 func (a *App) Job(what string, fn func() (string, error)) tea.Cmd {
+	return a.work(Work{Doing: what, Do: fn})
+}
+
+func (a *App) work(w Work) tea.Cmd {
 	a.lastJob++
-	j := job{id: a.lastJob, owner: a.top().id, text: what, start: time.Now()}
+	j := job{id: a.lastJob, owner: a.top().id, text: w.Doing, start: time.Now(), loose: w.Loose}
 	a.jobs = append(a.jobs, j)
 	return func() tea.Msg {
-		text, err := fn()
+		text, err := w.Do()
 		return jobDoneMsg{id: j.id, done: JobDone{Text: text, Err: err}}
 	}
 }
@@ -164,11 +177,20 @@ func tookText(d time.Duration) string {
 	return ui.Short(d)
 }
 
+// returned: верхний экран снова на виду или работа закрытого экрана закончилась - сохраненное могло поменяться.
+func (a *App) returned() tea.Cmd {
+	f := a.top()
+	if s, ok := f.s.(interface{ Returned() tea.Cmd }); ok {
+		return own(f.id, s.Returned())
+	}
+	return nil
+}
+
 // busy: верхний экран ждёт свою работу - его клавиши стоят.
 func (a *App) busy() bool {
 	id := a.top().id
 	for _, j := range a.jobs {
-		if j.owner == id {
+		if j.owner == id && !j.loose {
 			return true
 		}
 	}

@@ -87,6 +87,7 @@ type Action struct {
 	Ask     *Ask // спросить строку внизу экрана
 	// Confirm: сначала окно подтверждения; что сделать по согласию - его Yes или Then.
 	Confirm *Dialog
+	Work    *Work // сделать в фоне, экран остается
 }
 
 // Ask: строка ввода на месте строки состояния и что сделать с набранным.
@@ -219,12 +220,11 @@ func (a *App) Replace(s Screen) tea.Cmd {
 // Pop закрывает текущий экран; с последнего - выход.
 func (a *App) Pop() tea.Cmd {
 	if len(a.stack) > 1 {
-		a.stack = a.stack[:len(a.stack)-1]
-		f := a.stack[len(a.stack)-1]
-		if s, ok := f.s.(interface{ Returned() tea.Cmd }); ok {
-			return own(f.id, s.Returned())
+		if c, ok := a.cur().(interface{ Closed() }); ok {
+			c.Closed()
 		}
-		return nil
+		a.stack = a.stack[:len(a.stack)-1]
+		return a.returned()
 	}
 	a.quit = true
 	return tea.Quit
@@ -249,6 +249,8 @@ func (a *App) Do(act Action) tea.Cmd {
 		a.overlay = newCmdline(a, act.Command)
 	case act.Confirm != nil:
 		return a.Confirm(*act.Confirm)
+	case act.Work != nil:
+		return a.work(*act.Work)
 	case act.Ask != nil:
 		done := act.Ask.Done
 		return a.Ask(act.Ask.Placeholder, act.Ask.Hint, func(text string) tea.Cmd { return a.Do(done(text)) })
@@ -304,6 +306,9 @@ func (a *App) update(msg tea.Msg) tea.Cmd {
 		return a.deliver(msg.id, msg.msg)
 	case jobDoneMsg:
 		owner, cmd := a.finish(msg)
+		if !slices.ContainsFunc(a.stack, func(f frame) bool { return f.id == owner }) {
+			return tea.Batch(cmd, a.returned())
+		}
 		return tea.Batch(cmd, a.deliver(owner, msg.done))
 	}
 	var cmds []tea.Cmd
