@@ -15,6 +15,7 @@ import (
 func (d *siteDesk) historyScreen(host string) tui.Screen {
 	return tui.NewBoard(tui.BoardOpts{Crumbs: []string{"Сайты", host, "История"}, Loading: "читаю журнал", Order: "новые сверху",
 		Every: sitesEvery, Stamp: siteStamp, Quiet: true,
+		Actions: []tui.BoardAction{{Key: "enter", Label: "подробно", Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: eventScreen(host, row.Card)} }}},
 		Command: func(*tui.BoardRow) string { return "tim site history " + host },
 		Load:    func(bool) tui.BoardData { return historyData(history.List(host)) }})
 }
@@ -42,6 +43,20 @@ func historyData(list []history.Event, err error) tui.BoardData {
 	return b
 }
 
+// eventScreen: запись целиком. В журнале она уже не поменяется, перечитывать нечего.
+func eventScreen(host string, c *tui.Card) tui.Screen {
+	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", host, "История", c.Title}, Command: "tim site history " + host,
+		Load: func(string, bool) tui.PageData {
+			return tui.PageData{Status: c.Sub, Lines: func(w int) []string {
+				out := append(tui.PageText(ui.Strong(host), w, 0), "")
+				for _, f := range c.Facts {
+					out = append(out, tui.PageFact(f.Label, f.Value, w)...)
+				}
+				return out
+			}}
+		}})
+}
+
 // outcome: чем кончилось. У общей проверки - ответ сайта, а без него худшее из измеренного с именем.
 func outcome(e history.Event) (level.Level, string) {
 	if len(e.Items) == 0 {
@@ -61,7 +76,7 @@ func outcome(e history.Event) (level.Level, string) {
 }
 
 func eventCard(e history.Event) *tui.Card {
-	c := &tui.Card{Title: e.Asked.Local().Format("2006-01-02 15:04:05"), Sub: kindNames[e.Kind] + ", " + fromNames[e.From]}
+	c := &tui.Card{Cut: true, Title: e.Asked.Local().Format("2006-01-02 15:04:05"), Sub: kindNames[e.Kind] + ", " + fromNames[e.From], Enter: "запись целиком"}
 	for _, change := range e.Changes {
 		c.Facts = append(c.Facts, tui.Fact{Label: "изменилось", Value: change})
 	}

@@ -65,7 +65,7 @@ func SitesScreen(env *app.Env) tui.Screen {
 			{Key: "tab", Label: "карточка", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.siteScreen(row.ID)} }},
 			{Key: "c", Label: "проверить", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return d.check(row.ID) }},
 			{Key: "s", Label: "по шагам", When: func(row *tui.BoardRow) bool { return d.site(row) && !walking(row.ID) }, Do: func(row *tui.BoardRow) tui.Action { return d.steps(row.ID) }},
-			{Key: "s", Label: "остановить", When: func(row *tui.BoardRow) bool { return d.site(row) && walking(row.ID) }, Do: func(row *tui.BoardRow) tui.Action { return d.steps(row.ID) }},
+			{Key: "t", Label: "остановить", When: func(row *tui.BoardRow) bool { return d.site(row) && walking(row.ID) }, Do: func(row *tui.BoardRow) tui.Action { return d.halt(row.ID) }},
 			{Key: "h", Label: "история", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.historyScreen(row.ID)} }},
 			{Key: "w", Label: "браузер", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return browse(row.ID) }},
 			{Key: "i", Label: "поправить", Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.editScreen(row.ID)} }},
@@ -135,17 +135,21 @@ func (d *siteDesk) check(host string) tui.Action {
 	return tui.Action{Work: &tui.Work{Doing: "проверяю " + cmp.Or(host, "сайты"), Loose: true, Do: func() (string, error) { return live.check(host) }}}
 }
 
-// steps: запустить проверку по шагам или остановить идущую.
+// steps: проверка по шагам. Останавливает ее другая клавиша: зажатая s не должна ни прерывать, ни запускать заново.
 func (d *siteDesk) steps(host string) tui.Action {
-	switch {
-	case d.held("s " + host):
+	if d.held("s " + host) {
 		return tui.Action{}
-	case live.stopSteps(host):
-		return tui.Action{Work: &tui.Work{Doing: "останавливаю", Loose: true, Do: func() (string, error) {
-			return host + ": остановлено, ничего не записано", nil
-		}}}
 	}
 	return tui.Action{Work: &tui.Work{Doing: "проверяю " + host + " по шагам", Loose: true, Do: live.walk(host, d)}}
+}
+
+func (d *siteDesk) halt(host string) tui.Action {
+	if !live.stopSteps(host) {
+		return tui.Action{}
+	}
+	return tui.Action{Work: &tui.Work{Doing: "останавливаю", Loose: true, Do: func() (string, error) {
+		return host + ": остановлено, ничего не записано", nil
+	}}}
 }
 
 func (d *siteDesk) board() tui.BoardData {

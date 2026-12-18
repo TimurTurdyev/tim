@@ -234,7 +234,7 @@ func (e *listEdit) write(p ListPlan) (string, error) {
 	e.done = append(e.done, "Вернуть как было: "+d.Restore, ui.Dim("Команда "+note+"."), "",
 		ui.Dim("Если файл открыт в редакторе, перечитай его там: иначе он вернет старое."))
 	if err != nil {
-		return "", errors.New(said + ", но " + err.Error())
+		return "", errors.New("список записан, очистка не завершена")
 	}
 	return said, nil
 }

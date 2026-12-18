@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -174,7 +175,7 @@ func (d *siteDesk) timeScreen(at string) tui.Screen {
 		at = usualTime
 	}
 	e := &timeEdit{}
-	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", "Расписание", "Время"}, Command: "tim site daily on --at " + at,
+	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", "Расписание", "Время"}, Command: "tim site daily",
 		Field: "Время", Value: at, Example: usualTime, Every: sitesEvery, Stamp: Stamp, Load: e.load})
 }
 
@@ -183,7 +184,9 @@ func (e *timeEdit) load(text string, fresh bool) tui.PageData {
 	defer e.mu.Unlock()
 	if fresh {
 		e.state = DailyState()
-		e.program, e.missing = InstalledProgram()
+		if e.program, e.missing = InstalledProgram(); e.missing == nil {
+			e.missing = steady(e.program)
+		}
 	}
 	s, at := e.state, strings.TrimSpace(text)
 	if e.done != "" {
@@ -202,7 +205,7 @@ func (e *timeEdit) load(text string, fresh bool) tui.PageData {
 		return tui.PageData{Lines: paragraphs([]string{"Проверка уже стоит на " + at + ". Впиши другое время."})}
 	}
 	program := e.program
-	return tui.PageData{Lines: e.broke.above(timePlan(s, at, program)), Actions: []tui.PageAction{{Key: "enter", Label: dailyVerb(s), Do: func() tui.Action {
+	return tui.PageData{Command: "tim site daily on --at " + at, Lines: e.broke.above(timePlan(s, at, program)), Actions: []tui.PageAction{{Key: "enter", Label: dailyVerb(s), Do: func() tui.Action {
 		lines := []string{"Каждый день в " + at + " tim проверит " + dailyScope(s)}
 		if s.Other != "" {
 			lines = append(lines, "Прежнее задание для "+s.Other+" будет заменено")
@@ -213,6 +216,32 @@ func (e *timeEdit) load(text string, fresh bool) tui.PageData {
 		return tui.Action{Confirm: &tui.Dialog{Title: "Ежедневная проверка в " + at + "?", Lines: lines, Note: "выключить можно здесь же", OK: upper(dailyVerb(s)),
 			Then: &tui.Action{Work: &tui.Work{Doing: "ставлю расписание", Do: func() (string, error) { return e.set(program, at, s.Code) }}}}}
 	}}}}
+}
+
+// steady: годится ли найденный tim для задания, которое переживет этот терминал. Временная сборка и папка из
+// относительного PATH завтра могут исчезнуть.
+func steady(program string) error {
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if filepath.IsAbs(dir) {
+			continue
+		}
+		if at, err := filepath.Abs(filepath.Join(dir, filepath.Base(program))); err == nil && at == program {
+			return errors.New("tim найден через относительный путь в PATH, для расписания это ненадежно: поставь tim и укажи в PATH полный путь")
+		}
+	}
+	real, err := filepath.EvalSymlinks(program)
+	if err != nil {
+		return fmt.Errorf("%s не открыть: %w", paths.Show(program), err)
+	}
+	for _, dir := range []string{os.TempDir(), "/tmp", "/var/tmp"} {
+		if dir, err = filepath.EvalSymlinks(dir); err != nil {
+			continue
+		}
+		if in, err := filepath.Rel(dir, real); err == nil && filepath.IsLocal(in) {
+			return fmt.Errorf("первым в PATH стоит временный tim: %s. Когда его уберут, проверка перестанет работать. Поставь tim и открой экран заново", paths.Show(real))
+		}
+	}
+	return nil
 }
 
 func timePlan(s Daily, at, program string) func(int) []string {
@@ -240,7 +269,11 @@ func timePlan(s Daily, at, program string) func(int) []string {
 }
 
 func (e *timeEdit) set(program, at, code string) (string, error) {
-	if err := e.broke.keep(DailyOn(program, at, code)); err != nil {
+	err := steady(program)
+	if err == nil {
+		err = DailyOn(program, at, code)
+	}
+	if err := e.broke.keep(err); err != nil {
 		return "", err
 	}
 	if runner.DryRun {

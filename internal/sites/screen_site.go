@@ -38,7 +38,7 @@ func (d *siteDesk) siteActions(host string) []tui.PageAction {
 	}
 	steps := tui.PageAction{Key: "s", Label: "по шагам", Do: func() tui.Action { return d.steps(host) }}
 	if walking(host) {
-		steps = tui.PageAction{Key: "s", Label: "остановить", Do: steps.Do}
+		steps = tui.PageAction{Key: "t", Label: "остановить", Do: func() tui.Action { return d.halt(host) }}
 	}
 	return []tui.PageAction{
 		{Key: "enter", Label: "домен", Do: func() tui.Action { return tui.Action{Push: DomainScreen(d.now(), host)} }},
@@ -54,6 +54,11 @@ func (d *siteDesk) siteActions(host string) []tui.PageAction {
 func (s *siteState) page(w int, bad error) []string {
 	var out []string
 	add := func(indent int, text string) { out = append(out, tui.PageText(text, w, indent)...) }
+	// В пути наверху длинное имя обрезано.
+	if ui.Width(s.host) > w-40 {
+		add(0, ui.Strong(s.host))
+		out = append(out, "")
+	}
 	if bad != nil {
 		add(0, ui.Bad("\u2715 список сайтов не прочитан, проверить нельзя: "+ui.ShortErr(bad)))
 		out = append(out, "")
@@ -123,6 +128,9 @@ func (s *siteState) ladder(w int) []string {
 			text = "жду ответа"
 		case reach.Waiting:
 			text = "в очереди"
+		}
+		if !busy && s.last.Proxy {
+			text = "не проверено"
 		}
 		out = append(out, tui.PageFact(p.Name, stepLamp(p, text), w)...)
 		for _, more := range []string{p.Rule, p.Note, s.wasStep(p)} {

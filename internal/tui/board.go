@@ -106,6 +106,7 @@ type board struct {
 	have    bool
 	loading bool
 	note    string // справа от поиска, до следующей клавиши
+	sought  string // по чему искали в прошлый раз
 	silent  bool   // идущая загрузка началась сама
 	stamp   string
 	inTabs  bool // строку поиска рисуют вкладки
@@ -324,15 +325,18 @@ func (b *board) refill() { b.refillAt(b.currentID()) }
 
 // refillAt собирает видимые строки и ставит курсор на строку cur, если она осталась.
 func (b *board) refillAt(cur string) {
+	q := strings.TrimSpace(b.input.Value())
+	typed := q != b.sought
+	b.sought = q
 	b.shown = b.shown[:0]
-	if q := strings.TrimSpace(b.input.Value()); q != "" {
+	if q != "" {
 		texts := make([]string, len(b.data.Rows))
 		for i, r := range b.data.Rows {
 			texts[i] = r.ID + " " + r.Find
 		}
 		for _, m := range fuzzy.Filter(q, texts) {
 			b.shown = append(b.shown, m.Index)
-			if strings.EqualFold(b.data.Rows[m.Index].ID, q) {
+			if typed && strings.EqualFold(b.data.Rows[m.Index].ID, q) {
 				cur = b.data.Rows[m.Index].ID // имя набрано целиком
 			}
 		}

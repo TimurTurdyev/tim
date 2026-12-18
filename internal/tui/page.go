@@ -18,7 +18,8 @@ const holdGap = 120 * time.Millisecond
 // PageData: что на странице сейчас. Lines собирает строки под ширину.
 type PageData struct {
 	Status  string
-	Busy    bool // у статуса бегунок
+	Command string // вместо общей, когда зависит от набранного
+	Busy    bool   // у статуса бегунок
 	Lines   func(width int) []string
 	Actions []PageAction
 	Done    bool // дело сделано, поле больше не нужно
@@ -114,8 +115,14 @@ func (p *page) tick() tea.Cmd {
 }
 
 func (p *page) Crumbs() []string { return p.opts.Crumbs }
-func (p *page) Command() string  { return p.opts.Command }
 func (p *page) Typing() bool     { return p.opts.Field != "" && !p.data.Done }
+
+func (p *page) Command() string {
+	if p.data.Command != "" {
+		return p.data.Command
+	}
+	return p.opts.Command
+}
 
 func (p *page) Status() string {
 	switch {
