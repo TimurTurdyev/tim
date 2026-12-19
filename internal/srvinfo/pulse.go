@@ -40,7 +40,7 @@ var refusals = []struct {
 	{"REVOKED HOST KEY", Trouble{Text: "ключ сервера отозван", Fix: "сверь ключ с хозяином сервера, до этого не заходи", Stop: true}},
 	{"Host key verification failed", Trouble{Text: "ключ сервера еще не подтвержден", Fix: "зайди один раз сам и сверь ключ", Stop: true}},
 	{"host key is known for", Trouble{Text: "ключ сервера еще не подтвержден", Fix: "зайди один раз сам и сверь ключ", Stop: true}},
-	{"Permission denied", Trouble{Text: "вход не разрешен", Fix: "ключ не подошел или закрыт паролем, " + lookLogin, Stop: true}},
+	{"Permission denied", Trouble{Text: "вход не разрешен", Fix: "так бывает, если ключ не подошел, закрыт паролем или доступ на сервере закрыли, " + lookLogin, Stop: true}},
 	{"Too many authentication failures", Trouble{Text: "вход не разрешен", Fix: "ssh предложил слишком много ключей, " + lookLogin, Stop: true}},
 	{"Could not resolve hostname", Trouble{Text: "имя сервера не нашлось"}},
 	{"Connection refused", Trouble{Text: "порт SSH не принимает соединения"}},
@@ -77,6 +77,9 @@ func (t *Trouble) Error() string { return t.Text }
 
 func (p Pulse) HasMem() bool  { return p.MemTotal > 0 }
 func (p Pulse) HasDisk() bool { return p.DiskSize > 0 }
+
+// Whole: сервер ответил на все.
+func (p Pulse) Whole() bool { return p.HasLoad && p.HasMem() && p.HasDisk() }
 
 // MemPct: занятая доля памяти.
 func (p Pulse) MemPct() int {

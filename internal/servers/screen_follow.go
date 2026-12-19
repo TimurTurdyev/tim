@@ -173,8 +173,10 @@ func (w *Watched) verdict() (l level.Level, said, more string) {
 		return level.Bad, "SSH не отвечает " + ui.Duration(w.until().Sub(w.Lost)) + ": " + t.Text, "Сам сервер при этом может работать: дело бывает в сети или в порту SSH"
 	case t != nil:
 		return level.Warn, "SSH не ответил: " + t.Text, "Пока один раз, следующий заход покажет"
-	case w.Gap > 0:
+	case w.Back:
 		return level.OK, "SSH снова отвечает", "Связи не было " + ui.Duration(w.Gap) + ", с " + w.Lost.Format(clock)
+	case w.Gap > 0:
+		return level.OK, "SSH отвечает", "Последний перерыв связи: " + ui.Duration(w.Gap) + ", с " + w.Lost.Format(clock)
 	}
 	return level.OK, "SSH отвечает", ""
 }
@@ -203,6 +205,8 @@ func (w *Watched) gauges(width int) []string {
 		return []string{tui.PageHead("Показатели"), ui.Dim("Ни одного замера еще не было")}
 	case w.Last.Trouble != nil:
 		head = "Прежние данные, не сейчас"
+	case !w.Last.Pulse.Whole():
+		head = "Получена часть показателей"
 	case !fresh:
 		head = "Последние данные"
 	}
@@ -228,7 +232,7 @@ func (w *Watched) gauges(width int) []string {
 		if old {
 			line += ui.Dim(b.At.Format(clock) + ", " + ui.Short(max(0, wall().Sub(b.At))) + " назад")
 		} else {
-			line += ui.Dim(w.moved(m))
+			line += ui.Dim(w.moved(m, room))
 		}
 		out = append(out, strings.TrimRight(line, " "))
 	}
@@ -267,10 +271,10 @@ func (w *Watched) trend(m metric, room int) string {
 	return out.String()
 }
 
-// moved: на сколько показатель ушел с начала ленты.
-func (w *Watched) moved(m metric) string {
+// moved: на сколько показатель ушел за тот же отрезок, что на графике.
+func (w *Watched) moved(m metric, room int) string {
 	var ends []float64
-	for _, b := range w.Beats {
+	for _, b := range w.Beats[:min(len(w.Beats), room)] {
 		if b.Trouble == nil && m.has(b.Pulse) {
 			ends = append(ends, m.value(b.Pulse))
 		}

@@ -61,6 +61,7 @@ type Watched struct {
 	Missed int           // неудач связи подряд
 	Lost   time.Time     // когда связь пропала в последний раз
 	Gap    time.Duration // сколько ее не было, если она вернулась
+	Back   bool          // вернулась именно с последним ответом
 }
 
 // Follow: наблюдение за одним сервером, пока открыт его экран. Все в памяти; вход не меняется, замеры друг друга ждут.
@@ -248,6 +249,7 @@ func (f *Follow) ask(ctx context.Context, v visit) bool {
 func (w *Watched) take(b Beat) {
 	w.Asking, w.Last = time.Time{}, b
 	w.Count++
+	w.Back = b.Linked() && w.Missed > 0
 	switch {
 	case !b.Linked():
 		if w.Missed == 0 {
