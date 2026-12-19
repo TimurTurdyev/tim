@@ -24,7 +24,7 @@ var live = &runners{list: map[string]*running{}}
 
 // running: одна идущая проверка сайта. since - когда прочитан список, из которого он взят.
 type running struct {
-	kind  string // history.Check или history.Steps
+	kind  string // history.Check, history.Steps или history.Watch - один запрос наблюдения
 	since time.Time
 	steps []reach.Step
 	stop  context.CancelFunc
@@ -104,12 +104,12 @@ func (l *runners) stopSteps(host string) bool {
 	return true
 }
 
-// leave: экран закрыт, его проверки по шагам смотреть некому.
+// leave: экран закрыт, его шаги и наблюдение смотреть некому.
 func (l *runners) leave(owner any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for host, r := range l.list {
-		if r.kind == history.Steps && r.owner == owner && !r.saved {
+		if r.kind != history.Check && r.owner == owner && !r.saved {
 			l.drop(host)
 		}
 	}

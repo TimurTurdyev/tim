@@ -186,6 +186,25 @@ func (a *App) returned() tea.Cmd {
 	return nil
 }
 
+// covered: поверх верхнего экрана открывают другой.
+func (a *App) covered() {
+	if len(a.stack) == 0 { // Replace единственного экрана
+		return
+	}
+	if c, ok := a.cur().(interface{ Covered() }); ok {
+		c.Covered()
+	}
+}
+
+// closeAll: tim закрывается, а выбранная команда может еще долго работать в этом же процессе.
+func (a *App) closeAll() {
+	for _, f := range a.stack {
+		if c, ok := f.s.(interface{ Closed() }); ok {
+			c.Closed()
+		}
+	}
+}
+
 // busy: верхний экран ждёт свою работу - его клавиши стоят.
 func (a *App) busy() bool {
 	id := a.top().id

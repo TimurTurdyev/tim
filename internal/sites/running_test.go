@@ -182,7 +182,7 @@ func TestJudge(t *testing.T) {
 		"беда почты - замечание":            {s: siteState{at: now, row: health.Row{Checks: mail}}, group: siteWarn, want: "отвечает: 200"},
 		"ранний вопрос пришел позже":        {s: siteState{at: now, row: health.Row{Checks: site(now, level.OK, "200")}, last: &reach.Result{Started: now.Add(-time.Minute), Ended: now.Add(time.Minute), Level: level.Bad, Text: "молчит"}}, group: siteOK, want: "отвечает: 200"},
 		"известна только почта":             {s: siteState{row: health.Row{Checks: mail[2:]}}, group: siteWarn, want: "еще не проверяли"},
-		"наблюдение новее":                  {s: siteState{at: now, row: health.Row{Checks: site(now.Add(-time.Hour), level.OK, "200")}}, watched: &opened{level: level.Bad, text: "не отвечает", asked: now, kind: history.Watch}, group: siteBad, want: "наблюдение: не отвечает"},
+		"наблюдение новее":                  {s: siteState{at: now, row: health.Row{Checks: site(now.Add(-time.Hour), level.OK, "200")}}, watched: &opened{level: level.Bad, text: "не отвечает", asked: now, kind: history.Watch}, group: siteBad, want: "последняя смена состояния: не отвечает"},
 	} {
 		c.s.judge(c.watched)
 		if _, said := c.s.headline(); c.s.group != c.group || !strings.Contains(said, c.want) {

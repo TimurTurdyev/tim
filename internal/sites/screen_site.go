@@ -44,6 +44,7 @@ func (d *siteDesk) siteActions(host string) []tui.PageAction {
 		{Key: "enter", Label: "домен", Do: func() tui.Action { return tui.Action{Push: DomainScreen(d.now(), host)} }},
 		{Key: "c", Label: "проверить", Do: func() tui.Action { return d.check(host) }},
 		steps,
+		{Key: "l", Label: "следить", Do: push(d.followScreen)},
 		{Key: "h", Label: "история", Do: push(d.historyScreen)},
 		{Key: "w", Label: "браузер", Do: func() tui.Action { return browse(host) }},
 		{Key: "i", Label: "поправить", Do: push(d.editScreen)},

@@ -67,6 +67,11 @@ func removedPath() string { return paths.State("sites-removed.json") }
 
 // Add записывает событие, если сайт не убирали из списка после since - когда список прочитали.
 func Add(host string, since time.Time, e Event) error {
+	return AddIf(host, since, e, func() bool { return true })
+}
+
+// AddIf: то же, но last спрашивают уже под замком: пока его ждали, запись могла стать не нужна.
+func AddIf(host string, since time.Time, e Event, last func() bool) error {
 	if runner.DryRun {
 		return nil
 	}
@@ -75,7 +80,7 @@ func Add(host string, since time.Time, e Event) error {
 		return err
 	}
 	defer unlock()
-	if Removed(host, since) {
+	if Removed(host, since) || !last() {
 		return nil
 	}
 	e.Saved, e.Changes = time.Now(), nil

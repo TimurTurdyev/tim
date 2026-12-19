@@ -66,6 +66,7 @@ func SitesScreen(env *app.Env) tui.Screen {
 			{Key: "c", Label: "проверить", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return d.check(row.ID) }},
 			{Key: "s", Label: "по шагам", When: func(row *tui.BoardRow) bool { return d.site(row) && !walking(row.ID) }, Do: func(row *tui.BoardRow) tui.Action { return d.steps(row.ID) }},
 			{Key: "t", Label: "остановить", When: func(row *tui.BoardRow) bool { return d.site(row) && walking(row.ID) }, Do: func(row *tui.BoardRow) tui.Action { return d.halt(row.ID) }},
+			{Key: "l", Label: "следить", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.followScreen(row.ID)} }},
 			{Key: "h", Label: "история", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.historyScreen(row.ID)} }},
 			{Key: "w", Label: "браузер", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return browse(row.ID) }},
 			{Key: "i", Label: "поправить", Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.editScreen(row.ID)} }},

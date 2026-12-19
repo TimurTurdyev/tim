@@ -44,6 +44,7 @@ type PageOpts struct {
 	Example string
 	Opener  string // клавиша, которой открыли: зажатая, она в поле не остается
 	Reread  bool   // r перечитывает
+	Left    func() // страницу закрыли или закрыли другим экраном
 }
 
 // page: длинный текст с прокруткой, действиями и, если надо, одним полем ввода.
@@ -97,6 +98,16 @@ func (p *page) Init() tea.Cmd {
 
 // Returned: пока был открыт другой экран, многое могло поменяться.
 func (p *page) Returned() tea.Cmd { return p.load(true) }
+
+// Closed: страницы больше нет на экране.
+func (p *page) Closed() {
+	if p.opts.Left != nil {
+		p.opts.Left()
+	}
+}
+
+// Covered: то же, но она еще вернется.
+func (p *page) Covered() { p.Closed() }
 
 func (p *page) load(fresh bool) tea.Cmd {
 	p.turn++
@@ -242,7 +253,12 @@ func (p *page) act(k string, app *App) tea.Cmd {
 	if i < 0 {
 		return nil
 	}
-	return app.Do(p.data.Actions[i].Do())
+	cmd := app.Do(p.data.Actions[i].Do())
+	// Действие могло поменять страницу само, ждать тикера незачем.
+	if p.opts.Stamp != nil && p.opts.Stamp() != p.stamp {
+		return tea.Batch(cmd, p.load(true))
+	}
+	return cmd
 }
 
 func (p *page) scroll(k string) bool {

@@ -178,6 +178,7 @@ func Run(root Screen, opts Options) (dir string, err error) {
 	restore := ui.Divert(io.Discard)
 	m, err := tea.NewProgram(app, tea.WithInput(tty), tea.WithOutput(tty)).Run()
 	restore()
+	app.closeAll()
 	if err != nil {
 		return "", err
 	}
@@ -197,6 +198,7 @@ func (a *App) top() frame { return a.stack[len(a.stack)-1] }
 
 // Push открывает экран поверх текущего.
 func (a *App) Push(s Screen) tea.Cmd {
+	a.covered()
 	a.lastID++
 	f := frame{s: s, id: a.lastID}
 	a.stack = append(a.stack, f)

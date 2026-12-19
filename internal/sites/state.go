@@ -140,7 +140,17 @@ func ofWatch(list []history.Event) *opened {
 		return nil
 	}
 	e := list[i]
-	return &opened{level: e.Items[0].Level, text: e.Items[0].Text, at: e.At, asked: e.Asked, kind: history.Watch}
+	return &opened{level: e.Items[0].Level, text: e.Items[0].Text, brief: turnBrief(e.Items[0].Text), at: e.At, asked: e.Asked, kind: history.Watch}
+}
+
+// turnBrief: переход для узкого столбца. Это не последний ответ: после него сайт мог ответить иначе, а в журнал такое
+// не пишется.
+func turnBrief(text string) string {
+	_, rest, _ := strings.Cut(text, ", ")
+	if len(rest) >= 3 && strings.Trim(rest[:3], "0123456789") == "" {
+		return "смена: " + rest[:3]
+	}
+	return "смена: сбой"
 }
 
 // headline: первая фраза карточки - только о том, открывается ли сайт.
@@ -150,7 +160,7 @@ func (s *siteState) headline() (level.Level, string) {
 	case o == nil:
 		return level.Skip, "открывается ли, еще не проверяли"
 	case o.kind == history.Watch:
-		return o.level, "наблюдение: " + o.text
+		return o.level, "последняя смена состояния: " + o.text
 	case o.level == level.Bad:
 		return o.level, "не открывается: " + o.text
 	case o.level == level.Warn:
@@ -177,6 +187,8 @@ func (s *siteState) doing() string {
 		return ""
 	case s.run.kind == history.Check:
 		return "проверяю"
+	case s.run.kind == history.Watch:
+		return "слежу"
 	}
 	for _, id := range []string{reach.HTTP, reach.TLS, reach.TCP, reach.DNS} {
 		if i := slices.IndexFunc(s.run.steps, func(p reach.Step) bool { return p.ID == id && p.State != reach.Waiting }); i >= 0 {
