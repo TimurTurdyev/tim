@@ -43,18 +43,21 @@ type Followed struct {
 }
 
 // follower: кто следит и чем это отличается. notify - куда сказать о смене состояния, nil - никуда. ready зовется перед
-// каждым запросом, false - больше не спрашивать; asked - сразу после него.
+// каждым запросом, false - больше не спрашивать; asked - сразу после него; keep - нужен ли еще ответ: сразу и перед
+// самой записью в журнал.
 type follower struct {
 	from   string
 	notify func(title, text string)
 	ready  func() bool
 	asked  func()
+	keep   func() bool
 }
 
 // Follow опрашивает сайт, пока не отменен ctx. Следующий запрос ждет ответа на прошлый и еще every, поэтому за сон
 // компьютера ничего не копится. В журнал и уведомления идут только смены состояния. listed - когда прочитан список.
 func Follow(ctx context.Context, host string, every time.Duration, listed time.Time, tell func(Followed)) {
-	who := follower{from: history.App, notify: schedule.Notify, ready: func() bool { return true }, asked: func() {}}
+	who := follower{from: history.App, notify: schedule.Notify, ready: func() bool { return true }, asked: func() {},
+		keep: func() bool { return ctx.Err() == nil }}
 	who.follow(ctx, host, every, listed, tell)
 }
 
@@ -77,7 +80,7 @@ func (w follower) follow(ctx context.Context, host string, every time.Duration, 
 		asked := time.Now()
 		a, err := watch.Ask(ctx, client, "https://"+host+"/")
 		w.asked()
-		if ctx.Err() != nil {
+		if !w.keep() {
 			return
 		}
 		f.Asked, f.Took, f.Err = asked, time.Since(asked), nil
@@ -85,7 +88,7 @@ func (w follower) follow(ctx context.Context, host string, every time.Duration, 
 		f.Level, f.Text = followed(host, a, err)
 		if ev, changed := tr.Observe(err == nil && a.OK(), time.Now()); changed {
 			f.State, f.Held = ev.To, ev.At
-			f.Err = w.turned(ctx, f, ev, listed)
+			f.Err = w.turned(f, ev, listed)
 			if ctx.Err() != nil {
 				return
 			}
@@ -141,7 +144,7 @@ func unanswered(err error) string {
 	return "ответ сервера не разобрать"
 }
 
-func (w follower) turned(ctx context.Context, f Followed, ev watch.Event, listed time.Time) error {
+func (w follower) turned(f Followed, ev watch.Event, listed time.Time) error {
 	now := f.Text
 	tell := func(title, text string) {
 		if w.notify != nil {
@@ -163,5 +166,5 @@ func (w follower) turned(ctx context.Context, f Followed, ev watch.Event, listed
 		tell("Сайт не открывается", f.Host+": "+f.Text)
 	}
 	return history.AddIf(f.Host, listed, history.Event{Kind: history.Watch, From: w.from, Asked: f.Asked, At: ev.At,
-		Items: []history.Item{{Name: "сайт", Level: f.Level, Text: now}}}, func() bool { return ctx.Err() == nil })
+		Items: []history.Item{{Name: "сайт", Level: f.Level, Text: now}}}, w.keep)
 }

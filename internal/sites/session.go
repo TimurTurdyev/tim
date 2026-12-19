@@ -120,19 +120,25 @@ func (s *session) mine(run int, change func()) bool {
 
 func (s *session) follow(ctx context.Context, run int, every time.Duration, listed time.Time) {
 	var poll *running
+	// Список могли поправить и пока ждали очереди, и пока шел запрос, и пока ответ ждал замка журнала.
+	keep := func() bool {
+		if why := gone(s.host, listed); why != "" {
+			s.end(run, why)
+		}
+		return ctx.Err() == nil
+	}
 	who := follower{from: history.CLI,
 		ready: func() bool {
 			if poll = s.turn(ctx, run, listed); poll == nil {
 				return false
 			}
-			// Пока ждали очереди, сайт могли убрать, поэтому список сверяется прямо перед запросом.
-			if why := gone(s.host, listed); why != "" {
+			if !keep() {
 				s.live.end(s.host, poll)
-				s.end(run, why)
 				return false
 			}
 			return true
 		},
+		keep: keep,
 		asked: func() {
 			s.live.end(s.host, poll)
 			s.mine(run, func() { s.asking, s.saving = time.Time{}, true })

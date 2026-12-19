@@ -22,6 +22,7 @@ type followNet struct {
 	mu     sync.Mutex
 	status int
 	mute   bool
+	gate   chan struct{} // пока открыт, ответ в пути
 	asked  int
 }
 
@@ -29,6 +30,17 @@ func (n *followNet) set(status int, mute bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.status, n.mute = status, mute
+}
+
+// hold придерживает ответы, пока не позовут то, что вернулось.
+func (n *followNet) hold(yes bool) func() {
+	if !yes {
+		return func() {}
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.gate = make(chan struct{})
+	return sync.OnceFunc(func() { close(n.gate) })
 }
 
 func (n *followNet) calls() int {
@@ -52,8 +64,11 @@ func followed503(t *testing.T) (*session, *followNet) {
 		}
 		n.mu.Lock()
 		n.asked++
-		mute := n.mute
+		mute, gate := n.mute, n.gate
 		n.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
 		if mute {
 			<-ctx.Done()
 		}
@@ -161,6 +176,33 @@ func TestSessionHeldLog(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if n.calls() != 1 || len(events(t)) != 0 || s.see().last.Count != 0 {
 		t.Errorf("запросов %d, журнал %d", n.calls(), len(events(t)))
+	}
+}
+
+// Список поправили руками, пока шел запрос или пока готовый ответ ждал замка: ни показа, ни записи.
+func TestSessionGoneWithAnswer(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		s, n := followed503(t)
+		unlock := func() {}
+		if held {
+			var err error
+			if unlock, err = cache.Hold(paths.State("history")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		letGo := n.hold(!held)
+		s.start()
+		until(t, "ответ в пути", func() bool { return n.calls() == 1 && (!held || s.see().saving) })
+		if err := os.WriteFile(os.Getenv("TIM_CONFIG"), []byte("sites = []\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		letGo()
+		unlock()
+		until(t, "остановка", func() bool { return !s.see().on })
+		time.Sleep(30 * time.Millisecond)
+		if got := s.see(); !strings.Contains(got.why, "убрали") || got.last.Count != 0 || n.calls() != 1 || len(events(t)) != 0 {
+			t.Errorf("под замком %v: %q, ответов %d, запросов %d, журнал %d", held, got.why, got.last.Count, n.calls(), len(events(t)))
+		}
 	}
 }
 

@@ -22,17 +22,21 @@ const (
 // followScreen: наблюдение за одним сайтом. Запросы идут, только пока эта страница на экране.
 func (d *siteDesk) followScreen(host string) tui.Screen {
 	s := newSession(host, live)
-	before := stateOf(host)
 	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", host, "Наблюдение"},
 		Every: sitesEvery, Stamp: s.stamp, Left: func() { s.halt(leftForeign) },
 		Load: func(string, bool) tui.PageData {
 			s.check()
 			n := s.see()
+			var before siteState
+			if n.run == 0 {
+				before = stateOf(host)
+			}
 			p := tui.PageData{Status: "не идет", Lines: func(w int) []string { return n.page(host, &before, w) }}
+			stop := tui.PageAction{Key: "t", Label: "остановить", Hidden: !n.on, Do: func() tui.Action { s.halt(""); return tui.Action{} }}
+			p.Actions = []tui.PageAction{stop}
 			switch {
 			case n.on:
 				p.Status, p.Busy = "слежу, раз в "+everyText(n.every), true
-				p.Actions = []tui.PageAction{{Key: "t", Label: "остановить", Do: func() tui.Action { s.halt(""); return tui.Action{} }}}
 				return p
 			case n.run > 0:
 				p.Status = "остановлено"
@@ -40,7 +44,7 @@ func (d *siteDesk) followScreen(host string) tui.Screen {
 			if gone(host, time.Time{}) != "" {
 				return p
 			}
-			p.Actions = d.followActions(s, n)
+			p.Actions = append(d.followActions(s, n), stop)
 			return p
 		}})
 }

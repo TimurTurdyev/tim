@@ -25,10 +25,12 @@ type PageData struct {
 	Done    bool // дело сделано, поле больше не нужно
 }
 
-// PageAction: действие страницы по букве; enter - главное.
+// PageAction: действие страницы по букве; enter - главное. Hidden работает, но не показывается: клавиши приходят пачкой,
+// и вторая не ждет, пока страница перечитается после первой.
 type PageAction struct {
 	Key, Label string
 	Do         func() Action
+	Hidden     bool
 }
 
 // PageOpts: источники страницы. Load в сеть не ходит: он зовется на каждую букву поля. fresh - перечитать и то, что
@@ -150,7 +152,7 @@ func (p *page) Status() string {
 func (p *page) Keys() []Key {
 	var k []Key
 	for _, a := range p.data.Actions {
-		if a.Key == "enter" {
+		if a.Key == "enter" && !a.Hidden {
 			k = append(k, Key{a.Key, a.Label})
 		}
 	}
@@ -164,7 +166,7 @@ func (p *page) Keys() []Key {
 func (p *page) HelpKeys() []Key {
 	k := p.Keys()
 	for _, a := range p.data.Actions {
-		if a.Key != "enter" && !p.Typing() {
+		if a.Key != "enter" && !a.Hidden && !p.Typing() {
 			k = append(k, Key{a.Key, a.Label})
 		}
 	}
@@ -298,7 +300,7 @@ func (p *page) View(width, height int) string {
 	if !p.Typing() {
 		var caps []CardAction
 		for _, a := range p.data.Actions {
-			if a.Key != "enter" {
+			if a.Key != "enter" && !a.Hidden {
 				caps = append(caps, CardAction{Key: a.Key, Label: a.Label})
 			}
 		}
