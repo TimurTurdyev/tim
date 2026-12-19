@@ -39,6 +39,7 @@ func ServersScreen(env *app.Env, named []string) tui.Screen {
 			{Key: "a", Label: "кто ломится", Do: func(row *tui.BoardRow) tui.Action {
 				return tui.Action{Push: AttacksScreen(env, row.ID, 24*time.Hour)}
 			}},
+			{Key: "l", Label: "следить", Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: followScreen(row.ID)} }},
 			{Key: "K", Label: "входы SSH", Free: true, Do: func(*tui.BoardRow) tui.Action {
 				return tui.Action{Push: LoginsScreen(env, "")}
 			}},
@@ -77,7 +78,7 @@ func listed(env *app.Env, named []string) []Listed {
 func serversData(targets []Listed) tui.BoardData {
 	nameW := len("СЕРВЕР")
 	for _, t := range targets {
-		nameW = max(nameW, ui.Width(t.Alias))
+		nameW = max(nameW, min(ui.Width(t.Alias), 26))
 	}
 	nameW += 2
 	d := tui.BoardData{Columns: ui.Pad("СЕРВЕР", nameW) + ui.Pad("ОС", 20) + ui.Pad("РАБОТАЕТ", 10) + "НАХОДКИ"}
@@ -117,7 +118,7 @@ func serverRow(t Server, s serverState, at time.Time, ok bool, nameW int) tui.Bo
 	card := &tui.Card{Title: t.Alias, Sub: "ssh " + t.Alias}
 	row.Card = card
 	if !ok {
-		row.Cells = ui.Pad(t.Alias, nameW) + ui.Dim("- не проверялся")
+		row.Cells = ui.Fit(t.Alias, nameW-2) + "  " + ui.Dim("- не проверялся")
 		card.Path = "не проверялся: enter соберёт состояние по ssh"
 		return row
 	}
@@ -134,7 +135,7 @@ func serverRow(t Server, s serverState, at time.Time, ok bool, nameW int) tui.Bo
 	if warn > 0 {
 		finds = level.Lamp(s.level(), strconv.Itoa(warn))
 	}
-	row.Cells = ui.Pad(t.Alias, nameW) + ui.Fit(r.OS, 20) + ui.Pad(ui.Short(r.Uptime), 10) + finds
+	row.Cells = ui.Fit(t.Alias, nameW-2) + "  " + ui.Fit(r.OS, 20) + ui.Pad(ui.Short(r.Uptime), 10) + finds
 	card.Path = "проверялся " + ago(at)
 	if len(names) > 0 {
 		card.Facts = append(card.Facts, tui.Fact{Label: "находки", Value: level.Lamp(level.Warn, strings.Join(names, ", "))},

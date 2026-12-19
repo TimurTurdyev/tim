@@ -31,6 +31,10 @@ type Target struct{ Host, User, Port string }
 
 func Resolve(target string) Target {
 	out, _ := runner.Output("ssh", "-G", target)
+	return targetOf(out)
+}
+
+func targetOf(out string) Target {
 	var t Target
 	for _, line := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(line, " ")
