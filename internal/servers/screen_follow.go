@@ -20,42 +20,6 @@ const (
 	leftPage  = "открыли другой экран"
 )
 
-// metric: один показатель - для полосы, строки ленты и хода за сеанс.
-type metric struct {
-	name  string
-	beat  func(w *Watched) Beat
-	has   func(p srvinfo.Pulse) bool
-	level func(p srvinfo.Pulse) level.Level
-	value func(p srvinfo.Pulse) float64
-	short func(p srvinfo.Pulse) string
-	long  func(p srvinfo.Pulse) string
-	least float64 // размах шкалы не уже: иначе дрожь рисуется обвалом
-	unit  string
-}
-
-func percent(n int) string { return strconv.Itoa(n) + "%" }
-
-func metrics() []metric {
-	return []metric{
-		{"нагрузка", func(w *Watched) Beat { return w.Load }, func(p srvinfo.Pulse) bool { return p.HasLoad }, srvinfo.Pulse.LoadLevel,
-			func(p srvinfo.Pulse) float64 { return p.Load }, func(p srvinfo.Pulse) string { return fmt.Sprintf("%.2f", p.Load) },
-			func(p srvinfo.Pulse) string {
-				if p.Cores == 0 {
-					return "за минуту"
-				}
-				return "за минуту, ядер " + strconv.Itoa(p.Cores)
-			}, 0.5, ""},
-		{"память", func(w *Watched) Beat { return w.Mem }, srvinfo.Pulse.HasMem, srvinfo.Pulse.MemLevel,
-			func(p srvinfo.Pulse) float64 { return float64(p.MemUsed) * 100 / float64(max(p.MemTotal, 1)) },
-			func(p srvinfo.Pulse) string { return percent(p.MemPct()) },
-			func(p srvinfo.Pulse) string { return ui.Bytes(p.MemUsed) + " из " + ui.Bytes(p.MemTotal) }, 4, " п.п."},
-		{"диск /", func(w *Watched) Beat { return w.Disk }, srvinfo.Pulse.HasDisk, srvinfo.Pulse.DiskLevel,
-			func(p srvinfo.Pulse) float64 { return float64(p.DiskPct) },
-			func(p srvinfo.Pulse) string { return percent(p.DiskPct) },
-			func(p srvinfo.Pulse) string { return ui.Bytes(p.DiskUsed) + " из " + ui.Bytes(p.DiskSize) }, 4, " п.п."},
-	}
-}
-
 // followScreen: нагрузка, память и диск одного сервера. Заходы идут, только пока эта страница на экране.
 func followScreen(alias string) tui.Screen {
 	f := NewFollow(alias, func() {})
@@ -63,9 +27,12 @@ func followScreen(alias string) tui.Screen {
 		Every: 300 * time.Millisecond, Stamp: f.stamp, Left: func() { f.Leave(leftPage) },
 		Load: func(string, bool) tui.PageData {
 			w := f.See()
-			why, listed := "", ""
+			why, listed, entry := "", "", w.Entry
 			if !w.On {
-				why, listed = FollowBlock(alias), Leads(alias)
+				why, listed, entry = FollowBlock(alias), Leads(alias), EntryOf(alias)
+				if entry != w.Entry { // прежняя цель уже не про эту запись
+					w.Login = ""
+				}
 			}
 			p := tui.PageData{Status: "не идет", Lines: func(width int) []string { return w.page(alias, listed, why, width) }}
 			stop := tui.PageAction{Key: "t", Label: "остановить", Hidden: !w.On, Do: func() tui.Action { f.Halt(""); return tui.Action{} }}
@@ -76,14 +43,14 @@ func followScreen(alias string) tui.Screen {
 				p.Status = "остановлено"
 			}
 			if !w.On && why == "" {
-				p.Actions = f.actions(w)
+				p.Actions = f.actions(w, entry)
 			}
 			p.Actions = append(p.Actions, stop)
 			return p
 		}})
 }
 
-func (f *Follow) actions(w Watched) []tui.PageAction {
+func (f *Follow) actions(w Watched, entry string) []tui.PageAction {
 	label := "следить"
 	if w.Run > 0 {
 		label = "следить снова"
@@ -92,7 +59,7 @@ func (f *Follow) actions(w Watched) []tui.PageAction {
 		if runner.DryRun {
 			return tui.Action{Work: &tui.Work{Doing: label, Loose: true, Do: func() (string, error) { return dryFollow, nil }}}
 		}
-		f.Start()
+		f.Start(entry, w.Login)
 		return tui.Action{}
 	}}}
 	for i, every := range PulseEvery {
@@ -118,13 +85,20 @@ func (w *Watched) page(alias, listed, block string, width int) []string {
 	var out []string
 	add := func(indent int, text string) { out = append(out, tui.PageText(text, width, indent)...) }
 	fact := func(label, value string) { out = append(out, tui.PageFact(label, value, width)...) }
-	l, said, more := w.verdict()
-	add(0, ui.Strong(alias)+"  "+level.Lamp(l, said))
-	if more != "" {
-		add(2, more)
+	v := w.Verdict()
+	said := v.Said
+	if !v.Since.IsZero() {
+		said += " " + ui.Duration(w.until().Sub(v.Since))
 	}
-	if !w.On && w.Why != "" && (w.Last.Trouble == nil || !w.Last.Trouble.Stop) {
-		add(0, ui.Warn("\u25b2 Наблюдение остановлено: "+w.Why))
+	if v.Why != "" {
+		said += ": " + v.Why
+	}
+	add(0, ui.Strong(alias)+"  "+level.Lamp(v.Level, said))
+	if v.More != "" {
+		add(2, v.More)
+	}
+	if why := w.Cut(); why != "" {
+		add(0, ui.Warn("\u25b2 Наблюдение остановлено: "+why))
 	} else if block != "" {
 		add(0, ui.Warn("\u25b2 Следить нельзя: "+block))
 	}
@@ -155,60 +129,11 @@ func (w *Watched) page(alias, listed, block string, width int) []string {
 	return append(out, w.tape(width)...)
 }
 
-// verdict говорит только про вход по SSH: сам сервер при этом может работать.
-func (w *Watched) verdict() (l level.Level, said, more string) {
-	t := w.Last.Trouble
-	switch {
-	case w.Run == 0:
-		return level.Skip, "наблюдение не начато", ""
-	case w.Count == 0 && w.On:
-		return level.Skip, "первого ответа еще нет", ""
-	case w.Count == 0:
-		return level.Skip, "ни одного ответа не дождались", ""
-	case t != nil && t.Stop:
-		return level.Bad, t.Text, upper(t.Fix) + ". Сам tim больше не пробует"
-	case t != nil && t.In:
-		return level.Warn, t.Text, upper(t.Fix)
-	case w.Missed > 1:
-		return level.Bad, "SSH не отвечает " + ui.Duration(w.until().Sub(w.Lost)) + ": " + t.Text, "Сам сервер при этом может работать: дело бывает в сети или в порту SSH"
-	case t != nil:
-		return level.Warn, "SSH не ответил: " + t.Text, "Пока один раз, следующий заход покажет"
-	case w.Back:
-		return level.OK, "SSH снова отвечает", "Связи не было " + ui.Duration(w.Gap) + ", с " + w.Lost.Format(clock)
-	case w.Gap > 0:
-		return level.OK, "SSH отвечает", "Последний перерыв связи: " + ui.Duration(w.Gap) + ", с " + w.Lost.Format(clock)
-	}
-	return level.OK, "SSH отвечает", ""
-}
-
-func upper(s string) string {
-	r := []rune(s)
-	if len(r) == 0 {
-		return ""
-	}
-	return strings.ToUpper(string(r[0])) + string(r[1:])
-}
-
-func (w *Watched) until() time.Time {
-	if w.On {
-		return wall()
-	}
-	return w.Ended
-}
-
 // gauges: последние известные показатели. Не из последнего ответа - тусклые и со своим временем.
 func (w *Watched) gauges(width int) []string {
-	fresh := w.On && w.Last.Trouble == nil
-	head := "Последний ответ"
-	switch {
-	case w.Load.At.IsZero() && w.Mem.At.IsZero() && w.Disk.At.IsZero():
-		return []string{tui.PageHead("Показатели"), ui.Dim("Ни одного замера еще не было")}
-	case w.Last.Trouble != nil:
-		head = "Прежние данные, не сейчас"
-	case !w.Last.Pulse.Whole():
-		head = "Получена часть показателей"
-	case !fresh:
-		head = "Последние данные"
+	head, fresh := w.Head()
+	if w.Load.At.IsZero() && w.Mem.At.IsZero() && w.Disk.At.IsZero() {
+		return []string{tui.PageHead(head), ui.Dim("Ни одного замера еще не было")}
 	}
 	out := []string{tui.PageHead(head)}
 	room := max(8, min(28, width-60))

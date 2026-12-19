@@ -98,8 +98,11 @@ export const troubleRow = (t, on) => `<div class="row trouble ${on ? "on" : ""} 
 
 /** Карточка: что случилось, одно главное действие, остальное тихо, факты последними.
  * @param {{ title: string, sub: string, told?: string, cause: string, main: string, more: string[], tail?: string }} c */
-const card = (c) => `<div><h1 class="sel wrap">${esc(c.title)}</h1><div class="dim small">${esc(c.sub)}</div></div>${c.told ?? ""}${c.cause}${c.main && `<div class="stack">${c.main}</div>`}${
-  c.more.some(Boolean) ? `<div class="more">${c.more.join("")}</div>` : ""}${c.tail ?? ""}`;
+const card = (c) => `${titled(c)}${c.told ?? ""}${c.cause}${c.main && `<div class="stack">${c.main}</div>`}${rest(c)}`;
+/** @param {{ title: string, sub: string }} c */
+const titled = (c) => `<div><h1 class="sel wrap">${esc(c.title)}</h1><div class="dim small">${esc(c.sub)}</div></div>`;
+/** @param {{ more: string[], tail?: string }} c */
+const rest = (c) => `${c.more.some(Boolean) ? `<div class="more">${c.more.join("")}</div>` : ""}${c.tail ?? ""}`;
 
 /** @param {Finding[]} list */
 const causes = (list) => `<div class="causes sel">${list.map((f) => `<div class="finding"><i class="dot ${f.level ?? "info"}"></i><div><b>${esc(f.area ? `${f.area}: ${f.text}` : f.text)}</b>${
@@ -181,9 +184,9 @@ export const portRow = (p, on) => `<div class="row port ${on ? "on" : ""}" data-
 const meter = (v, warn, bad) => `<div class="meter"><u class="${v >= bad ? "bad" : v >= warn ? "warn" : "info"}">${
   v < 0 ? "" : `<i style="width:${Math.min(v, 100)}%"></i>`}</u><span class="dim right">${v < 0 ? "-" : `${v}%`}</span></div>`;
 
-/** @param {Server} s @param {boolean} on */
-export const serverRow = (s, on) => `<div class="row server ${on ? "on" : ""} ${s.group >= 3 ? "down" : ""} ${s.busy ? "busy" : ""}" data-row="${esc(s.name)}"><i class="dot ${
-  serverLamps[s.group]}"></i><span class="cut">${esc(s.name)}</span>${meter(s.disk, 80, 92)}${meter(s.memory, 85, 95)}${meter(s.load, 80, 150)}</div>`;
+/** Доли в строке - из полной проверки, наблюдение их не меняет. @param {Server} s @param {boolean} on @param {boolean} [live] */
+export const serverRow = (s, on, live = false) => `<div class="row server ${on ? "on" : ""} ${s.group >= 3 ? "down" : ""} ${s.busy ? "busy" : ""}" data-row="${esc(s.name)}"><i class="dot ${
+  serverLamps[s.group]}"></i><span class="watched"><span class="cut">${esc(s.name)}</span>${live ? `<span class="info" role="img" aria-label="идет наблюдение">${icon("eye")}</span>` : ""}</span>${meter(s.disk, 80, 92)}${meter(s.memory, 85, 95)}${meter(s.load, 80, 150)}</div>`;
 
 /** @param {Port} p */
 export function portCard(p, hide = "") {
@@ -240,17 +243,30 @@ export function diskCard(d, mac) {
 }
 
 /** @param {Server} s @param {Login[] | null} logins @param {string} [hide] @param {Note | null} [n] */
-export function serverCard(s, logins, hide = "", n = null) {
+const serverCard = (s, logins, hide = "", n = null) => card(serverParts(s, logins, hide, n));
+
+/** Карточка вокруг наблюдения: оно сразу под именем, полная проверка ниже и названа своим именем.
+ * @param {Server} s @param {Login[] | null} logins @param {Note | null} n @returns {[string, string]} */
+export function serverAround(s, logins, n) {
+  const c = serverParts(s, logins, "", n);
+  return [titled(c), `<div class="part whole"><h2>Полная проверка</h2>${c.told}${c.cause}<div class="stack">${c.main}</div></div>${rest(c)}`];
+}
+
+/** Сервер ушел из списка, а наблюдение за ним еще на экране. @param {string} name @returns {[string, string]} */
+export const serverGone = (name) => [titled({ title: name, sub: "сервера больше нет в списке" }), `<div class="more"><button data-go="logins" data-id="${esc(name)}">${icon("lock")}Входы SSH</button></div>`];
+
+/** @param {Server} s @param {Login[] | null} logins @param {string} hide @param {Note | null} n */
+function serverParts(s, logins, hide, n) {
   const mine = logins?.find((l) => l.alias === s.name), ways = mine ? beside(mine, logins ?? []).length + 1 : 0;
   const list = worst(s.findings), line = `server ${s.name}`, attacks = `${line} --attacks`;
   const cause = (s.error && !n?.failed ? causes([{ level: "warn", text: "Не ответил", why: s.error }]) : "") +
     (s.error && s.at ? `<div class="${Date.now() - s.at > day ? "warn" : "dim"}">Прошлые данные, сняты ${ago(s.at)}</div>` : "") +
     (s.news?.length ? `<div class="warn sel">Новое: ${esc(s.news.join(", "))}</div>` : "") + (list.length ? causes(list) : "");
-  return card({ title: s.name, sub: `сервер${mine?.user ? `, вход ${mine.user}` : ""}${s.at || s.error ? "" : ", еще не опрашивали"}`, told: told(n), cause: (cause || (s.at ? clean : unknown)) + (s.error ? "" : seen(s.at)),
+  return { title: s.name, sub: `сервер${mine?.user ? `, вход ${mine.user}` : ""}${s.at || s.error ? "" : ", еще не опрашивали"}`, told: told(n), cause: (cause || (s.at ? clean : unknown)) + (s.error ? "" : seen(s.at)),
     main: s.busy ? `<button class="main" disabled>${icon("refresh")}Опрашиваю...</button>` : runButton(s.at && !s.error ? "Разобрать по ssh" : "Опросить по ssh", line, "main"),
     more: [runButton("Кто ломится", attacks), ...fixes(list, [line, attacks]), ways ? `<button data-go="logins" data-id="${esc(s.name)}">${icon("lock")}${ways > 1 ? `Входы на этот сервер: ${ways}` : "Вход SSH и опрос"}</button>` : "", button("Скопировать ssh", "terminal", "copy", [`tim ssh ${s.name}`]), hide],
     tail: s.at ? facts([["система", s.os], ["работает", span(s.uptime)], ["память", `${bytes(s.memUsed)} из ${bytes(s.memTotal)}`], ["нагрузка", s.loads.map((l) => l.toFixed(2)).join("  ")],
-      ...(s.disks ?? []).map((d) => /** @type {[string, string]} */ ([d.mount, `${bytes(d.used)} из ${bytes(d.size)}`]))]) : "" });
+      ...(s.disks ?? []).map((d) => /** @type {[string, string]} */ ([d.mount, `${bytes(d.used)} из ${bytes(d.size)}`]))]) : "" };
 }
 
 /** Адрес машины: по нему видно, что два входа ведут на один сервер. @param {Login} l */
@@ -284,6 +300,12 @@ function outcome(s) {
   return last + (s.error ? `<div class="dim small">${s.at ? `Прошлый ответ ${ago(s.at)}` : "Прошлых ответов нет"}</div>` : "") + (s.busy ? '<div class="dim small">Опрашиваю снова...</div>' : "");
 }
 
+/** Следят только через основной вход: из остальных видно почему и куда идти. @param {Login} l @param {Login} [via] */
+const watch = (l, via) => l.polled ? `<div>${toServer(l.alias, "Открыть сервер")}</div>`
+  : `<div class="dim small">Следить вживую через этот вход нельзя: ${l.off ? "он отключен" : "он запасной"}.${via ? ` Через ${esc(via.alias)} можно.` : ""}</div>${via ? `<div>${toServer(via.alias, `Открыть ${via.alias}`)}</div>` : ""}`;
+/** @param {string} name @param {string} label */
+const toServer = (name, label) => `<button data-go="servers" data-id="${esc(name)}">${icon("server")}${esc(label)}</button>`;
+
 /** Что меняет только tim, отдельно от того, что записано в самом ssh. @param {Login} l @param {Login[]} all @param {Server[]} servers */
 export function loginCard(l, all, servers) {
   const via = beside(l, all).find((x) => x.polled), rest = beside(l, all).filter((x) => !x.off);
@@ -294,7 +316,7 @@ export function loginCard(l, all, servers) {
   const why = l.hand || l.handDrop, open = button("Открыть в редакторе", "open", "login-open", [l.alias]);
   return `<div><h1 class="sel wrap">${esc(l.alias)}</h1><div class="dim small">вход SSH</div></div><div class="part"><h2>Настройка опроса</h2><div class="wrap">${esc(state)}</div>${
     l.polled && !rest.length ? '<div class="warn wrap">Других включенных входов на этот сервер нет. Если отключить этот, сервер уйдет из автоматических проверок.</div>' : ""}${
-    l.git ? "" : `<div>${l.off ? button("Опрашивать снова", "refresh", "login-on", [l.alias], "main") : button("Не опрашивать", "hide", "login-off", [l.alias])}</div><div class="dim small">Меняется только tim. Запись в SSH и tim ssh ${esc(l.alias)} остаются как есть.</div>`}</div>` +
+    l.git ? "" : `<div>${l.off ? button("Опрашивать снова", "refresh", "login-on", [l.alias], "main") : button("Не опрашивать", "hide", "login-off", [l.alias])}</div><div class="dim small">Меняется только tim. Запись в SSH и tim ssh ${esc(l.alias)} остаются как есть.</div>${watch(l, via)}`}</div>` +
     (l.git ? "" : `<div class="part"><h2>Последняя проверка</h2>${l.polled ? outcome(servers.find((s) => s.name === l.alias)) : '<div class="dim wrap">Для автоматических проверок этот вход не используется</div>'}</div>`) +
     `<div class="part"><h2>Запись в SSH</h2>${facts([["адрес", l.host || "записан не просто"], ["пользователь", l.user || "записан не просто"], ["порт", l.port || "записан не просто"], ["где", `~/.ssh/config, строка ${l.line}`]])}${
     (l.notes ?? []).map((n) => `<div class="warn small wrap">${esc(n)}</div>`).join("")}${why ? `<div class="dim small wrap">${l.hand ? "Правится" : "Удаляется"} руками: ${esc(why)}.</div>` : ""}<div class="more">${

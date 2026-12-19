@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
-модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools --logins, --album, --quick, --results, --sites или --requests."""
+модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools --logins, --album, --quick, --results, --servers, --sites или --requests."""
 import check_album
 import check_logins
 import check_quick
 import check_requests
 import check_results
+import check_servers
 import check_sites
 import check_tools
 import base64, contextlib, datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
@@ -502,6 +503,10 @@ def scenario(home, probe, twin, mark):
         wait("!!$('nav')")
         js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
         return check_logins.run(sys.modules[__name__], home)
+    if "--servers" in sys.argv:
+        wait("!!$('nav')")
+        js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
+        return check_servers.run(sys.modules[__name__], home)
     if "--sites" in sys.argv:
         wait("!!$('nav')")
         return check_sites.run(sys.modules[__name__], home)

@@ -67,7 +67,7 @@ func eventually(t *testing.T, what string, ok func() bool) {
 // Обрыв оставляет прежние показатели со своим временем, частичный ответ не стирает остальное, связь возвращается.
 func TestFollowLostAndBack(t *testing.T) {
 	home, f := pulseHome(t)
-	f.Start()
+	f.Start(EntryOf("mail"), "")
 	eventually(t, "показатели", func() bool { return f.See().Load.Pulse.HasLoad })
 	put(t, home, "say", "")
 	put(t, home, "err", "ssh: connect to host 192.0.2.9 port 22: Connection refused")
@@ -96,7 +96,7 @@ func TestFollowRefused(t *testing.T) {
 		put(t, home, "say", "")
 		put(t, home, "err", said)
 		put(t, home, "code", "255")
-		f.Start()
+		f.Start(EntryOf("mail"), "")
 		eventually(t, "остановка", func() bool { return !f.See().On })
 		time.Sleep(50 * time.Millisecond)
 		if got := f.See(); got.Why == "" || len(lines(home, "asked")) != 1 {
@@ -109,13 +109,13 @@ func TestFollowRefused(t *testing.T) {
 func TestFollowHaltHung(t *testing.T) {
 	home, f := pulseHome(t)
 	put(t, home, "hold", "")
-	f.Start()
-	f.Start()
+	f.Start(EntryOf("mail"), "")
+	f.Start(EntryOf("mail"), "")
 	eventually(t, "заход", func() bool { return len(lines(home, "asked")) == 1 })
 	_ = os.Remove(filepath.Join(home, "hold"))
 	began := time.Now()
 	f.Halt("")
-	f.Start()
+	f.Start(EntryOf("mail"), "")
 	if took := time.Since(began); took > 100*time.Millisecond {
 		t.Errorf("остановка ждала %v", took)
 	}
@@ -125,7 +125,7 @@ func TestFollowHaltHung(t *testing.T) {
 		t.Errorf("порядок заходов: %v", got)
 	}
 	n := len(lines(home, "asked"))
-	f.Start()
+	f.Start(EntryOf("mail"), "")
 	f.Leave("")
 	time.Sleep(50 * time.Millisecond)
 	if got := f.See(); len(lines(home, "asked")) != n || got.Count != 0 || got.On {
@@ -143,7 +143,7 @@ func TestFollowLoginChanged(t *testing.T) {
 	} {
 		home, f := pulseHome(t)
 		put(t, home, "hold", "")
-		f.Start()
+		f.Start(EntryOf("mail"), "")
 		eventually(t, "заход", func() bool { return len(lines(home, "asked")) == 1 })
 		if err := change(home); err != nil {
 			t.Fatal(err)
@@ -152,6 +152,20 @@ func TestFollowLoginChanged(t *testing.T) {
 		if got := f.See(); got.Why == "" || got.Count != 0 || len(lines(home, "asked")) != 1 {
 			t.Errorf("%s: %+v", name, got)
 		}
+	}
+}
+
+// Между выбором и стартом вход поправили: по старому клику к новой цели не идем.
+func TestFollowStartedForOther(t *testing.T) {
+	home, f := pulseHome(t)
+	seen := EntryOf("mail")
+	put(t, home, ".ssh/config", strings.Replace(twoLogins, "mail.invalid", "other.invalid", 1))
+	f.Start(seen, "")
+	eventually(t, "остановка", func() bool { return !f.See().On })
+	f.Start(EntryOf("mail"), "u@mail.invalid:22")
+	eventually(t, "остановка по цели", func() bool { return !f.See().On })
+	if got := f.See(); !strings.Contains(got.Why, "другое место") || !strings.Contains(got.Login, "other.invalid") || len(lines(home, "asked")) != 0 {
+		t.Errorf("%+v, заходов %d", got, len(lines(home, "asked")))
 	}
 }
 

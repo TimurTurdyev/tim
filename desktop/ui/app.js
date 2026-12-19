@@ -2,6 +2,7 @@
 import { age, ago, bytes, esc, icon, put, span } from "./html.js";
 import * as album from "./album.js";
 import * as logins from "./logins.js";
+import * as pulse from "./pulse.js";
 import * as requests from "./requests.js";
 import * as sites from "./sites.js";
 import * as siteList from "./sitelist.js";
@@ -21,7 +22,7 @@ const ghostKept = 2 * 60e3, ghostHeld = 10 * 60e3;
 const inMenu = location.search === "?menu";
 
 /** @type {View} */
-let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, logins: null, loginsKnown: false, loginsError: "", mods: null,
+let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, pulseGate: { era: 0, turn: 0 }, logins: null, loginsKnown: false, loginsError: "", mods: null,
   sites: null, sitesKnown: false, sitesError: "", sitesLog: 0, troubles: null, summary: { mood: "asleep", text: "Собираю данные", note: "", slash: "", blink: "" }, runs: null, commands: null,
   disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
   machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
@@ -100,12 +101,13 @@ function groups() {
   }
   return at === "ports"
     ? split(views.portGroups, (data.ports ?? []).filter((p) => views.portText(p).includes(q)), (p) => p.id, views.portRow)
-    : split(views.serverGroups, (data.servers ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, views.serverRow);
+    : split(views.serverGroups, (data.servers ?? []).filter((s) => s.name.toLowerCase().includes(q)), (s) => s.name, (s, on) => views.serverRow(s, on, !!data.pulse?.on && data.pulse.alias === s.name));
 }
 
 function draw() {
   if (inMenu) return drawMenu();
   const mod = openMod(), run = at.startsWith("run:");
+  pulse.guard(at === "servers" ? chosen.servers : undefined, inFilter(chosen.servers), data, act);
   if (at !== "requests") requests.leave();
   if (at === "tools") return drawTools();
   tools.leave();
@@ -113,11 +115,12 @@ function draw() {
   if (!mod && !run && !isList()) at = "now";
   fadeReturned();
   if (at === "now") pickTrouble();
-  const app = $("#app"), kind = mod || run ? "mod" : at === "sites" ? "sites" : "list";
+  const app = $("#app"), kind = mod || run ? "mod" : at === "sites" || at === "servers" ? at : "list";
   if (app && app.dataset.kind !== kind) {
     if (app.dataset.kind === "sites") sites.leave([$(".scroll"), $("aside")]);
+    pulse.leave($("#live"));
     app.dataset.kind = kind;
-    app.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${kind === "mod" ? "" : "<aside></aside>"}</main>`;
+    app.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${kind === "mod" ? "" : kind === "servers" ? '<aside><div id="before"></div><div id="live"></div><div id="after"></div></aside>' : "<aside></aside>"}</main>`;
   }
   put($("nav"), views.nav(data, inner.find((x) => x.id === at)?.of ?? at, data.mac ? "\u2318K" : "Ctrl K"));
   if (mod) drawMod(mod);
@@ -234,10 +237,10 @@ function section() {
     return { note: "", cols: data.logins?.length ? "<span>вход</span><span>пользователь</span><span>роль в tim</span>" : "", empty: data.loginsError ? "Входы не прочитаны" : data.loginsKnown ? "В ~/.ssh/config нет записей Host" : "Читаю ~/.ssh/config...",
       card: l ? views.loginCard(l, data.logins ?? [], servers) : "", hint: "Выбери вход слева", foot: "~/.ssh/config", error: data.loginsError };
   }
-  const s = servers.find((x) => x.name === id), off = !servers.length && data.logins?.some((l) => l.off);
+  const off = !servers.length && data.logins?.some((l) => l.off);
   const fine = servers.length ? `${[`в порядке ${servers.filter((x) => x.group === 2).length} из ${servers.length}`, ...views.serverGaps(servers)].join(", ")}; ` : "";
-  return { note: "", tool: `<button data-go="logins">${icon("lock")}Входы SSH</button>`, cols: "<i></i><i></i><span>диск</span><span>память</span><span>нагрузка</span>",
-    empty: data.loginsError ? `Опрос остановлен: ${data.loginsError}` : off ? "Все входы отключены. Вернуть - Входы SSH" : data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: s ? views.serverCard(s, data.logins, "", note("servers", s.name)) : "", hint: "Выбери сервер слева", foot: fine + state(servers, "нажми, чтобы опросить") };
+  return { note: "", tool: `<button data-go="logins">${icon("lock")}Входы SSH</button>`, cols: "<i></i><span>полная проверка</span><span>диск</span><span>память</span><span>нагрузка</span>",
+    empty: data.loginsError ? `Опрос остановлен: ${data.loginsError}` : off ? "Все входы отключены. Вернуть - Входы SSH" : data.serversKnown ? "Серверов нет: tim берет их из ~/.ssh/config" : "Читаю ~/.ssh/config...", card: "", hint: "Выбери сервер слева", foot: fine + state(servers, "нажми, чтобы опросить").replace(/^данные/, "полная проверка") };
 }
 
 function drawList() {
@@ -250,10 +253,24 @@ function drawList() {
   const aside = $("aside"), card = `${at} ${chosen[at]}`;
   const one = data.sites?.find((x) => x.name === chosen.sites);
   if (at === "sites" && aside) sites.drawCard(aside, one, one ? note("sites", one.name) || null : null, s.hint, data.sitesLog, redraw);
+  else if (at === "servers") drawServer(s.hint);
   else put(aside, s.card || `<div class="empty">${s.hint}</div>`);
   if (aside && aside.dataset.card !== card) { aside.dataset.card = card; aside.scrollTop = 0; }
   put($("footer"), foot(s.foot, s.error));
   stir();
+}
+
+/** @param {string} [name] */
+const inFilter = (name = "") => name.toLowerCase().includes(filter.toLowerCase());
+
+/** Карточка сервера: наблюдение в середине живет своей жизнью, остальное вокруг него. @param {string} hint */
+function drawServer(hint) {
+  const id = chosen.servers, s = data.servers?.find((x) => x.name === id), box = $("#live"), live = data.pulse?.alias === id ? data.pulse : undefined;
+  const [before, after] = s ? views.serverAround(s, data.logins, note("servers", s.name) || null) : id && live ? views.serverGone(id) : [`<div class="empty">${hint}</div>`, ""];
+  put($("#before"), before);
+  if (box && id && (s || live)) pulse.draw(box, id, live, data.pulseGate, data.logins?.find((l) => l.alias === id), !s ? "Через этот вход tim сейчас на сервер не ходит" : inFilter(id) ? "" : "Сервер скрыт фильтром", act, redraw);
+  else pulse.leave(box);
+  put($("#after"), after);
 }
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -622,7 +639,7 @@ document.addEventListener("dblclick", (e) => {
 });
 setInterval(redraw, 5000);
 setInterval(blink, 9000);
-setInterval(() => { if (at === "disk" && data.disk.busy || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
+setInterval(() => { if (at === "servers" && data.pulse?.on || at === "disk" && data.disk.busy || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
 
 // Файл, брошенный мимо инструмента, не должен открыться вместо страницы.
 for (const type of ["dragover", "drop"]) document.addEventListener(type, (e) => { if (e instanceof DragEvent && e.dataTransfer?.types.includes("Files")) e.preventDefault(); });

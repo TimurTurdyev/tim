@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TimurTurdyev/tim/cmd"
 	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/paths"
+	"github.com/TimurTurdyev/tim/internal/servers"
 	"github.com/TimurTurdyev/tim/internal/webnet"
 	"github.com/TimurTurdyev/tim/internal/webnet/fakenet"
 )
@@ -87,6 +89,13 @@ func (a *desk) newQuickKey() *quickKey {
 // .hold, команда идет.
 func init() {
 	fake()
+	servers.PulsePace = func(every time.Duration) time.Duration { // проверка не ждет настоящих 30 секунд
+		b, _ := os.ReadFile(paths.Home() + "/every-ms")
+		if ms, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			return time.Duration(ms) * time.Millisecond
+		}
+		return every
+	}
 	ready = func(ctx context.Context, args []string) (cmd.Result, bool, error) {
 		var res struct {
 			cmd.Result

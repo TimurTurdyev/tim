@@ -51,8 +51,12 @@ func Leads(alias string) string {
 	return logins[i].where()
 }
 
-// entryOf: как вход записан; пусто - записи нет.
-func entryOf(alias string) string {
+func elsewhere(alias string) string {
+	return "вход " + alias + " теперь ведет в другое место"
+}
+
+// EntryOf: как вход записан; пусто - записи нет.
+func EntryOf(alias string) string {
 	logins, err := Logins()
 	i := slices.IndexFunc(logins, func(l Login) bool { return l.Alias == alias })
 	if err != nil || i < 0 {
@@ -66,7 +70,7 @@ func changed(alias, listed string) string {
 	if err := OffError(); err != nil {
 		return err.Error()
 	}
-	switch now := entryOf(alias); {
+	switch now := EntryOf(alias); {
 	case now == "":
 		return "запись " + alias + " пропала из ~/.ssh/config или он не читается"
 	case Off(alias):

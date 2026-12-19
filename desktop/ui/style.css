@@ -61,6 +61,18 @@ footer a { display: flex; align-items: center; gap: 8px; border-radius: 4px; } f
 .hop { display: grid; grid-template-columns: 8px 82px minmax(0, 1fr); gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .hop:first-child { border: 0; } .hop b { font-weight: 500; } .hop .dot, .log li .dot { margin-top: 5px; } .hop.is-wait .dot, .hop.is-skip .dot { background: none; border: 1px solid; }
 .hop.is-ask .dot { animation: pulse 1s ease-in-out infinite alternate; } .log li { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 8px; padding: 4px 0; overflow-wrap: anywhere; }
 
+.watched { display: flex; align-items: center; gap: 8px; min-width: 0; } .watched .info { display: grid; }
+/* Наблюдение за сервером: три графика друг под другом, у каждого своя шкала. */
+#before, #live, #after { display: contents; } #before > *, #after > * { flex: none; max-width: 100%; } .whole { gap: 12px; justify-items: start; border-top: 1px solid var(--line); padding-top: 12px; }
+.live { width: 100%; display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; } .live-top button { flex: none; } .live-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+button.watch { border-color: var(--accent); color: var(--accent); font-weight: 600; } .live .pick button { padding: 0 8px; }
+.said { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; } .said .dot { margin-top: 5px; }
+.gauges { display: grid; gap: 12px; font-variant-numeric: tabular-nums; } .gauge { display: grid; gap: 2px; min-width: 0; } .reading { display: flex; align-items: baseline; gap: 8px; } .reading > :first-child { width: 64px; flex: none; } .reading b { font-size: 17px; line-height: 22px; }
+.plot { position: relative; height: 40px; margin: 4px 4px 0; border-bottom: 1px solid var(--line); } .plot svg { width: 100%; height: 40px; display: block; overflow: visible; color: var(--accent); stroke-width: 2; } .plot svg * { vector-effect: non-scaling-stroke; }
+.plot i { position: absolute; pointer-events: none; } .plot .one, .plot .last-one { width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--accent); } .plot .last-one { width: 8px; height: 8px; margin: -4px; box-shadow: 0 0 0 2px var(--panel); } .plot .last-one.old { background: var(--panel); border: 2px solid var(--accent); }
+.plot .gap { bottom: -3px; width: 2px; height: 6px; margin-left: -1px; background: var(--danger); } .plot .gap.part { background: var(--faint); } .plot .aim { top: 0; bottom: 0; width: 1px; background: var(--faint); } .legend { display: flex; justify-content: space-between; gap: 8px; min-height: 16px; }
+.tape { display: grid; gap: 4px; justify-items: start; } .tape table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } .tape th { text-align: left; font-weight: 400; color: var(--dim); } .tape :is(th, td) { padding: 3px 8px 3px 0; vertical-align: top; } .tape .near { background: var(--soft); }
+
 /* Карточка: причина, главное действие, остальное, факты */
 aside { background: var(--panel); border-left: 1px solid var(--line); padding: 16px; overflow-y: auto; height: 100vh; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; } aside > * { flex: none; max-width: 100%; }
 .stack { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }

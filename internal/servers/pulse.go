@@ -25,8 +25,12 @@ const (
 	noWhere = "ssh не сказал понятно, куда ведет "
 )
 
-// PulseEvery: как часто можно спрашивать сервер.
-var PulseEvery = []time.Duration{30 * time.Second, time.Minute, 5 * time.Minute}
+var (
+	// PulseEvery: как часто можно спрашивать сервер.
+	PulseEvery = []time.Duration{30 * time.Second, time.Minute, 5 * time.Minute}
+	// PulsePace: сколько ждать до следующего захода. Проверочная сборка окна здесь торопится.
+	PulsePace = func(every time.Duration) time.Duration { return every }
+)
 
 // Beat: один замер. Trouble - почему его нет.
 type Beat struct {
@@ -47,6 +51,7 @@ type Watched struct {
 	Started time.Time
 	Ended   time.Time
 	Why     string // почему остановилось само
+	Entry   string // как вход был записан, когда начинали
 	Login   string // куда ведет вход
 	Asking  time.Time
 	Next    time.Time
@@ -106,8 +111,17 @@ func (f *Follow) Pick(every time.Duration) {
 	}
 }
 
-// Start начинает наблюдение; уже идущее не трогает.
-func (f *Follow) Start() {
+// Next останавливает это наблюдение и готовит следующее, за другим сервером: оно не начнет, пока от этого что-то осталось.
+func (f *Follow) Next(alias, why string) *Follow {
+	f.Halt(why)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &Follow{Alias: alias, tell: f.tell, gone: f.gone, now: Watched{Every: f.now.Every, Run: f.now.Run}}
+}
+
+// Start начинает наблюдение; уже идущее не трогает. entry и login - что человек видел, когда начинал: если вход с тех пор
+// записан иначе или ведет не туда, заходов не будет. login пуст - цель до запуска не показывали.
+func (f *Follow) Start(entry, login string) {
 	f.mu.Lock()
 	if f.now.On || runner.DryRun {
 		f.mu.Unlock()
@@ -116,8 +130,8 @@ func (f *Follow) Start() {
 	ctx, stop := context.WithCancel(context.Background())
 	before := f.gone
 	f.stop, f.gone = stop, make(chan struct{})
-	f.now = Watched{Every: f.now.Every, Run: f.now.Run + 1, On: true, Started: wall()}
-	go f.follow(ctx, f.now.Run, f.now.Every, before, f.gone)
+	f.now = Watched{Every: f.now.Every, Run: f.now.Run + 1, On: true, Started: wall(), Entry: entry}
+	go f.follow(ctx, visit{run: f.now.Run, listed: entry}, login, f.now.Every, before, f.gone)
 	f.mu.Unlock()
 	f.tell()
 }
@@ -160,8 +174,9 @@ func (f *Follow) mine(run int, change func()) bool {
 	return true
 }
 
-func (f *Follow) follow(ctx context.Context, run int, every time.Duration, before <-chan struct{}, gone chan<- struct{}) {
+func (f *Follow) follow(ctx context.Context, v visit, login string, every time.Duration, before <-chan struct{}, gone chan<- struct{}) {
 	defer close(gone)
+	run := v.run
 	if before != nil {
 		<-before
 	}
@@ -170,8 +185,11 @@ func (f *Follow) follow(ctx context.Context, run int, every time.Duration, befor
 	}
 	// Чем бы ни кончилось, сеанс не остается идущим без опроса.
 	defer f.end(run, "наблюдение прервалось")
-	v := visit{run: run, listed: entryOf(f.Alias)}
-	if why := FollowBlock(f.Alias); why != "" {
+	why := FollowBlock(f.Alias)
+	if why == "" {
+		why = changed(f.Alias, v.listed)
+	}
+	if why != "" {
 		f.end(run, why)
 		return
 	}
@@ -189,6 +207,10 @@ func (f *Follow) follow(ctx context.Context, run int, every time.Duration, befor
 	if !f.mine(run, func() { f.now.Login = loginAt(v.to) }) {
 		return
 	}
+	if login != "" && login != loginAt(v.to) {
+		f.end(run, elsewhere(f.Alias))
+		return
+	}
 	var guard sync.WaitGroup
 	defer guard.Wait()
 	watch, enough := context.WithCancel(ctx)
@@ -203,7 +225,7 @@ func (f *Follow) follow(ctx context.Context, run int, every time.Duration, befor
 			if !f.ask(ctx, v) {
 				return
 			}
-			next = wall().Add(every)
+			next = wall().Add(PulsePace(every))
 			if !f.mine(run, func() { f.now.Next = next }) {
 				return
 			}
@@ -302,7 +324,7 @@ func (f *Follow) same(ctx context.Context, v visit) bool {
 		case !ok:
 			why = noWhere + f.Alias
 		case to != v.to:
-			why = "вход " + f.Alias + " теперь ведет в другое место"
+			why = elsewhere(f.Alias)
 		}
 	}
 	if ctx.Err() != nil {

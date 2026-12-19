@@ -12,6 +12,14 @@ export interface Server {
   disk: number; memory: number; load: number; loads: number[]; memUsed: number; memTotal: number;
   disks: { mount: string; used: number; size: number }[] | null; findings: Finding[] | null; news: string[] | null;
 }
+/** Наблюдение за сервером: beats и values идут от новых к старым, null - замера не было. */
+export interface Pulse {
+  alias: string; entry: string; login?: string; every: number; run: number; on: boolean; started: number; ended?: number; cut?: string;
+  asking?: number; limit: number; next?: number; count: number; fails: number; head: string; fresh: boolean;
+  verdict: { level: Level; said: string; why?: string; more?: string; since?: number };
+  beats: { at: number; took: number; text?: string; linked: boolean }[] | null; gauges: PulseGauge[] | null;
+}
+export interface PulseGauge { name: string; num?: string; note?: string; unit?: string; high?: string; level: Level; at?: number; least: number; values: (number | null)[] | null }
 /** Запись ~/.ssh/config. hand и handDrop - почему ее правят и убирают руками. */
 export interface Login {
   alias: string; line: number; host?: string; user?: string; port?: string; unsure?: boolean; own?: Record<string, string>;
@@ -59,7 +67,7 @@ export interface Disk {
 export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "calm" | "happy"; text: string; note: string; slash: string; blink: string }
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
-  servers: Server[] | null; serversKnown: boolean; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;
+  servers: Server[] | null; serversKnown: boolean; pulse?: Pulse; pulseGate: { era: number; turn: number }; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;
   sites: Site[] | null; sitesKnown: boolean; sitesError: string; sitesOdd?: { item: string; host: string; why: string }[]; sitesLog: number; daily?: Daily; troubles: Trouble[] | null; summary: Summary;
   runs: Run[] | null; commands: Command[] | null;
   disk: Disk;

@@ -50,7 +50,7 @@ func main() {
 		log.Printf("конфиг %s: %v", config.Path(), err)
 		cfg = config.Default()
 	}
-	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted(), probes: map[string]*probe{}, follows: map[string]*follow{}, watched: map[string]*opened{}}
+	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted(), probes: map[string]*probe{}, follows: map[string]*follow{}, watched: map[string]*opened{}, pulse: newLivePulse()}
 	a.view.Mac, a.view.started, a.view.Commands = isMac, now(), readers
 	a.judge()
 
@@ -77,7 +77,7 @@ func main() {
 		Description:    "Что не так на Mac, сайтах и серверах",
 		Icon:           appIcon,
 		Assets:         application.AssetOptions{Handler: guard(mux), DisableLogging: true},
-		OnShutdown:     func() { a.album.halt(); a.requests.clear(); a.haltSites(); runner.StopCaptures() },
+		OnShutdown:     func() { a.album.halt(); a.requests.clear(); a.haltSites(); a.pulse.end(); runner.StopCaptures() },
 		ShouldQuit:     a.mayQuit,
 		Linux:          application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "tim-desktop"},
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: appID, OnSecondInstanceLaunch: func(application.SecondInstanceData) { a.show("") }},
@@ -123,6 +123,8 @@ func (a *desk) windows() {
 			}
 		})
 	}
+	// Чужое окно поверх нашего - еще не уход: страница открыта, поэтому WindowHide, который приходит и тогда, не годится.
+	a.win.OnWindowEvent(events.Common.WindowMinimise, func(*application.WindowEvent) { a.pulse.cut(pulseHidden) })
 	a.quickWindow()
 	a.win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 		if at := e.Context().DropTargetDetails(); at != nil {
@@ -130,6 +132,7 @@ func (a *desk) windows() {
 		}
 	})
 	if isMac {
+		a.app.Event.OnApplicationEvent(events.Mac.ApplicationDidHide, func(*application.ApplicationEvent) { a.pulse.cut(pulseHidden) })
 		a.app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) { a.show("") })
 	}
 	if hidden {

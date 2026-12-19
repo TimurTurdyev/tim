@@ -39,6 +39,8 @@ type view struct {
 	PortsError   string       `json:"portsError"`
 	Servers      []server     `json:"servers"`
 	ServersKnown bool         `json:"serversKnown"` // список из ~/.ssh/config прочитан
+	Pulse        *pulseView   `json:"pulse,omitempty"`
+	PulseGate    pulseGate    `json:"pulseGate"`
 	Logins       []login      `json:"logins"`
 	LoginsKnown  bool         `json:"loginsKnown"`
 	LoginsError  string       `json:"loginsError"`
@@ -82,6 +84,8 @@ type desk struct {
 	serversMu   sync.Mutex // то же для серверов и входов: отключенный вход не вернется из старого чтения
 	loginsMu    sync.Mutex
 	loginsStamp string // с какими файлами прочитаны входы
+
+	pulse *livePulse // наблюдение за сервером
 
 	dailyMu sync.Mutex // расписание сайтов меняется и читается по очереди
 
@@ -185,6 +189,7 @@ func (a *desk) albumEnded(text string) { a.call("pictures", text) }
 
 // closeMain прячет окно и стирает все, что в нем было. Готовые картинки остаются на диске.
 func (a *desk) closeMain() {
+	a.pulse.cut(pulseClosed)
 	a.album.clear()
 	a.requests.clear()
 	a.win.ExecJS("window.tim?.wipe()")
@@ -213,6 +218,7 @@ func (a *desk) start() {
 	}
 	go a.follow()
 	go a.loadDaily()
+	go a.showPulse()
 	go func() {
 		for {
 			a.loadMac()
@@ -281,7 +287,7 @@ func (a *desk) api(mux *http.ServeMux) {
 }
 
 func (a *desk) do(what string, args []string) {
-	args = append(args, "", "", "", "")
+	args = append(args, "", "", "", "", "", "")
 	arg := args[0]
 	num := func(i int) int {
 		n, err := strconv.Atoi(args[i])
@@ -327,6 +333,12 @@ func (a *desk) do(what string, args []string) {
 		a.loadPorts()
 	case "servers":
 		a.loadServers()
+	case "pulse":
+		a.startPulse(gateOf(arg, args[1]), args[2], args[3], args[4], args[5])
+	case "pulse-stop":
+		a.pulse.stop(gateOf(arg, args[1]), "")
+	case "pulse-leave":
+		a.leavePulse(gateOf(arg, args[1]), args[2] == "filter")
 	case "logins":
 		a.listLogins()
 	case "login-off":
