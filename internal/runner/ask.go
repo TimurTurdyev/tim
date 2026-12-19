@@ -16,11 +16,11 @@ const askMax = 64 << 10
 // ErrNoProgram: такой программы нет в PATH.
 var ErrNoProgram = exec.ErrNotFound
 
-// capped хранит начало вывода.
-type capped struct{ bytes.Buffer }
+// capped хранит начало вывода. Буфер не встроен: через его ReadFrom exec обошел бы предел.
+type capped struct{ kept bytes.Buffer }
 
 func (c *capped) Write(p []byte) (int, error) {
-	_, _ = c.Buffer.Write(p[:min(len(p), max(0, askMax-c.Len()))])
+	_, _ = c.kept.Write(p[:min(len(p), max(0, askMax-c.kept.Len()))])
 	return len(p), nil
 }
 
@@ -52,7 +52,7 @@ func Ask(stop context.Context, limit time.Duration, stdin, name string, args ...
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	return o.String(), e.String(), err
+	return o.kept.String(), e.kept.String(), err
 }
 
 // ExitCode: код выхода программы, -1 - она не завершилась сама.

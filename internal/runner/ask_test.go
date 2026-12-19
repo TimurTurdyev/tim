@@ -40,3 +40,11 @@ func TestAskStops(t *testing.T) {
 		}
 	}
 }
+
+// Болтливая программа не занимает память сверх предела и не встает на записи.
+func TestAskKeepsStart(t *testing.T) {
+	out, said, err := Ask(context.Background(), 10*time.Second, "", "/bin/sh", "-c", "head -c 200000 /dev/zero; head -c 200000 /dev/zero >&2")
+	if err != nil || len(out) != askMax || len(said) != askMax {
+		t.Fatalf("%d и %d байт, %v", len(out), len(said), err)
+	}
+}

@@ -18,11 +18,16 @@ const (
 	clock     = "15:04:05"
 	dryFollow = "--dry-run: наблюдение не началось, на сервер tim не заходил"
 	leftPage  = "открыли другой экран"
+
+	// heldGap и heldAfter: насколько часты нажатия удержанной клавиши и сколько ждать первого из них.
+	heldGap   = 500 * time.Millisecond
+	heldAfter = 2 * time.Second
 )
 
 // followScreen: нагрузка, память и диск одного сервера. Заходы идут, только пока эта страница на экране.
 func followScreen(alias string) tui.Screen {
 	f := NewFollow(alias, func() {})
+	var pressed time.Time
 	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Серверы", alias, "Наблюдение"},
 		Every: 300 * time.Millisecond, Stamp: f.stamp, Left: func() { f.Leave(leftPage) },
 		Load: func(string, bool) tui.PageData {
@@ -43,14 +48,14 @@ func followScreen(alias string) tui.Screen {
 				p.Status = "остановлено"
 			}
 			if !w.On && why == "" {
-				p.Actions = f.actions(w, entry)
+				p.Actions = f.actions(w, entry, &pressed)
 			}
 			p.Actions = append(p.Actions, stop)
 			return p
 		}})
 }
 
-func (f *Follow) actions(w Watched, entry string) []tui.PageAction {
+func (f *Follow) actions(w Watched, entry string, pressed *time.Time) []tui.PageAction {
 	label := "следить"
 	if w.Run > 0 {
 		label = "следить снова"
@@ -58,6 +63,12 @@ func (f *Follow) actions(w Watched, entry string) []tui.PageAction {
 	out := []tui.PageAction{{Key: "enter", Label: label, Do: func() tui.Action {
 		if runner.DryRun {
 			return tui.Action{Work: &tui.Work{Doing: label, Loose: true, Do: func() (string, error) { return dryFollow, nil }}}
+		}
+		// Терминал не отличает удержание от нажатий, а после отказа оно заходило бы снова и снова.
+		streak := time.Since(*pressed) < heldGap
+		*pressed = time.Now()
+		if refused := w.Last.Trouble != nil && w.Last.Trouble.Stop; w.Why != "" && (streak || refused && wall().Sub(w.Ended) < heldAfter) {
+			return tui.Action{}
 		}
 		f.Start(entry, w.Login)
 		return tui.Action{}

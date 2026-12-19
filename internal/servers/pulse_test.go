@@ -105,6 +105,22 @@ func TestFollowRefused(t *testing.T) {
 	}
 }
 
+// Отказ после обрыва связи остается главным, что сказано.
+func TestFollowRefusedAfterLost(t *testing.T) {
+	home, f := pulseHome(t)
+	put(t, home, "say", "")
+	put(t, home, "err", "ssh: connect to host mail.invalid port 22: Connection refused")
+	put(t, home, "code", "255")
+	f.Start(EntryOf("mail"), "")
+	eventually(t, "обрыв", func() bool { return f.See().Missed > 1 })
+	put(t, home, "err", "u@mail.invalid: Permission denied (publickey).")
+	eventually(t, "остановка", func() bool { return !f.See().On })
+	got := f.See()
+	if v := got.Verdict(); v.Said != "вход не разрешен" || v.More == "" || got.Missed < 2 {
+		t.Errorf("%+v", v)
+	}
+}
+
 // Остановка обрывает повисший заход вместе с потомками, быстрый перезапуск не заходит вторым рядом.
 func TestFollowHaltHung(t *testing.T) {
 	home, f := pulseHome(t)
@@ -139,6 +155,9 @@ func TestFollowLoginChanged(t *testing.T) {
 		"отключен": func(string) error { return SetOff("mail", true) },
 		"поправлен": func(home string) error {
 			return os.WriteFile(filepath.Join(home, ".ssh/config"), []byte(strings.Replace(twoLogins, "mail.invalid", "other.invalid", 1)), 0o600)
+		},
+		"не основной": func(home string) error {
+			return os.WriteFile(filepath.Join(home, ".ssh/config"), []byte(twoLogins+"Host mail-root\nHostName mail.invalid\nUser root\n"), 0o600)
 		},
 	} {
 		home, f := pulseHome(t)

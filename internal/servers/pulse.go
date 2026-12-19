@@ -185,11 +185,7 @@ func (f *Follow) follow(ctx context.Context, v visit, login string, every time.D
 	}
 	// Чем бы ни кончилось, сеанс не остается идущим без опроса.
 	defer f.end(run, "наблюдение прервалось")
-	why := FollowBlock(f.Alias)
-	if why == "" {
-		why = changed(f.Alias, v.listed)
-	}
-	if why != "" {
+	if why := changed(f.Alias, v.listed); why != "" {
 		f.end(run, why)
 		return
 	}

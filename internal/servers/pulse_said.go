@@ -44,7 +44,7 @@ type Verdict struct {
 // Verdict: одни слова для терминала и окна. После остановки о связи говорится в прошлом.
 func (w *Watched) Verdict() Verdict {
 	v := w.verdict()
-	if !w.On && w.Count > 0 && (w.Last.Trouble == nil || w.Missed > 1) {
+	if !w.On && w.Count > 0 && (w.Last.Trouble == nil || w.Missed > 1 && !w.Last.Trouble.Stop) {
 		v.Level, v.Said = level.Skip, map[bool]string{true: "SSH отвечал", false: "SSH не отвечал"}[w.Last.Trouble == nil]
 	}
 	return v

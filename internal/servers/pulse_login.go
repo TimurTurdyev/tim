@@ -78,5 +78,6 @@ func changed(alias, listed string) string {
 	case now != listed:
 		return "вход " + alias + " изменили в ~/.ssh/config"
 	}
-	return ""
+	// Основным мог стать другой вход на ту же машину.
+	return FollowBlock(alias)
 }
