@@ -41,6 +41,8 @@ type view struct {
 	ServersKnown bool         `json:"serversKnown"` // список из ~/.ssh/config прочитан
 	Pulse        *pulseView   `json:"pulse,omitempty"`
 	PulseGate    pulseGate    `json:"pulseGate"`
+	Once         *onceView    `json:"once,omitempty"`
+	OnceGate     pulseGate    `json:"onceGate"`
 	Logins       []login      `json:"logins"`
 	LoginsKnown  bool         `json:"loginsKnown"`
 	LoginsError  string       `json:"loginsError"`
@@ -86,6 +88,7 @@ type desk struct {
 	loginsStamp string // с какими файлами прочитаны входы
 
 	pulse *livePulse // наблюдение за сервером
+	once  *liveOnce  // разовая проверка сайта
 
 	dailyMu sync.Mutex // расписание сайтов меняется и читается по очереди
 
@@ -190,6 +193,7 @@ func (a *desk) albumEnded(text string) { a.call("pictures", text) }
 // closeMain прячет окно и стирает все, что в нем было. Готовые картинки остаются на диске.
 func (a *desk) closeMain() {
 	a.pulse.cut(pulseClosed)
+	a.once.clear()
 	a.album.clear()
 	a.requests.clear()
 	a.win.ExecJS("window.tim?.wipe()")
@@ -219,6 +223,7 @@ func (a *desk) start() {
 	go a.follow()
 	go a.loadDaily()
 	go a.showPulse()
+	go a.showOnce()
 	go func() {
 		for {
 			a.loadMac()
@@ -356,7 +361,7 @@ func (a *desk) do(what string, args []string) {
 	case "stop":
 		a.stopPort(arg)
 	case "copy":
-		a.setClipboard(arg)
+		a.tools.copy(arg)
 		a.say("Скопировано")
 	case "browse":
 		if n := num(0); n > 0 {

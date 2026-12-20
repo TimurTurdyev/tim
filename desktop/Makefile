@@ -54,6 +54,7 @@ check: types
 	go build -tags mcp -o build/tim-desktop-check .
 	python3 check.py
 	python3 check.py --sites
+	python3 check.py --once
 	python3 check.py --servers
 	python3 check.py --requests
 

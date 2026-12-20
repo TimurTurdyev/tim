@@ -50,7 +50,7 @@ func main() {
 		log.Printf("конфиг %s: %v", config.Path(), err)
 		cfg = config.Default()
 	}
-	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted(), probes: map[string]*probe{}, follows: map[string]*follow{}, watched: map[string]*opened{}, pulse: newLivePulse()}
+	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted(), probes: map[string]*probe{}, follows: map[string]*follow{}, watched: map[string]*opened{}, pulse: newLivePulse(), once: newLiveOnce()}
 	a.view.Mac, a.view.started, a.view.Commands = isMac, now(), readers
 	a.judge()
 
@@ -62,6 +62,7 @@ func main() {
 	mux.Handle("/", application.AssetFileServerFS(files))
 	a.api(mux)
 	a.siteAPI(mux)
+	a.onceAPI(mux)
 	a.tools = a.newTools()
 	a.tools.api(mux)
 	recipesAPI(mux)
@@ -73,11 +74,18 @@ func main() {
 	a.key.api(mux)
 
 	a.app = application.New(application.Options{
-		Name:           "tim",
-		Description:    "Что не так на Mac, сайтах и серверах",
-		Icon:           appIcon,
-		Assets:         application.AssetOptions{Handler: guard(mux), DisableLogging: true},
-		OnShutdown:     func() { a.album.halt(); a.requests.clear(); a.haltSites(); a.pulse.end(); runner.StopCaptures() },
+		Name:        "tim",
+		Description: "Что не так на Mac, сайтах и серверах",
+		Icon:        appIcon,
+		Assets:      application.AssetOptions{Handler: guard(mux), DisableLogging: true},
+		OnShutdown: func() {
+			a.album.halt()
+			a.requests.clear()
+			a.haltSites()
+			a.once.clear()
+			a.pulse.end()
+			runner.StopCaptures()
+		},
 		ShouldQuit:     a.mayQuit,
 		Linux:          application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "tim-desktop"},
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: appID, OnSecondInstanceLaunch: func(application.SecondInstanceData) { a.show("") }},

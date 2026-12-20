@@ -65,9 +65,20 @@ export interface Disk {
 }
 /** Итог словами и контур Слэша: те же, что у значка. */
 export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "calm" | "happy"; text: string; note: string; slash: string; blink: string }
+/** Разовая проверка: поля те же, что в oneoff. */
+export interface LookValue { text: string; note?: string }
+export interface LookRecord { type: string; state: "ask" | "ok" | "none" | "fail"; values?: LookValue[]; why?: string; via?: string }
+export interface LookPart { id: "site" | "mail" | "dns"; level: Level; title: string; lines?: string[]; note?: string }
+export interface SiteLook {
+  host: string; show: string; started: string; ended?: string; records: LookRecord[]; zone?: string; steps: SiteStep[]; tunnel?: boolean;
+  cert?: { till: string; from: string; issuer?: string; names?: string[]; good: boolean };
+  verdict: { level: Level; text: string; why?: string; fix?: string; go?: string; sure: boolean }; notes?: Finding[]; parts: LookPart[];
+}
+export interface LookDiff { since: string; changes?: { name: string; was?: string[]; now?: string[]; tone: Level; note?: string }[]; unsure?: string[] }
+export interface Once { host: string; show: string; busy: boolean; halted?: boolean; live?: SiteLook; done?: SiteLook; diff?: LookDiff; letter?: string }
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
-  servers: Server[] | null; serversKnown: boolean; pulse?: Pulse; pulseGate: { era: number; turn: number }; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;
+  servers: Server[] | null; serversKnown: boolean; pulse?: Pulse; pulseGate: { era: number; turn: number }; once?: Once; onceGate: { era: number; turn: number }; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;
   sites: Site[] | null; sitesKnown: boolean; sitesError: string; sitesOdd?: { item: string; host: string; why: string }[]; sitesLog: number; daily?: Daily; troubles: Trouble[] | null; summary: Summary;
   runs: Run[] | null; commands: Command[] | null;
   disk: Disk;
@@ -102,7 +113,7 @@ export interface Link { id: string; name?: string; state: "same" | "changed" | "
 export interface Past { at: string; method: string; outcome: string; status?: number; took_ms: number; from: string; template?: Link; env?: Link }
 export interface Book { collections: Collection[]; requests: SavedRequest[]; environments: Env[]; error?: string; stale?: boolean; saved?: Mark; runs?: Past[] }
 export interface Field { name: string; value: string; secret?: boolean }
-export interface Look { method: string; origin: string; path: string; headers: Field[]; proxy?: string; notes?: string[]; changes: boolean; secret: boolean }
+export interface SiteLook { method: string; origin: string; path: string; headers: Field[]; proxy?: string; notes?: string[]; changes: boolean; secret: boolean }
 export interface Fault { part: string; text: string; missing?: string[]; offset: number }
 export interface Plan { look: Look; fault?: Fault; missing: string[]; stale?: boolean; ticket?: string; gone?: boolean }
 export interface Answer {

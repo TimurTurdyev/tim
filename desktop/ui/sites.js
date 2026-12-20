@@ -28,6 +28,8 @@ const button = (label, ic, what, args, cls = "", off = false) => h("button", { k
 const run = (label, line, cls = "") => h("button", { key: `run ${line}`, class: cls, "data-run": line, title: `tim ${line}` }, glyph(lineIcon(line)), label);
 /** Кнопка, которая открывает окошко: list, follow или daily. @param {string} label @param {string} ic @param {string} kind @param {string} name @param {boolean} [bare] */
 const dialog = (label, ic, kind, name, bare = false) => h("button", { key: `site ${kind}`, "data-site": kind, "data-id": name, title: label, "aria-label": label }, glyph(ic), bare ? null : label);
+/** Проверка без списка. @param {string} label @param {string} name */
+const once = (label, name) => h("button", { key: "once", "data-go": "once", "data-id": name }, glyph("check"), label);
 /** @param {Level | undefined} l */
 const ill = (l) => l === "bad" || l === "warn";
 /** @param {Site} s @param {string} name */
@@ -61,7 +63,7 @@ export function drawRows(box, list, on, empty, first, odd) {
   const rest = odd.length ? [h("div", { key: "odd", class: "head" }, "Не проверяются", h("i", null, odd.length)), ...odd.map((o) => h("div", { key: `odd ${o.item}`, class: "odd" },
     h("div", { class: "grow" }, h("div", { class: "cut" }, o.host), h("small", { class: "warn wrap" }, o.why)), dialog("Исправить", "edit", "edit", o.item)))] : [];
   render(all.length || rest.length ? [...list.flatMap((g) => [h("div", { key: g.title, class: "head" }, g.title, h("i", null, g.items.length)), ...g.items.map((s) => row(s, s.name === on, s.name === stop))]), ...rest]
-    : h("div", { key: "empty", class: "empty" }, empty, first && h("p", null, dialog("Добавить сайт", "plus", "add", ""))), box);
+    : h("div", { key: "empty", class: "empty" }, empty, first && h("p", { class: "side" }, dialog("Добавить сайт", "plus", "add", ""), once("Разовая проверка", ""))), box);
 }
 
 /** @param {SiteStep} s */
@@ -158,7 +160,7 @@ function card(s, n) {
     s.follow && watching(s, s.follow),
     s.steps && ladder(s, s.steps),
     h("div", { key: "more", class: "more" }, closed || busy || main ? check("") : null, closed || busy ? null : walk(""),
-      Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => run(...r)), run("Аудит снаружи", `audit ${s.name}`), other.map((c) => run(`tim ${c}`, c)),
+      Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => run(...r)), once("Разовая проверка и текст клиенту", s.name), run("Аудит снаружи", `audit ${s.name}`), other.map((c) => run(`tim ${c}`, c)),
       button("Открыть в браузере", "open", "site", [s.name])),
     s.checks?.length ? h("div", { key: "checks", class: "log" }, h("h2", null, "Последняя проверка"), s.at > 0 && h("div", { class: `small seen ${Date.now() - s.at > day ? "warn" : "dim"}` }, `Проверено ${ago(s.at)}`), facts(s),
       s.checks.filter((c) => c.retry || c.unread).map((c) => h("div", { key: c.name, class: "warn small" }, c.retry ? `${c.name}: DNS ответил не на все. Не прочитано: ${c.retry.unread}, взято из ответа ${ago(c.retry.since)}` : `${c.name}: DNS не ответил про ${c.unread}`))) : null,
