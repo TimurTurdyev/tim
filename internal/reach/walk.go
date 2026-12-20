@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -324,7 +326,9 @@ func (w *walk) request(conn *tls.Conn) {
 	}}
 	defer t.CloseIdleConnections()
 	var first time.Time
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() { first = time.Now() }})
+	var sent atomic.Int64 // пишут и читают соединение разные горутины
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() { first = time.Now() },
+		WroteRequest: func(httptrace.WroteRequestInfo) { sent.CompareAndSwap(0, time.Now().UnixNano()) }})
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+w.r.Host+"/", nil)
 	var resp *http.Response
@@ -340,9 +344,32 @@ func (w *walk) request(conn *tls.Conn) {
 		w.stop(HTTP, time.Since(start), err, text, "Соединение и TLS в порядке, дело в самом сайте или его сервере", total, brief, "")
 		return
 	}
-	_ = resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	took := first.Sub(start)
+	w.r.First = took
+	if at := sent.Load(); at > 0 {
+		w.r.First = max(0, min(took, first.Sub(time.Unix(0, at))))
+	}
 	w.answer(resp, took)
+	if w.o.Page > 0 {
+		stop := time.AfterFunc(pageLimit, cancel)
+		defer stop.Stop()
+		w.r.Page = readPage(resp, w.o.Page)
+	}
+}
+
+// readPage: тело длиннее limit или оборванное остается с пометкой, что это только начало.
+func readPage(resp *http.Response, limit int64) *Page {
+	p := &Page{Type: resp.Header.Get("Content-Type"), Robots: resp.Header.Values("X-Robots-Tag")}
+	kind, _, _ := mime.ParseMediaType(p.Type)
+	p.HTML = resp.StatusCode/100 == 2 && resp.Header.Get("Content-Encoding") == "" && (kind == "text/html" || kind == "application/xhtml+xml")
+	if !p.HTML {
+		return p
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	p.Cut = err != nil || int64(len(data)) > limit
+	p.Data = data[:min(int64(len(data)), limit)]
+	return p
 }
 
 func (w *walk) answer(resp *http.Response, took time.Duration) {

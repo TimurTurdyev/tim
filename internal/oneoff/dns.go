@@ -121,6 +121,7 @@ func values(r dnsq.Reply, host, kind string) (out []Value, via string) {
 			continue
 		}
 		v, ok := valueOf(rec, kind)
+		v.TTL = rec.Header.TTL
 		v.key = cmp.Or(v.key, v.Text)
 		if ok && !slices.ContainsFunc(out, func(o Value) bool { return o.key == v.key }) {
 			out = append(out, v)

@@ -71,7 +71,7 @@ func (l *Look) mailPart() Part {
 		p.Title, p.Note = "Не узнали", mx.Why
 	case mx.accepts():
 		p.Level, p.Title, p.Note = report.Info, strings.Join(mx.owners(), ", "), "Куда направлена почта. Доходят ли письма, не проверялось"
-		p.Lines = hosts(mx)
+		p.Lines = append(hosts(mx), l.guard())
 	case mx.State == Found:
 		p.Title, p.Note = "Почты нет", "Домен явно говорит, что писем не принимает"
 	default:

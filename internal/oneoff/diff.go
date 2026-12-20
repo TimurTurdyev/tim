@@ -2,6 +2,7 @@ package oneoff
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/TimurTurdyev/tim/report"
@@ -20,6 +21,7 @@ type Diff struct {
 	Unsure  []string  `json:"unsure,omitempty"`
 
 	was, now Verdict
+	before   []Fact // что клиенту сказали бы в прошлый раз
 }
 
 type Change struct {
@@ -35,7 +37,7 @@ func Compare(was, now Look) *Diff {
 	if was.Host != now.Host {
 		return nil
 	}
-	d := &Diff{Since: was.Ended, was: was.Verdict, now: now.Verdict}
+	d := &Diff{Since: was.Ended, was: was.Verdict, now: now.Verdict, before: was.facts()}
 	a, b := was.Verdict, now.Verdict
 	switch {
 	case !a.Sure || !b.Sure:
@@ -51,12 +53,16 @@ func Compare(was, now Look) *Diff {
 	case was.Cert == nil && now.Cert == nil:
 	case was.Cert == nil || now.Cert == nil:
 		d.unsure(certName, was.Cert == nil, now.Cert == nil)
-	case !was.Cert.Till.Equal(now.Cert.Till) || was.Cert.Issuer != now.Cert.Issuer:
+	case !was.Cert.Till.Equal(now.Cert.Till) || was.Cert.Issuer != now.Cert.Issuer || was.Cert.print != now.Cert.print:
 		x, y := was.Cert.words(day), now.Cert.words(day)
 		if x == y {
 			x, y = was.Cert.words(day+" 15:04:05"), now.Cert.words(day+" 15:04:05")
 		}
-		d.Changes = append(d.Changes, Change{Name: certName, Was: []string{x}, Now: []string{y}, Tone: report.Info})
+		c := Change{Name: certName, Was: []string{x}, Now: []string{y}, Tone: report.Info}
+		if x == y {
+			c.Note = "Срок и издатель те же, но сам сертификат другой"
+		}
+		d.Changes = append(d.Changes, c)
 	}
 	for _, k := range Kinds {
 		x, y := was.record(k), now.record(k)
@@ -74,7 +80,60 @@ func Compare(was, now Look) *Diff {
 		}
 		d.Changes = append(d.Changes, c)
 	}
+	x, y := &was.DMARC, &now.DMARC
+	if x.State == Unknown || y.State == Unknown {
+		d.unsure(policyKind, x.State == Unknown, y.State == Unknown)
+	} else if gone, come := without(x.Values, y.Values), without(y.Values, x.Values); len(gone)+len(come) > 0 {
+		d.Changes = append(d.Changes, Change{Name: policyKind, Was: gone, Now: come, Tone: report.Info})
+	}
+	d.page(was.Page, now.Page)
 	return d
+}
+
+// page: признаки главной, узнанные оба раза. Страницы, которой не было, с прежней не сравнить.
+func (d *Diff) page(was, now *Page) {
+	read := func(p *Page) bool { return p != nil && p.Why == "" }
+	switch {
+	case !read(was) && !read(now):
+		return
+	case !read(was) || !read(now):
+		when := "сейчас"
+		if !read(was) {
+			when = "в прошлый раз"
+		}
+		d.Unsure = append(d.Unsure, "SEO: страницу не прочитали "+when)
+		return
+	}
+	var part []string
+	a, b := was.marks(), now.marks()
+	for i, m := range a {
+		n := b[i]
+		switch {
+		case !m.mark.known() || !n.mark.known():
+			part = append(part, m.name)
+		case m.mark != n.mark:
+			c := Change{Name: m.name, Tone: report.Info}
+			if m.mark.State == Found {
+				c.Was = []string{m.mark.Text}
+			}
+			if n.mark.State == Found {
+				c.Now = []string{n.mark.Text}
+			}
+			if m.mark.Text == n.mark.Text {
+				c.Note = "Отличие дальше показанного начала"
+			}
+			if m.name == robotsName && was.Closed != now.Closed {
+				c.Tone = report.OK
+				if now.Closed {
+					c.Tone = report.Warn
+				}
+			}
+			d.Changes = append(d.Changes, c)
+		}
+	}
+	if len(part) > 0 {
+		d.Unsure = append(d.Unsure, "SEO: страница прочитана не вся, неизвестно про "+strings.Join(part, ", "))
+	}
 }
 
 func (d *Diff) unsure(name string, was, now bool) {

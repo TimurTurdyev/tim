@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Проверка сайта {{.Name}}</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; margin: 0; }
+body { font: 15px/22px -apple-system, system-ui, "Segoe UI", "Ubuntu", sans-serif; color: #1f2328; background: #fff; padding: 32px; max-width: 820px; margin: 0 auto; overflow-wrap: anywhere; }
+h1 { font-size: 24px; line-height: 30px; }
+h2 { font-size: 16px; margin: 24px 0 8px; }
+p + p { margin-top: 8px; }
+.date { color: #666a73; margin-top: 4px; }
+.said { margin-top: 20px; padding: 14px 18px; border-left: 4px solid #868a93; background: #f5f7f8; border-radius: 4px; font-size: 17px; line-height: 24px; }
+.said.ok { border-color: #0f7a42; } .said.warn { border-color: #b37700; } .said.bad { border-color: #c9302c; }
+ul { padding-left: 20px; } li + li { margin-top: 4px; }
+table { width: 100%; border-collapse: collapse; } th { text-align: left; color: #666a73; font-weight: 400; }
+td, th { padding: 7px 12px 7px 0; border-top: 1px solid #dfe1e5; vertical-align: top; } tr > :first-child { width: 38%; }
+td.ok { color: #0f7a42; } td.warn { color: #8f5e00; } td.bad { color: #c9302c; } td.was { color: #666a73; }
+footer { margin-top: 24px; color: #666a73; font-size: 13px; line-height: 19px; }
+@page { margin: 16mm; }
+@media print { body { padding: 0; max-width: none; font-size: 11pt; line-height: 15pt; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; } tr, li, .said { break-inside: avoid; } h2 { break-after: avoid; } }
+</style>
+</head>
+<body>
+<h1>Проверка сайта {{.Name}}</h1>
+<p class="date">{{.Date}}</p>
+<div class="said {{.Tone}}"><p>{{.Said}}</p>{{if .Todo}}<p><b>Что сделать.</b> {{.Todo}}</p>{{end}}</div>
+{{if .Also}}<h2>Еще стоит поправить</h2>
+<ul>{{range .Also}}<li>{{.}}</li>{{end}}</ul>
+{{end}}{{if .Since}}<h2>По сравнению с {{.Since}}</h2>
+<ul>{{range .Changes}}<li>{{.}}</li>{{end}}</ul>
+{{end}}<h2>Что проверено</h2>
+<table>
+<tr><th>Проверка</th>{{if .Since}}<th>Было, если изменилось</th>{{end}}<th>{{if .Since}}Сейчас{{else}}Итог{{end}}</th></tr>
+{{range .Facts}}<tr><td>{{.Name}}</td>{{if $.Since}}<td class="was">{{.Was}}</td>{{end}}<td class="{{.Tone}}">{{.Text}}</td></tr>
+{{end}}</table>
+<footer>Это разовая проверка из одной сети: главный адрес сайта, записи домена и начало главной страницы. Остальные страницы, работу почты и полную загрузку она не смотрит. Числа скорости - один замер, в другой сети они будут другими.</footer>
+</body>
+</html>

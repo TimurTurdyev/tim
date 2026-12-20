@@ -1,9 +1,10 @@
-// Package oneoff: разовая проверка одного имени - его записи DNS и ответ по HTTPS. Ничего не хранит и ни о чем, кроме
-// самого имени, не спрашивает.
+// Package oneoff: разовая проверка одного имени - его записи DNS, ответ по HTTPS и начало главной страницы. На диск
+// ничего не пишет и ни о чем, кроме самого имени и его политики DMARC, не спрашивает.
 package oneoff
 
 import (
 	"context"
+	"crypto/sha256"
 	"net/netip"
 	"slices"
 	"sync"
@@ -50,10 +51,14 @@ type Look struct {
 	Steps   []reach.Step `json:"steps"`
 	Cert    *Cert        `json:"cert,omitempty"`
 	Tunnel  bool         `json:"tunnel,omitempty"` // соединение ушло через VPN
+	DMARC   Record       `json:"dmarc"`            // TXT у _dmarc.<имя>; на вывод о сайте не влияет
+	Page    *Page        `json:"page,omitempty"`   // nil - до ответа сайта не дошло
+	Speed   []Timing     `json:"speed"`
 
 	Verdict Verdict   `json:"verdict"`
 	Notes   []Finding `json:"notes,omitempty"`
 	Parts   []Part    `json:"parts"`
+	Tabs    []Tab     `json:"tabs"` // то же по разделам, готовое к показу
 
 	web *reach.Result
 }
@@ -73,6 +78,7 @@ type Record struct {
 type Value struct {
 	Text string `json:"text"`
 	Note string `json:"note,omitempty"`
+	TTL  uint32 `json:"ttl,omitempty"` // сколько секунд ответ еще можно помнить; у нового вопроса может быть другим
 
 	addr netip.Addr
 	host string
@@ -87,6 +93,8 @@ type Cert struct {
 	Issuer string    `json:"issuer,omitempty"`
 	Names  []string  `json:"names,omitempty"`
 	Good   bool      `json:"good"`
+
+	print [sha256.Size]byte // сам сертификат: перевыпущенный бывает с тем же сроком
 }
 
 // Verdict: открывается ли сайт. Key - то же одним словом, по нему сравниваются две проверки; Sure - ответ получен, а не
@@ -138,17 +146,29 @@ func Show(host string) string {
 func Run(ctx context.Context, host string, news func(Look)) (Look, bool) {
 	limited, cancel := context.WithTimeout(ctx, allLimit)
 	defer cancel()
-	r := &run{news: news, look: Look{Host: host, Show: Show(host), Started: time.Now(), Steps: reach.Blank()}}
+	r := &run{news: news, look: Look{Host: host, Show: Show(host), Started: time.Now(), Steps: reach.Blank(), DMARC: Record{Type: policyKind, State: Asking}, Speed: blankSpeed()}}
 	for _, k := range Kinds {
 		r.look.Records = append(r.look.Records, Record{Type: k, State: Asking})
 	}
 	r.tell(func(*Look) {})
-	var wg sync.WaitGroup
+	var wg, side sync.WaitGroup
+	side.Go(func() {
+		rec, _ := ask(limited, "_dmarc."+host, "TXT")
+		rec.Type = policyKind
+		if rec.State == Absent {
+			rec.Why = "у этого имени своей записи нет"
+		}
+		r.tell(func(l *Look) { l.DMARC = rec })
+	})
+	defer side.Wait()
 	for i, k := range Kinds {
 		wg.Go(func() {
+			start := time.Now()
 			rec, reply := ask(limited, host, k)
+			took := time.Since(start)
 			r.tell(func(l *Look) {
 				l.Records[i] = rec
+				l.asked(k, rec.State, took)
 				if l.Zone == "" {
 					l.Zone = reply.Zone
 				}
@@ -158,6 +178,7 @@ func Run(ctx context.Context, host string, news func(Look)) (Look, bool) {
 	wg.Wait()
 	if list := r.look.public(); len(list) > 0 && limited.Err() == nil {
 		web := reach.Run(limited, host, reach.Options{
+			Page: pageBytes,
 			// Адреса спрошены один раз и уже проверены: другой ответ DNS не уведет соединение во внутреннюю сеть.
 			Lookup: func(context.Context, string) ([]netip.Addr, error) { return list, nil },
 			OnStep: func(s reach.Step) {
@@ -168,10 +189,13 @@ func Run(ctx context.Context, host string, news func(Look)) (Look, bool) {
 				})
 			},
 		})
-		r.look.web = web
-		r.look.Tunnel = web.Way != nil && web.Way.Tunnel
-		r.look.Cert = certOf(web)
+		r.tell(func(l *Look) {
+			l.web, l.Cert, l.Page = web, certOf(web), pageOf(host, web)
+			l.Tunnel = web.Way != nil && web.Way.Tunnel
+			l.timed(web)
+		})
 	}
+	side.Wait()
 	if ctx.Err() != nil {
 		return Look{}, false
 	}
@@ -184,9 +208,9 @@ func (r *run) tell(change func(*Look)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	change(&r.look)
-	r.look.Parts = r.look.parts()
+	r.look.Parts, r.look.Tabs = r.look.parts(), r.look.tabs()
 	now := r.look
-	now.Records, now.Steps = slices.Clone(now.Records), slices.Clone(now.Steps)
+	now.Records, now.Steps, now.Speed = slices.Clone(now.Records), slices.Clone(now.Steps), slices.Clone(now.Speed)
 	r.news(now)
 }
 
@@ -213,7 +237,7 @@ func certOf(web *reach.Result) *Cert {
 	if web.Leaf == nil {
 		return nil
 	}
-	c := &Cert{Till: web.Leaf.NotAfter, From: web.Leaf.NotBefore, Issuer: issuer(web.Leaf), Good: web.Stop != reach.TLS}
+	c := &Cert{Till: web.Leaf.NotAfter, From: web.Leaf.NotBefore, Issuer: issuer(web.Leaf), Good: web.Stop != reach.TLS, print: sha256.Sum256(web.Leaf.Raw)}
 	for _, n := range web.Leaf.DNSNames {
 		c.Names = append(c.Names, plain(n))
 	}

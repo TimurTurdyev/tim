@@ -32,6 +32,9 @@ const (
 	Skipped = "skip" // не проверено
 )
 
+// pageLimit: сколько ждать начало страницы, когда заголовки уже пришли.
+const pageLimit = 5 * time.Second
+
 // Order: шаги и их имена для человека.
 var (
 	Order = []string{DNS, Route, TCP, TLS, HTTP}
@@ -85,6 +88,18 @@ type Result struct {
 	// Err и Leaf нужны только сразу после проверки: чем оборвалось и какой сертификат показал сервер, даже непринятый.
 	Err  error             `json:"-"`
 	Leaf *x509.Certificate `json:"-"`
+	// First: от отправленного запроса до первого байта ответа. Page - начало тела, если его просили.
+	First time.Duration `json:"-"`
+	Page  *Page         `json:"-"`
+}
+
+// Page: начало страницы, уже распакованное. Cut - прочитано не все. Data пусто, если пришла не страница.
+type Page struct {
+	Type   string // Content-Type
+	Robots []string
+	HTML   bool
+	Cut    bool
+	Data   []byte
 }
 
 // Limits: сколько ждать каждый шаг.
@@ -100,6 +115,8 @@ type Options struct {
 	Rule func(peer netip.Addr) string
 	// Lookup: откуда взять адреса; nil - спросить систему. Соединение идет только с тем, что вернулось.
 	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
+	// Page: сколько байт страницы прочитать после ответа; 0 - тело не читается. На итог шагов чтение не влияет.
+	Page int64
 }
 
 // Blank: шаги, которых еще не было.

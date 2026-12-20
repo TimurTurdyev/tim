@@ -3,6 +3,8 @@
 package fakenet
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -17,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -50,6 +53,12 @@ type Site struct {
 	Location string   `json:"location,omitempty"`
 	Days     int      `json:"days,omitempty"` // сколько еще действует сертификат
 
+	// Тело ответа. BodyEnd - чем кончается его вторая половина: hang или cut.
+	Body    string            `json:"body,omitempty"`
+	BodyEnd string            `json:"body_end,omitempty"`
+	Heads   map[string]string `json:"heads,omitempty"`
+	Gzip    bool              `json:"gzip,omitempty"`
+
 	// Остальное видно только прямым вопросам DNS. MX - "10 mx.example.", CAA - "issue ca.example" или с флагами впереди, Deaf - какой вопрос
 	// чем кончается: hang, fail или gone.
 	CNAME string            `json:"cname,omitempty"`
@@ -59,6 +68,8 @@ type Site struct {
 	CAA   []string          `json:"caa,omitempty"`
 	Zone  string            `json:"zone,omitempty"`
 	Deaf  map[string]string `json:"deaf,omitempty"`
+	TTL   uint32            `json:"ttl,omitempty"`   // пусто - 60
+	DMARC []string          `json:"dmarc,omitempty"` // TXT у _dmarc.<имя>; пусто - такого имени нет
 }
 
 // Wait останавливает шаг stage сайта host, пока проверка этого хочет; nil - не останавливать.
@@ -223,9 +234,38 @@ func (f *fake) serve(host string, s Site, raw net.Conn) {
 		if s.Location != "" {
 			w.Header().Set("Location", s.Location)
 		}
-		w.WriteHeader(max(s.Status, http.StatusOK))
+		s.write(w, r)
 	})}
 	_ = server.Serve(l)
+}
+
+func (s Site) write(w http.ResponseWriter, r *http.Request) {
+	for k, v := range s.Heads {
+		w.Header().Set(k, v)
+	}
+	body := []byte(s.Body)
+	if s.Body != "" && w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	}
+	if s.Gzip && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		var b bytes.Buffer
+		z := gzip.NewWriter(&b)
+		_, _ = z.Write(body)
+		_ = z.Close()
+		body = b.Bytes()
+		w.Header().Set("Content-Encoding", "gzip")
+	}
+	w.WriteHeader(max(s.Status, http.StatusOK))
+	if s.BodyEnd == "" {
+		_, _ = w.Write(body)
+		return
+	}
+	_, _ = w.Write(body[:len(body)/2])
+	_ = http.NewResponseController(w).Flush()
+	if s.BodyEnd == Hang {
+		<-r.Context().Done()
+	}
+	panic(http.ErrAbortHandler)
 }
 
 func (f *fake) cert(host string, s Site) (tls.Certificate, error) {

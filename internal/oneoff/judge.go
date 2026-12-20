@@ -24,9 +24,14 @@ const day = "02.01.2006"
 
 func (l *Look) judge(now time.Time) {
 	l.settle()
+	for i, t := range l.Speed {
+		if t.State == Asking {
+			l.Speed[i].State = Skipped
+		}
+	}
 	l.Verdict = l.site(now)
 	l.Notes = l.notes(now)
-	l.Parts = l.parts()
+	l.Parts, l.Tabs = l.parts(), l.tabs()
 }
 
 // settle: "имени нет" верно, только если ни один ответ этому не противоречит. Иначе такой ответ - не знание, а вопрос.
@@ -227,7 +232,13 @@ func (l *Look) notes(now time.Time) []Finding {
 	if all, good := len(l.addrs()), len(l.public()); good > 0 && good < all {
 		add("Среди адресов сайта есть внутренний: у части посетителей сайт может не открываться", "Убрать внутренний адрес из DNS", "у части посетителей сайт может не открываться из-за лишнего адреса в настройках домена")
 	}
+	if l.Page != nil && l.Page.Closed {
+		add("Главная страница просит поисковики не показывать ее", "Если сайт должен быть в поиске, убрать noindex из robots в разметке или из заголовка X-Robots-Tag", "главная страница просит поисковики не показывать ее")
+	}
 	mx, txt := l.record("MX"), l.record("TXT")
+	if l.DMARC.State == Absent && mx.accepts() && inspect.Registrable(l.Host) == l.Host {
+		add("Политики DMARC нет: что делать с подделками писем от этого имени, получателям не сказано", "Добавить TXT у _dmarc."+l.Show+", начать можно с v=DMARC1; p=none", "не задано, что делать с поддельными письмами от имени домена")
+	}
 	if txt.State == Unknown || txt.Via != "" {
 		return out
 	}

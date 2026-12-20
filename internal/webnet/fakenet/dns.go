@@ -1,6 +1,7 @@
 package fakenet
 
 import (
+	"cmp"
 	"context"
 	"net/netip"
 	"strconv"
@@ -14,7 +15,7 @@ const typeCAA dnsmessage.Type = 257
 var kinds = map[dnsmessage.Type]string{dnsmessage.TypeA: "A", dnsmessage.TypeAAAA: "AAAA", dnsmessage.TypeCNAME: "CNAME", dnsmessage.TypeMX: "MX",
 	dnsmessage.TypeNS: "NS", dnsmessage.TypeTXT: "TXT", typeCAA: "CAA"}
 
-// answer: публичный DNS. Шаг называется ask-<запись>.
+// answer: публичный DNS. Шаг называется ask-<запись>, у _dmarc.<имя> - ask-DMARC при самом имени.
 func (f *fake) answer(ctx context.Context, query []byte) ([]byte, error) {
 	var p dnsmessage.Parser
 	h, err := p.Start(query)
@@ -26,10 +27,16 @@ func (f *fake) answer(ctx context.Context, query []byte) ([]byte, error) {
 		return nil, err
 	}
 	host, kind := strings.TrimSuffix(q.Name.String(), "."), kinds[q.Type]
+	s, ok := f.sites()[host]
+	if parent, is := strings.CutPrefix(host, "_dmarc."); is && !ok {
+		if s, ok = f.sites()[parent]; ok {
+			host, kind = parent, "DMARC"
+			s, ok = Site{TXT: s.DMARC, TTL: s.TTL, Deaf: s.Deaf}, len(s.DMARC) > 0
+		}
+	}
 	if err := f.wait(ctx, host, "ask-"+kind); err != nil {
 		return nil, err
 	}
-	s, ok := f.sites()[host]
 	code := dnsmessage.RCodeSuccess
 	switch {
 	case s.Deaf[kind] == Hang:
@@ -56,7 +63,7 @@ func (f *fake) answer(ctx context.Context, query []byte) ([]byte, error) {
 }
 
 func (s Site) records(b *dnsmessage.Builder, q dnsmessage.Question) {
-	head := dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 60}
+	head := dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: cmp.Or(s.TTL, 60)}
 	if s.CNAME != "" {
 		to := dnsmessage.MustNewName(s.CNAME + ".")
 		_ = b.CNAMEResource(head, dnsmessage.CNAMEResource{CNAME: to})

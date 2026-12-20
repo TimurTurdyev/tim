@@ -73,7 +73,7 @@ func (d *Diff) told() []string {
 		return []string{"По сравнению с " + since + " ничего не изменилось."}
 	}
 	out := []string{"По сравнению с " + since + ":"}
-	var records, addrs, cert bool
+	var records, addrs, cert, page bool
 	for _, c := range d.Changes {
 		switch c.Name {
 		case siteName:
@@ -86,6 +86,10 @@ func (d *Diff) told() []string {
 			cert = true
 		case "A", "AAAA":
 			addrs = true
+		case "Заголовок страницы", "Описание", "Canonical", robotsName, "H1":
+			page = true
+		case policyKind:
+			out = append(out, "- политика для поддельных писем стала другой.")
 		default:
 			records = true
 		}
@@ -98,6 +102,9 @@ func (d *Diff) told() []string {
 		out = append(out, "- ответ DNS об этом имени стал другим.")
 	case addrs:
 		out = append(out, "- DNS назвал другой адрес сайта. У сетей доставки такое бывает и без правок.")
+	}
+	if page {
+		out = append(out, "- сведения главной страницы для поиска стали другими.")
 	}
 	if len(d.Unsure) > 0 {
 		out = append(out, "Сравнить удалось не все: часть ответов не пришла.")
