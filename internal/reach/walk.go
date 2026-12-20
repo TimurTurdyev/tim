@@ -87,6 +87,7 @@ func (w *walk) done(id string, took time.Duration, l report.Level, text, note st
 
 // stop: дальше этого шага проверка не пошла.
 func (w *walk) stop(id string, took time.Duration, err error, text, note, total, brief, fix string) {
+	w.r.Err = err
 	if w.ctx.Err() != nil {
 		w.r.Canceled, w.r.Stop, w.r.Text = true, id, "Проверка остановлена"
 		w.tell(id, func(s *Step) { s.State, s.Text = Skipped, "Остановлено, ответа не ждали" })
@@ -116,7 +117,7 @@ func (w *walk) lookup() []netip.Addr {
 	ctx, cancel := context.WithTimeout(w.ctx, w.o.Limits.DNS)
 	defer cancel()
 	start := time.Now()
-	found, err := webnet.Lookup(ctx, w.r.Host)
+	found, err := w.o.Lookup(ctx, w.r.Host)
 	took := time.Since(start)
 	var de *net.DNSError
 	switch {
@@ -284,7 +285,7 @@ func (w *walk) shake(raw net.Conn) *tls.Conn {
 		return nil
 	}
 	st := conn.ConnectionState()
-	w.r.CertTill = st.PeerCertificates[0].NotAfter
+	w.r.Leaf, w.r.CertTill = st.PeerCertificates[0], st.PeerCertificates[0].NotAfter
 	days := ui.DaysUntil(w.r.CertTill, time.Now())
 	w.done(TLS, took, report.OK, "Сертификат принят за "+ms(took), fmt.Sprintf("%s, действует еще %d дн", tls.VersionName(st.Version), days))
 	return conn
@@ -297,7 +298,7 @@ func (w *walk) tlsTrouble(err error) (text, total, brief string) {
 	case inspect.TimedOut(err):
 		return "Сертификат не получен за " + ui.Short(w.o.Limits.TLS), "Таймаут TLS", "таймаут TLS"
 	case errors.As(err, &bad) && len(bad.UnverifiedCertificates) > 0:
-		w.r.CertTill = bad.UnverifiedCertificates[0].NotAfter
+		w.r.Leaf, w.r.CertTill = bad.UnverifiedCertificates[0], bad.UnverifiedCertificates[0].NotAfter
 		if errors.As(err, &inv) && inv.Reason == x509.Expired {
 			return "Сертификат просрочен: действовал до " + w.r.CertTill.Local().Format("2006-01-02"), "Сертификат просрочен", "сертификат"
 		}

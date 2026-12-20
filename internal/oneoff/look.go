@@ -1,0 +1,221 @@
+// Package oneoff: разовая проверка одного имени - его записи DNS и ответ по HTTPS. Ничего не хранит и ни о чем, кроме
+// самого имени, не спрашивает.
+package oneoff
+
+import (
+	"context"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+	"golang.org/x/net/idna"
+
+	"github.com/TimurTurdyev/tim/internal/dnsq"
+	"github.com/TimurTurdyev/tim/internal/reach"
+	"github.com/TimurTurdyev/tim/report"
+)
+
+// Состояния записи.
+const (
+	Asking  = "ask"
+	Found   = "ok"
+	Absent  = "none" // DNS ответил, что записи нет
+	Unknown = "fail" // ответа не было
+)
+
+const (
+	dnsLimit = 5 * time.Second
+	allLimit = 35 * time.Second
+)
+
+// Kinds: о чем спрашиваем DNS, по порядку на экране.
+var Kinds = []string{"A", "AAAA", "CNAME", "MX", "NS", "TXT", "CAA"}
+
+var questions = map[string]dnsmessage.Type{"A": dnsmessage.TypeA, "AAAA": dnsmessage.TypeAAAA, "CNAME": dnsmessage.TypeCNAME, "MX": dnsmessage.TypeMX,
+	"NS": dnsmessage.TypeNS, "TXT": dnsmessage.TypeTXT, "CAA": dnsq.TypeCAA}
+
+// Look: все, что известно об имени. Пока Ended пустой, проверка идет.
+type Look struct {
+	Host    string    `json:"host"`
+	Show    string    `json:"show"` // как имя пишут люди: для кириллицы отличается от Host
+	Started time.Time `json:"started"`
+	Ended   time.Time `json:"ended,omitzero"`
+
+	Records []Record     `json:"records"`
+	Missing bool         `json:"missing,omitempty"` // такого имени в DNS нет
+	Split   bool         `json:"split,omitempty"`   // на один вопрос DNS сказал, что имени нет, а на другой - что есть
+	Zone    string       `json:"zone,omitempty"`    // зона, в которой живет имя
+	Steps   []reach.Step `json:"steps"`
+	Cert    *Cert        `json:"cert,omitempty"`
+	Tunnel  bool         `json:"tunnel,omitempty"` // соединение ушло через VPN
+
+	Verdict Verdict   `json:"verdict"`
+	Notes   []Finding `json:"notes,omitempty"`
+	Parts   []Part    `json:"parts"`
+
+	web *reach.Result
+}
+
+// Record: ответ DNS на вопрос об одном виде записей.
+type Record struct {
+	Type   string  `json:"type"`
+	State  string  `json:"state"`
+	Values []Value `json:"values,omitempty"`
+	Why    string  `json:"why,omitempty"` // почему нет ответа или что значит его отсутствие
+	Via    string  `json:"via,omitempty"` // имя, которому записи принадлежат на деле, если это CNAME
+
+	refused bool // DNS ответил ошибкой, а не промолчал
+	missing bool // DNS сказал, что нет самого имени, а не только записи
+}
+
+type Value struct {
+	Text string `json:"text"`
+	Note string `json:"note,omitempty"`
+
+	addr netip.Addr
+	host string
+	pref uint16
+	key  string // запись целиком, как ответил DNS: по нему видно, та ли она же
+}
+
+// Cert: сертификат, который показал сервер, даже если он не принят.
+type Cert struct {
+	Till   time.Time `json:"till"`
+	From   time.Time `json:"from"`
+	Issuer string    `json:"issuer,omitempty"`
+	Names  []string  `json:"names,omitempty"`
+	Good   bool      `json:"good"`
+}
+
+// Verdict: открывается ли сайт. Key - то же одним словом, по нему сравниваются две проверки; Sure - ответ получен, а не
+// оборвался по дороге.
+type Verdict struct {
+	Level report.Level `json:"level"`
+	Text  string       `json:"text"`
+	Why   string       `json:"why,omitempty"`
+	Fix   string       `json:"fix,omitempty"`
+	Go    string       `json:"go,omitempty"` // имя, которое стоит проверить следом
+	Key   string       `json:"key"`
+	Sure  bool         `json:"sure"`
+}
+
+type Finding struct {
+	Level report.Level `json:"level"`
+	Text  string       `json:"text"`
+	Fix   string       `json:"fix,omitempty"`
+
+	told string // то же для клиента
+}
+
+// Part: кто обслуживает имя - сайт, почту или DNS.
+type Part struct {
+	ID    string       `json:"id"`
+	Level report.Level `json:"level"`
+	Title string       `json:"title"`
+	Lines []string     `json:"lines,omitempty"`
+	Note  string       `json:"note,omitempty"`
+}
+
+// run: проверка, которая идет. Записи приходят из разных горутин.
+type run struct {
+	mu   sync.Mutex
+	look Look
+	news func(Look)
+}
+
+// Show: имя для чтения.
+func Show(host string) string {
+	if s, err := idna.Display.ToUnicode(host); err == nil {
+		return s
+	}
+	return host
+}
+
+// Run спрашивает DNS про host и открывает https://host/. news зовется после каждого ответа. false - остановили раньше,
+// чем все кончилось, и показывать такой итог нельзя.
+func Run(ctx context.Context, host string, news func(Look)) (Look, bool) {
+	limited, cancel := context.WithTimeout(ctx, allLimit)
+	defer cancel()
+	r := &run{news: news, look: Look{Host: host, Show: Show(host), Started: time.Now(), Steps: reach.Blank()}}
+	for _, k := range Kinds {
+		r.look.Records = append(r.look.Records, Record{Type: k, State: Asking})
+	}
+	r.tell(func(*Look) {})
+	var wg sync.WaitGroup
+	for i, k := range Kinds {
+		wg.Go(func() {
+			rec, reply := ask(limited, host, k)
+			r.tell(func(l *Look) {
+				l.Records[i] = rec
+				if l.Zone == "" {
+					l.Zone = reply.Zone
+				}
+			})
+		})
+	}
+	wg.Wait()
+	if list := r.look.public(); len(list) > 0 && limited.Err() == nil {
+		web := reach.Run(limited, host, reach.Options{
+			// Адреса спрошены один раз и уже проверены: другой ответ DNS не уведет соединение во внутреннюю сеть.
+			Lookup: func(context.Context, string) ([]netip.Addr, error) { return list, nil },
+			OnStep: func(s reach.Step) {
+				r.tell(func(l *Look) {
+					if j := slices.IndexFunc(l.Steps, func(o reach.Step) bool { return o.ID == s.ID }); j >= 0 {
+						l.Steps[j] = s
+					}
+				})
+			},
+		})
+		r.look.web = web
+		r.look.Tunnel = web.Way != nil && web.Way.Tunnel
+		r.look.Cert = certOf(web)
+	}
+	if ctx.Err() != nil {
+		return Look{}, false
+	}
+	r.look.Ended = time.Now()
+	r.look.judge(r.look.Ended)
+	return r.look, true
+}
+
+func (r *run) tell(change func(*Look)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	change(&r.look)
+	r.look.Parts = r.look.parts()
+	now := r.look
+	now.Records, now.Steps = slices.Clone(now.Records), slices.Clone(now.Steps)
+	r.news(now)
+}
+
+func (l *Look) record(kind string) *Record {
+	return &l.Records[slices.Index(Kinds, kind)]
+}
+
+// addrs: все адреса имени по порядку ответа.
+func (l *Look) addrs() []netip.Addr {
+	var out []netip.Addr
+	for _, k := range []string{"A", "AAAA"} {
+		for _, v := range l.record(k).Values {
+			out = append(out, v.addr)
+		}
+	}
+	return out
+}
+
+func (l *Look) public() []netip.Addr {
+	return slices.DeleteFunc(l.addrs(), func(a netip.Addr) bool { return !Public(a) })
+}
+
+func certOf(web *reach.Result) *Cert {
+	if web.Leaf == nil {
+		return nil
+	}
+	c := &Cert{Till: web.Leaf.NotAfter, From: web.Leaf.NotBefore, Issuer: issuer(web.Leaf), Good: web.Stop != reach.TLS}
+	for _, n := range web.Leaf.DNSNames {
+		c.Names = append(c.Names, plain(n))
+	}
+	return c
+}

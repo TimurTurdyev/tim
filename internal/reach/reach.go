@@ -4,10 +4,12 @@ package reach
 
 import (
 	"context"
+	"crypto/x509"
 	"net/netip"
 	"slices"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/webnet"
 	"github.com/TimurTurdyev/tim/report"
 )
 
@@ -79,6 +81,10 @@ type Result struct {
 	Status   int          `json:"status,omitempty"`
 	Redirect string       `json:"redirect,omitempty"` // куда отправил ответ, без пути и параметров
 	Proxy    bool         `json:"proxy,omitempty"`    // для адреса задан прокси, запроса не было
+
+	// Err и Leaf нужны только сразу после проверки: чем оборвалось и какой сертификат показал сервер, даже непринятый.
+	Err  error             `json:"-"`
+	Leaf *x509.Certificate `json:"-"`
 }
 
 // Limits: сколько ждать каждый шаг.
@@ -92,6 +98,8 @@ type Options struct {
 	Way func(local, peer netip.Addr) Way
 	// Rule: настроенный обход VPN для этого имени и адреса, словами; nil - не смотреть.
 	Rule func(peer netip.Addr) string
+	// Lookup: откуда взять адреса; nil - спросить систему. Соединение идет только с тем, что вернулось.
+	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // Blank: шаги, которых еще не было.
@@ -125,6 +133,9 @@ func Run(ctx context.Context, host string, o Options) *Result {
 	}
 	if o.Way == nil {
 		o.Way = SystemWay
+	}
+	if o.Lookup == nil {
+		o.Lookup = webnet.Lookup
 	}
 	w := &walk{ctx: ctx, o: o, r: &Result{Host: host, Started: time.Now(), Steps: Blank()}}
 	w.all()
