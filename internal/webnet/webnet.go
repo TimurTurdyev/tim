@@ -35,6 +35,8 @@ type Net struct {
 	Dial   func(ctx context.Context, network, address string) (net.Conn, error)
 	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	Roots  *x509.CertPool
+	// DNS: подставной ответ на вопрос в том виде, в каком он идет по сети.
+	DNS func(ctx context.Context, query []byte) ([]byte, error)
 }
 
 // state: сеть и её транспорты - общие, чтобы соединения переиспользовались, а не копились.
@@ -67,6 +69,9 @@ func Lookup(ctx context.Context, host string) ([]netip.Addr, error) {
 	}
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
+
+// FakeDNS: подставной резолвер проверок; nil - настоящий.
+func FakeDNS() func(ctx context.Context, query []byte) ([]byte, error) { return get().net.DNS }
 
 // TLS: настройки рукопожатия с именем host. insecure - не проверять сертификат.
 func TLS(host string, insecure bool) *tls.Config {

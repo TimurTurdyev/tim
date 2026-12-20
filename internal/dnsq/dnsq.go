@@ -12,7 +12,8 @@ import (
 // Resolvers: проверяют DNSSEC сами и ставят бит AD. Системный резолвер, особенно за VPN, может этого не делать.
 var Resolvers = []string{"1.1.1.1:53", "8.8.8.8:53"}
 
-const typeCAA dnsmessage.Type = 257
+// TypeCAA: в dnsmessage такого вопроса нет.
+const TypeCAA dnsmessage.Type = 257
 
 // Answer: ответ на запрос - записи и проверена ли подпись.
 type Answer struct {
@@ -53,6 +54,11 @@ func build(name string, t dnsmessage.Type) ([]byte, error) {
 
 // compose: signed добавляет EDNS с битом DO - без него резолвер не скажет, проверена ли подпись.
 func compose(name string, t dnsmessage.Type, recurse, signed bool) ([]byte, error) {
+	return wrap(name, t, recurse, signed, signed)
+}
+
+// wrap: wide разрешает ответ длиннее 512 байт, signed просит еще и подписи.
+func wrap(name string, t dnsmessage.Type, recurse, wide, signed bool) ([]byte, error) {
 	n, err := dnsmessage.NewName(strings.TrimSuffix(name, ".") + ".")
 	if err != nil {
 		return nil, err
@@ -65,14 +71,14 @@ func compose(name string, t dnsmessage.Type, recurse, signed bool) ([]byte, erro
 	if err := b.Question(dnsmessage.Question{Name: n, Type: t, Class: dnsmessage.ClassINET}); err != nil {
 		return nil, err
 	}
-	if !signed {
+	if !wide {
 		return b.Finish()
 	}
 	if err := b.StartAdditionals(); err != nil {
 		return nil, err
 	}
 	var opt dnsmessage.ResourceHeader
-	if err := opt.SetEDNS0(1232, dnsmessage.RCodeSuccess, true); err != nil {
+	if err := opt.SetEDNS0(1232, dnsmessage.RCodeSuccess, signed); err != nil {
 		return nil, err
 	}
 	if err := b.OPTResource(opt, dnsmessage.OPTResource{}); err != nil {
@@ -111,14 +117,14 @@ func ParseCAA(data []byte) (tag, value string, ok bool) {
 
 // CAA: записи вида "issue letsencrypt.org"; пусто - любой центр может выпустить сертификат.
 func CAA(name string) ([]string, error) {
-	a, err := Query(name, typeCAA)
+	a, err := Query(name, TypeCAA)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, r := range a.Records {
 		u, ok := r.Body.(*dnsmessage.UnknownResource)
-		if !ok || r.Header.Type != typeCAA {
+		if !ok || r.Header.Type != TypeCAA {
 			continue
 		}
 		if tag, val, ok := ParseCAA(u.Data); ok {

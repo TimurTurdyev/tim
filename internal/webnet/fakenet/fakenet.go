@@ -32,6 +32,7 @@ const (
 	Expired = "expired"
 	Alien   = "alien" // сертификат на другое имя
 	Fail    = "fail"
+	Gone    = "gone" // DNS: такого имени нет
 )
 
 // local: адрес, с которого будто бы ушло соединение.
@@ -48,6 +49,16 @@ type Site struct {
 	Status   int      `json:"status,omitempty"`
 	Location string   `json:"location,omitempty"`
 	Days     int      `json:"days,omitempty"` // сколько еще действует сертификат
+
+	// Остальное видно только прямым вопросам DNS. MX - "10 mx.example.", CAA - "issue ca.example" или с флагами впереди, Deaf - какой вопрос
+	// чем кончается: hang, fail или gone.
+	CNAME string            `json:"cname,omitempty"`
+	MX    []string          `json:"mx,omitempty"`
+	NS    []string          `json:"ns,omitempty"`
+	TXT   []string          `json:"txt,omitempty"`
+	CAA   []string          `json:"caa,omitempty"`
+	Zone  string            `json:"zone,omitempty"`
+	Deaf  map[string]string `json:"deaf,omitempty"`
 }
 
 // Wait останавливает шаг stage сайта host, пока проверка этого хочет; nil - не останавливать.
@@ -94,7 +105,7 @@ func New(sites func() map[string]Site, wait Wait) (webnet.Net, error) {
 	f := &fake{sites: sites, wait: wait, ca: ca, key: key}
 	roots := x509.NewCertPool()
 	roots.AddCert(ca)
-	return webnet.Net{Dial: f.dial, Lookup: f.lookup, Roots: roots}, nil
+	return webnet.Net{Dial: f.dial, Lookup: f.lookup, Roots: roots, DNS: f.answer}, nil
 }
 
 func (f *fake) lookup(ctx context.Context, host string) ([]netip.Addr, error) {
