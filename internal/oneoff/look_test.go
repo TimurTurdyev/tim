@@ -70,6 +70,8 @@ func TestVerdict(t *testing.T) {
 		{"на http", &fakenet.Site{Addrs: addrs, Status: 301, Location: "http://" + host + "/"}, "plain " + host, report.Warn, true},
 		{"на внутренний", &fakenet.Site{Addrs: addrs, Status: 302, Location: "https://192.168.1.5/admin?key=x"}, "home 192.168.1.5", report.Bad, true},
 		{"на другой порт", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://" + host + ":8443/"}, "moved https " + host + ":8443", report.OK, true},
+		{"на внешний IPv6 с портом", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://[2001:db8::1]:8443/"}, "moved https [2001:db8::1]:8443", report.OK, true},
+		{"на внешний IPv6", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://[2001:db8::1:8443]/"}, "moved https 2001:db8::1:8443", report.OK, true},
 		{"на обычный порт", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://" + host + ":443/a"}, "moved https " + host, report.OK, true},
 		{"внутренний адрес, AAAA не ответил", &fakenet.Site{Addrs: []string{"10.0.0.8"}, Deaf: map[string]string{"AAAA": "fail"}}, "unknown", report.Warn, false},
 		{"на www", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://www." + host + "/?key=x"}, "moved https www." + host, report.OK, true},

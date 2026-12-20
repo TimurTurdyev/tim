@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -188,12 +189,12 @@ func (l *Look) moved(to string, v *Verdict) {
 	host := strings.ToLower(plain(u.Hostname()))
 	where, shown := host, Show(host)
 	if p := u.Port(); p != "" && (u.Scheme != "https" || p != "443") && (u.Scheme != "http" || p != "80") {
-		where, shown = where+":"+p, shown+":"+p
+		where, shown = net.JoinHostPort(host, p), net.JoinHostPort(shown, p)
 	}
 	v.Key = "moved " + u.Scheme + " " + where
 	a, notAddr := netip.ParseAddr(host)
 	switch {
-	case notAddr == nil && !Public(a) || !strings.Contains(host, "."):
+	case notAddr == nil && !Public(a) || notAddr != nil && !strings.Contains(host, "."):
 		v.Key = "home " + where
 		v.Level, v.Text, v.Why = report.Bad, "Сайт отправляет на внутренний адрес "+shown, "Из интернета такой адрес недоступен"
 		v.Fix = "Указать в настройках сайта его настоящее имя"
