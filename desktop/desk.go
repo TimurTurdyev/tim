@@ -138,10 +138,6 @@ func (a *desk) call(fn string, args ...string) {
 	a.win.ExecJS("window.tim?." + fn + "(..." + string(b) + ")")
 }
 
-func (a *desk) clipboard() (string, bool) { return a.app.Clipboard.Text() }
-
-func (a *desk) setClipboard(text string) { a.app.Clipboard.SetText(text) }
-
 func (a *desk) askPlace(name string) (string, error) {
 	return a.app.Dialog.SaveFile().SetFilename(name).CanCreateDirectories(true).AttachToWindow(a.asking()).PromptForSingleSelection()
 }

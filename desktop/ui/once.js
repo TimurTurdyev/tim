@@ -71,6 +71,7 @@ async function start() {
   name = sent;
   trimmed = false;
   wide.clear();
+  root?.querySelector(".o-body")?.scrollTo(0, 0);
   const going = order("start", { name: sent });
   mine = turn;
   host.redraw();

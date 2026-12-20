@@ -122,7 +122,7 @@ func (a *desk) runLine(line string, sure bool) {
 		a.call("open", "disk")
 		return
 	case how == runTerminal:
-		a.app.Clipboard.SetText("tim " + line)
+		a.tools.copy("tim " + line)
 		a.say("Этой команде нужен терминал, она скопирована: tim " + line)
 		return
 	case how == runManual:

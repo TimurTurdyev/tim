@@ -326,7 +326,7 @@ function commandHits() {
   const run = (line, note) => ({ ...base, title: line, icon: views.lineIcon(line), note, does: `выполнить tim ${line}`, run: line });
   /** @param {{ name: string, arg?: string, hint: string }} c @returns {Hit} */
   const type = (c) => ({ ...base, title: `${c.name} ${c.arg}`, icon: views.lineIcon(c.name), note: c.hint, does: "вписать команду", type: `${c.name} ` });
-  if (/^[^\s/]+\.[a-z\u0430-\u044f]{2,}$/i.test(query)) return [/** @type {Hit} */ ({ icon: "check", title: `Разовая проверка ${query}`, note: "без списка", kind: "Разобрать", does: "открыть и вписать имя, в сеть не ходит", go: ["once", query] }), ...["domain", "mail", "audit", "cert"].map((c) => run(c === "domain" ? `${c} ${query} --fast` : `${c} ${query}`, "разбор"))];
+  if (/^[^\s/]+\.[a-z\u0430-\u044f]{2,}$/i.test(query)) return [...["domain", "mail", "audit", "cert"].map((c) => run(c === "domain" ? `${c} ${query} --fast` : `${c} ${query}`, "разбор")), /** @type {Hit} */ ({ icon: "check", title: `Разовая проверка ${query}`, note: "без списка", kind: "Разобрать", does: "открыть и вписать имя, в сеть не ходит", go: ["once", query] })];
   const exact = list.find((c) => c.name === name);
   if (exact) return [rest.length || !exact.arg ? { ...run([name, ...rest].join(" "), exact.hint), typed: true } : type(exact)];
   if (rest.length || name.length < 2) return [];

@@ -52,7 +52,11 @@ func Compare(was, now Look) *Diff {
 	case was.Cert == nil || now.Cert == nil:
 		d.unsure(certName, was.Cert == nil, now.Cert == nil)
 	case !was.Cert.Till.Equal(now.Cert.Till) || was.Cert.Issuer != now.Cert.Issuer:
-		d.Changes = append(d.Changes, Change{Name: certName, Was: []string{was.Cert.words()}, Now: []string{now.Cert.words()}, Tone: report.Info})
+		x, y := was.Cert.words(day), now.Cert.words(day)
+		if x == y {
+			x, y = was.Cert.words(day+" 15:04:05"), now.Cert.words(day+" 15:04:05")
+		}
+		d.Changes = append(d.Changes, Change{Name: certName, Was: []string{x}, Now: []string{y}, Tone: report.Info})
 	}
 	for _, k := range Kinds {
 		x, y := was.record(k), now.record(k)
@@ -83,8 +87,8 @@ func (d *Diff) unsure(name string, was, now bool) {
 	d.Unsure = append(d.Unsure, name+": ответа не было "+when)
 }
 
-func (c *Cert) words() string {
-	text := "до " + c.Till.Local().Format(day)
+func (c *Cert) words(layout string) string {
+	text := "до " + c.Till.Local().Format(layout)
 	if c.Issuer != "" {
 		text += ", " + c.Issuer
 	}

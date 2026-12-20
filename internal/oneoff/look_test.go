@@ -146,6 +146,19 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+func TestCompareCertSameDay(t *testing.T) {
+	till := time.Date(2027, 2, 22, 9, 0, 0, 0, time.Local)
+	was := look(t, &fakenet.Site{Addrs: []string{"192.0.2.17"}})
+	now := was
+	was.Cert, now.Cert = &Cert{Till: till, Issuer: "Fake CA"}, &Cert{Till: till.Add(40 * time.Second), Issuer: "Fake CA"}
+	for _, c := range Compare(was, now).Changes {
+		if c.Name == certName && c.Was[0] != c.Now[0] {
+			return
+		}
+	}
+	t.Error("новый сертификат с тем же днем не отличить от прежнего")
+}
+
 func TestLetterKeepsSecrets(t *testing.T) {
 	was := look(t, &fakenet.Site{Addrs: []string{"192.0.2.17", "10.0.0.8"}, TLS: "expired", TXT: []string{"site-verification=SECRET"}, NS: []string{"ns1.names.invalid."}})
 	now := look(t, &fakenet.Site{Addrs: []string{"192.0.2.18"}, MX: []string{"10 mx.post.invalid."}, Status: 302, Location: "https://TOKEN.invalid/SECRET", TXT: []string{"v=spf1 a", "v=spf1 b SECRET"}})
@@ -155,7 +168,7 @@ func TestLetterKeepsSecrets(t *testing.T) {
 			t.Errorf("%q в тексте клиенту:\n%s", no, text)
 		}
 	}
-	for _, yes := range []string{host, "просрочен", "стало:", "письма"} {
+	for _, yes := range []string{host, "просрочен", "было: Сертификат", "письма"} {
 		if !strings.Contains(text, yes) {
 			t.Errorf("нет %q:\n%s", yes, text)
 		}

@@ -29,5 +29,6 @@ func (a *desk) newQuickKey() *quickKey {
 }
 
 func (a *desk) newTools() *desktopTools {
-	return &desktopTools{copy: a.setClipboard, paste: a.clipboard, ask: a.askPlace}
+	return &desktopTools{copy: func(text string) { a.app.Clipboard.SetText(text) },
+		paste: func() (string, bool) { return a.app.Clipboard.Text() }, ask: a.askPlace}
 }

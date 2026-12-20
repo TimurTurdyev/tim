@@ -77,7 +77,11 @@ func (d *Diff) told() []string {
 	for _, c := range d.Changes {
 		switch c.Name {
 		case siteName:
-			out = append(out, "- было: "+d.was.told()+".", "- стало: "+d.now.told()+".")
+			if was := d.was.told(); was != d.now.told() {
+				out = append(out, "- было: "+was+".")
+			} else {
+				out = append(out, "- ответ сервера стал другим, но вывод тот же.")
+			}
 		case certName:
 			cert = true
 		case "A", "AAAA":
