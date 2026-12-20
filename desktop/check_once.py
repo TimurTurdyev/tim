@@ -3,7 +3,7 @@ import json, time
 
 
 def run(c, home):
-    js, view, ok, wait, click, key, shot = c.js, c.view, c.ok, c.wait, c.click, c.key, c.shot
+    js, view, ok, wait, click, key = c.js, c.view, c.ok, c.wait, c.click, c.key
     config, net, log = home / ".config/tim/config.toml", home / "net.json", home / "net-log"
     token = "site-verification=" + "Zx9" * 120
     good = {"addrs": ["192.0.2.17", "2001:db8::17"], "zone": "client.invalid", "mx": ["10 mx1.post.invalid.", "20 mx2.post.invalid."], "ns": ["ns1.names.invalid.", "ns2.names.invalid."],
@@ -11,6 +11,10 @@ def run(c, home):
 
     def network(**change):
         net.write_text(json.dumps({"client.invalid": good | change, "other.invalid": {"addrs": ["192.0.2.30"], "status": 503, "zone": "other.invalid"}}))
+
+    def shot(name, light=False):
+        js("($('#toast').classList.remove('on'), 1)")
+        c.shot(name, light=light)
 
     def size(width, height):
         c.tool("window_control", action="set_size", width=width, height=height)
@@ -35,7 +39,7 @@ def run(c, home):
     config.write_text("sites = []\n")
     js("window.tim.go('sites')")
     ok("вход виден при пустом списке", wait("!!$('.empty [data-go=once]') && !!$('header [data-go=once]')"), js("text('#app')"))
-    ok("шапка сайтов не вылезает", js("[...document.querySelectorAll('header > *')].every(b => b.getBoundingClientRect().right <= innerWidth) && $('header [data-go=once]').innerText.trim() === 'Разовая проверка'"))
+    ok("шапка сайтов не вылезает", js("[...document.querySelectorAll('header > *')].every(b => b.getBoundingClientRect().right <= innerWidth) && $('header [data-go=once]').innerText.trim() === 'Разовая проверка' && text('.empty [data-go=once]') === 'Разовая проверка'"))
     shot("once-entry")
     click(".empty [data-go=once]")
     ok("экран открыт, курсор в поле", wait("document.activeElement?.id === 'once-name'"))
@@ -132,6 +136,16 @@ def run(c, home):
     # Из карточки: имя подставлено, проверка не начата, выбор и фильтр списка целы.
     config.write_text('sites = ["aaa.invalid", "client.invalid"]\n')
     wait("!!$('[data-row=\"client.invalid\"]')", 10)
+    whole = "(e => e.clientWidth > 0 && e.scrollWidth <= e.clientWidth && e.innerText.startsWith('ОК '))($('header > span.grow')) && [...document.querySelectorAll('header > *')].every(b => b.getBoundingClientRect().right <= $('main').getBoundingClientRect().right)"
+    for width in (980, 1060, 1210, 1440):
+        size(width, 560)
+        js("window.tim.go('sites')")
+        ok(f"шапка со списком цела: {width}", js(whole), js("$('header').innerText"))
+        shot(f"once-head-{width}")
+        js("(window.tim.go('now'), window.tim.open('sites'), 1)")
+        ok(f"и со ссылкой назад: {width}", js("!!$('header .back')") and js(whole), js("$('header').innerText"))
+        shot(f"once-back-{width}")
+    size(980, 560)
     click("[data-row='client.invalid']")
     js("(e => { e.value = 'client'; e.dispatchEvent(new Event('input', {bubbles: true})); return 1 })($('#filter'))")
     fresh = asked()

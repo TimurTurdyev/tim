@@ -241,7 +241,7 @@ function section() {
   if (at === "sites") {
     return { note: list.length ? `ОК ${list.filter((x) => x.group === 2).length}/${list.length}` : "", cols: list.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
       empty: data.sitesError && !list.length ? "Список сайтов не прочитан" : data.sitesKnown ? "В списке пока нет сайтов" : "Читаю конфиг...", card: "", hint: list.length ? "Выбери сайт слева" : "",
-      tool: `<button data-go="once" title="Проверить имя, не добавляя в список">${icon("check")}Разовая проверка</button><button data-site="add" title="Добавить сайт" aria-label="Добавить сайт">${icon("plus")}<span class="lbl">Добавить</span></button><button data-site="daily" title="${esc(siteList.dailyTitle(data.daily))}" aria-label="${esc(siteList.dailyTitle(data.daily))}">${icon("clock")}<span class="lbl">${esc(siteList.dailyLabel(data.daily))}</span></button>`, foot: state(list, "проверить все"), error: data.sitesError };
+      tool: `<button data-go="once" title="Разовая проверка имени, без добавления в список" aria-label="Разовая проверка">${icon("check")}<span class="once-word">${list.length ? "<i>Разовая </i><b>проверка</b>" : "Разовая проверка"}</span></button><button data-site="add" title="Добавить сайт" aria-label="Добавить сайт">${icon("plus")}<span class="lbl">Добавить</span></button><button data-site="daily" title="${esc(siteList.dailyTitle(data.daily))}" aria-label="${esc(siteList.dailyTitle(data.daily))}">${icon("clock")}<span class="lbl">${esc(siteList.dailyLabel(data.daily))}</span></button>`, foot: state(list, "проверить все"), error: data.sitesError };
   }
   if (at === "disk") {
     const d = data.disk, p = d.places?.find((x) => x.id === id);
