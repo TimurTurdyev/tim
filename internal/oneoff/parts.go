@@ -45,6 +45,8 @@ func (l *Look) sitePart() Part {
 	p.Level = l.Verdict.Level
 	switch w := l.web; {
 	case w == nil:
+	case w.Proxy:
+		p.Lines = append(p.Lines, "HTTPS не проверялся: задан прокси")
 	case w.Stop == "":
 		p.Lines = append(p.Lines, "HTTPS отвечает: "+w.Brief)
 	case !l.Verdict.Sure:
@@ -90,6 +92,9 @@ func (l *Look) dnsPart() Part {
 		p.Title, p.Note = "Не узнали", ns.Why
 	case ns.State == Found:
 		p.Level, p.Title, p.Lines, p.Note = report.Info, strings.Join(ns.owners(), ", "), hosts(ns), "Серверы DNS для этого имени"
+		if ns.Via != "" {
+			p.Note = "Серверы DNS имени " + Show(ns.Via) + ", куда ведет CNAME"
+		}
 	case l.Zone != "" && l.Zone != l.Host:
 		p.Level, p.Title, p.Note = report.Info, "Зона "+Show(l.Zone), "Своих серверов DNS у имени нет, его записи в этой зоне"
 	default:

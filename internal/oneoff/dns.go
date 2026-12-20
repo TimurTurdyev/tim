@@ -79,6 +79,10 @@ func ask(ctx context.Context, host, kind string) (Record, dnsq.Reply) {
 		return out, reply
 	}
 	out.Values, out.Via = values(reply, host, kind)
+	// За CNAME зону называет уже его цель.
+	if owner(reply, host) != host || host != reply.Zone && !strings.HasSuffix(host, "."+reply.Zone) {
+		reply.Zone = ""
+	}
 	out.State = Found
 	if len(out.Values) == 0 {
 		out.State, out.Why = Absent, absences[kind]

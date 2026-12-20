@@ -64,6 +64,8 @@ func (l *Look) site(now time.Time) Verdict {
 			fix = "Добавить имя в DNS домена " + Show(l.Zone) + ": запись A с адресом сервера или CNAME"
 		}
 		return bad("missing", "Такого имени нет в DNS", "Публичный DNS отвечает, что имя "+l.Show+" не существует. Открыть по нему сайт нельзя", fix)
+	case len(l.addrs()) > 0 && len(l.public()) == 0 && (a.State == Unknown || aaaa.State == Unknown):
+		return unsure("unknown", report.Warn, "Открывается ли сайт, узнать не удалось: DNS ответил не на все", "Найден только внутренний адрес, а про остальные ответа не было. Внешний адрес у сайта может быть", "Повторить проверку")
 	case len(l.addrs()) > 0 && len(l.public()) == 0:
 		return bad("inner", "В DNS указан внутренний адрес: из интернета сайт по нему не открыть", "Такой адрес работает только внутри своей сети. Соединяться с ним проверка не стала",
 			"Указать в записи A внешний адрес сервера сайта")
@@ -184,22 +186,26 @@ func (l *Look) moved(to string, v *Verdict) {
 		return
 	}
 	host := strings.ToLower(plain(u.Hostname()))
-	v.Key = "moved " + u.Scheme + " " + host
+	where, shown := host, Show(host)
+	if p := u.Port(); p != "" && (u.Scheme != "https" || p != "443") && (u.Scheme != "http" || p != "80") {
+		where, shown = where+":"+p, shown+":"+p
+	}
+	v.Key = "moved " + u.Scheme + " " + where
 	a, notAddr := netip.ParseAddr(host)
 	switch {
 	case notAddr == nil && !Public(a) || !strings.Contains(host, "."):
-		v.Key = "home " + host
-		v.Level, v.Text, v.Why = report.Bad, "Сайт отправляет на внутренний адрес", "Из интернета такой адрес недоступен"
+		v.Key = "home " + where
+		v.Level, v.Text, v.Why = report.Bad, "Сайт отправляет на внутренний адрес "+shown, "Из интернета такой адрес недоступен"
 		v.Fix = "Указать в настройках сайта его настоящее имя"
 	case u.Scheme != "https":
-		v.Key = "plain " + host
-		v.Level, v.Text, v.Why = report.Warn, "Сервер отвечает, но переводит с https на незащищенный адрес", "Дальше сайт открывается без шифрования. Туда проверка не ходила"
+		v.Key = "plain " + where
+		v.Level, v.Text, v.Why = report.Warn, "Сервер отвечает, но переводит с https на незащищенный http://"+shown, "Дальше сайт открывается без шифрования. Туда проверка не ходила"
 		v.Fix = "Перенаправлять на https"
-	case host == l.Host:
+	case where == l.Host:
 		v.Level, v.Text, v.Why = report.OK, "Сервер отвечает и отправляет на другую страницу этого же сайта", "Саму страницу проверка не открывала"
 	default:
-		v.Level, v.Text, v.Why = report.OK, "Сервер отвечает и отправляет на "+Show(host), "Открывается ли сайт там, эта проверка не знает"
-		if notAddr != nil {
+		v.Level, v.Text, v.Why = report.OK, "Сервер отвечает и отправляет на "+shown, "Открывается ли сайт там, эта проверка не знает"
+		if notAddr != nil && host != l.Host {
 			v.Go = host
 		}
 	}

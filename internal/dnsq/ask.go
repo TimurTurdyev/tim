@@ -1,13 +1,14 @@
 package dnsq
 
 import (
+	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -15,8 +16,27 @@ import (
 	"github.com/TimurTurdyev/tim/internal/webnet"
 )
 
-// askTries: сроки попыток у одного резолвера; второй должен успеть ответить в тот же общий срок.
-var askTries = []time.Duration{700 * time.Millisecond, 1300 * time.Millisecond}
+// askLimit: срок одного резолвера; второй должен успеть ответить в тот же общий срок.
+const askLimit = 2 * time.Second
+
+// askServers: те же резолверы, что в Resolvers. Адреса постоянные, чтобы ради них самих не спрашивать DNS.
+var askServers = []struct{ url, name, addr string }{
+	{"https://cloudflare-dns.com/dns-query", "cloudflare-dns.com:443", "1.1.1.1:443"},
+	{"https://dns.google/dns-query", "dns.google:443", "8.8.8.8:443"},
+}
+
+var askClient = sync.OnceValue(func() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		for _, s := range askServers {
+			if s.name == addr {
+				addr = s.addr
+			}
+		}
+		return open(Control())(tcpWait).DialContext(ctx, network, addr)
+	}
+	return sameHost(t)
+})
 
 // Reply: ответ публичного DNS на один вопрос. Пустой Records - записи нет, и это тоже ответ.
 type Reply struct {
@@ -32,8 +52,8 @@ func (e CodeError) Error() string {
 	return "DNS ответил ошибкой " + strings.TrimPrefix(e.Code.String(), "RCode")
 }
 
-// Ask спрашивает публичные резолверы по очереди. В отличие от Query, отказ здесь ошибка, а не пустой ответ, и ctx
-// обрывает вопрос сразу.
+// Ask спрашивает публичные резолверы по очереди, всегда поверх HTTPS: порт 53 может быть перехвачен, а проба на
+// перехват - лишний запрос. В отличие от Query, отказ здесь ошибка, а не пустой ответ, и ctx обрывает вопрос сразу.
 func Ask(ctx context.Context, name string, t dnsmessage.Type) (Reply, error) {
 	msg, err := wrap(name, t, true, true, false)
 	if err != nil {
@@ -42,12 +62,13 @@ func Ask(ctx context.Context, name string, t dnsmessage.Type) (Reply, error) {
 	if fake := webnet.FakeDNS(); fake != nil {
 		return readAnswer(fake(ctx, msg))
 	}
-	if Hijacked() {
-		return readAnswer(overHTTPS(ctx, msg))
-	}
-	var refusal, last error = nil, errNoResolvers
-	for _, server := range Resolvers {
-		r, err := readAnswer(converse(ctx, server, msg))
+	return askAll(ctx, askClient(), msg)
+}
+
+func askAll(ctx context.Context, client *http.Client, msg []byte) (Reply, error) {
+	var refusal, last error
+	for _, s := range askServers {
+		r, err := readAnswer(post(ctx, client, s.url, msg))
 		if err == nil {
 			return r, nil
 		}
@@ -65,64 +86,33 @@ func Ask(ctx context.Context, name string, t dnsmessage.Type) (Reply, error) {
 	return Reply{}, last
 }
 
-// converse: вопрос по UDP, обрезанный ответ - заново по TCP. Отмена ctx закрывает соединение.
-func converse(ctx context.Context, server string, msg []byte) ([]byte, error) {
-	conn, stop, err := dialFor(ctx, "udp", server)
-	if err != nil {
-		return nil, err
-	}
-	defer stop()
-	last := context.DeadlineExceeded
-	for _, wait := range fitting(ctx, askTries) {
-		_ = conn.SetDeadline(time.Now().Add(wait))
-		if _, err := conn.Write(msg); err != nil {
-			last = err
-			continue
-		}
-		resp, err := readReply(conn, msg)
-		if err != nil {
-			last = err
-			continue
-		}
-		if truncated(resp) {
-			return longer(ctx, server, msg)
-		}
-		return resp, nil
-	}
-	return nil, last
+// sameHost: вопрос уходит только резолверу, на другой адрес его не переслать.
+func sameHost(t http.RoundTripper) *http.Client {
+	return &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-func longer(ctx context.Context, server string, msg []byte) ([]byte, error) {
-	conn, stop, err := dialFor(ctx, "tcp", server)
+func post(ctx context.Context, client *http.Client, url string, msg []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, askLimit)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(msg))
 	if err != nil {
-		return nil, fmt.Errorf("ответ по UDP обрезан, а по TCP сервер недоступен: %w", err)
-	}
-	defer stop()
-	_ = conn.SetDeadline(time.Now().Add(tcpWait))
-	if _, err := conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(msg))), msg...)); err != nil {
 		return nil, err
 	}
-	var length [2]byte
-	if _, err := io.ReadFull(conn, length[:]); err != nil {
-		return nil, err
-	}
-	resp := make([]byte, binary.BigEndian.Uint16(length[:]))
-	if _, err := io.ReadFull(conn, resp); err != nil {
-		return nil, err
-	}
-	if !matches(msg, resp) {
-		return nil, errors.New("по TCP пришел ответ на другой вопрос")
-	}
-	return resp, nil
-}
-
-func dialFor(ctx context.Context, network, server string) (net.Conn, func(), error) {
-	conn, err := open(Control())(tcpWait).DialContext(ctx, network, server)
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("Accept", "application/dns-message")
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	free := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	return conn, func() { free(); _ = conn.Close() }, nil
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("резолвер: " + resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err == nil && !matches(msg, body) {
+		err = errors.New("пришел ответ на другой вопрос")
+	}
+	return body, err
 }
 
 func readAnswer(msg []byte, err error) (Reply, error) {
@@ -136,6 +126,9 @@ func readAnswer(msg []byte, err error) (Reply, error) {
 	}
 	if h.RCode != dnsmessage.RCodeSuccess && h.RCode != dnsmessage.RCodeNameError {
 		return Reply{}, CodeError{h.RCode}
+	}
+	if h.Truncated {
+		return Reply{}, errors.New("ответ DNS обрезан")
 	}
 	if err := p.SkipAllQuestions(); err != nil {
 		return Reply{}, err

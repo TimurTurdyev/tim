@@ -69,6 +69,9 @@ func TestVerdict(t *testing.T) {
 		{"451", &fakenet.Site{Addrs: addrs, Status: 451}, "rejected 451", report.Warn, true},
 		{"на http", &fakenet.Site{Addrs: addrs, Status: 301, Location: "http://" + host + "/"}, "plain " + host, report.Warn, true},
 		{"на внутренний", &fakenet.Site{Addrs: addrs, Status: 302, Location: "https://192.168.1.5/admin?key=x"}, "home 192.168.1.5", report.Bad, true},
+		{"на другой порт", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://" + host + ":8443/"}, "moved https " + host + ":8443", report.OK, true},
+		{"на обычный порт", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://" + host + ":443/a"}, "moved https " + host, report.OK, true},
+		{"внутренний адрес, AAAA не ответил", &fakenet.Site{Addrs: []string{"10.0.0.8"}, Deaf: map[string]string{"AAAA": "fail"}}, "unknown", report.Warn, false},
 		{"на www", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://www." + host + "/?key=x"}, "moved https www." + host, report.OK, true},
 	}
 	for _, c := range cases {
@@ -143,6 +146,18 @@ func TestCompare(t *testing.T) {
 	}
 	if d := again(func(s *fakenet.Site) { s.Addrs = []string{"192.0.2.99"} }); strings.Contains(Letter(was, d), "настройк") || !strings.Contains(Letter(was, d), "DNS назвал другой адрес") {
 		t.Error(Letter(was, d))
+	}
+}
+
+// Зона цели CNAME и ответ, которого через прокси не было, проверяемому имени не приписываются.
+func TestPartsKeepToName(t *testing.T) {
+	l := look(t, &fakenet.Site{Addrs: []string{"192.0.2.17"}, CNAME: "edge.provider.invalid", Zone: "provider.invalid"})
+	if dns := l.Parts[2]; l.Zone != "" || strings.Contains(dns.Title+dns.Note, "provider") {
+		t.Errorf("%q %+v", l.Zone, dns)
+	}
+	l.web.Proxy, l.web.Stop = true, ""
+	if site := l.sitePart(); strings.Contains(strings.Join(site.Lines, "\n"), "отвечает") {
+		t.Errorf("%+v", site)
 	}
 }
 
