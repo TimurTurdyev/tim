@@ -191,6 +191,7 @@ func Run(ctx context.Context, host string, news func(Look)) (Look, bool) {
 		})
 		r.tell(func(l *Look) {
 			l.web, l.Cert, l.Page = web, certOf(web), pageOf(host, web)
+			web.Page = nil // разобрано, сама разметка больше не нужна
 			l.Tunnel = web.Way != nil && web.Way.Tunnel
 			l.timed(web)
 		})

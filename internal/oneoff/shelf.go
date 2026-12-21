@@ -80,7 +80,7 @@ func (s *Shelf) Start(host string) {
 		s.list = slices.Delete(s.list, i, i+1)
 	}
 	s.list = slices.Insert(s.list, 0, one)
-	s.list = s.list[:min(len(s.list), shelfSize)]
+	s.list = slices.Delete(s.list, min(len(s.list), shelfSize), len(s.list))
 	one.Busy, one.Halted = true, false
 	ctx, stop := context.WithCancel(context.Background())
 	s.stop = stop
