@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"os"
 	"runtime"
 
@@ -24,11 +25,18 @@ func OpenBrowser(target string) error {
 func HasClipboard() bool { return Has("pbcopy") || Has("xclip") }
 
 // ToClipboard кладёт текст в буфер обмена: pbcopy на macOS, xclip на Linux; без них - ничего.
-func ToClipboard(s string) {
+func ToClipboard(s string) { _ = Copy(s) }
+
+// Copy: то же, но с ответом, легло ли.
+func Copy(s string) error {
+	var err error
 	switch {
 	case Has("pbcopy"):
-		_, _ = OutputStdin(s, "pbcopy")
+		_, err = OutputStdin(s, "pbcopy")
 	case Has("xclip"):
-		_, _ = OutputStdin(s, "xclip", "-selection", "clipboard")
+		_, err = OutputStdin(s, "xclip", "-selection", "clipboard")
+	default:
+		return errors.New("буфер обмена недоступен: нет ни pbcopy, ни xclip")
 	}
+	return err
 }

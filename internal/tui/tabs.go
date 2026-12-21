@@ -35,6 +35,9 @@ type tabMsg struct {
 	msg tea.Msg
 }
 
+// tabSearchW: строка поиска делит строку с названиями вкладок.
+const tabSearchW = 20
+
 type tabs struct {
 	crumbs []string
 	list   []Tab

@@ -120,11 +120,11 @@ func (d *siteDesk) cardActions(v *cardView, id string) []tui.PageAction {
 	}
 	out := []tui.PageAction{check}
 	if done && id == webReport {
-		out = append(out, tui.PageAction{Key: "y", Label: "скопировать", Do: func() tui.Action { return copyLetter(host) }},
-			tui.PageAction{Key: "p", Label: "сохранить", Do: func() tui.Action { return saveReport(host) }})
+		out = append(out, tui.PageAction{Key: "y", Label: "скопировать", Do: func() tui.Action { return copyLetter(v.saved) }},
+			tui.PageAction{Key: "p", Label: "сохранить", Do: func() tui.Action { return saveReport(v.saved) }})
 	}
 	if done && !v.saved.Busy && v.saved.Diff != nil {
-		out = append(out, tui.PageAction{Key: "b", Label: "взять за образец", Do: func() tui.Action { shelf.Rebase(host); return tui.Action{} }})
+		out = append(out, tui.PageAction{Key: "b", Label: "взять за образец", Do: func() tui.Action { shelf.Rebase(host, v.saved.Done.Ended); return tui.Action{} }})
 	}
 	parse := tui.PageAction{Key: "o", Label: "домен целиком", Rare: true, Do: func() tui.Action { return tui.Action{Push: d.whole(host)} }}
 	browser := tui.PageAction{Key: "w", Label: "браузер", Rare: true, Do: func() tui.Action { return browse(host) }}
@@ -173,8 +173,6 @@ func (v *cardView) overview(w int) []string {
 		out = append(out, tui.PageHead("Мониторинг"), "")
 		if v.look == nil {
 			out = out[:len(out)-2]
-		} else if text := v.own.differs(v.saved.Done); text != "" {
-			out = append(out, wrapped(ui.Warn("\u25b2 "+text+": c"), w, 0)...)
 		}
 		out = append(out, v.own.page(w, nil)...)
 		if v.look == nil {
@@ -211,6 +209,9 @@ func (v *cardView) once(w int) []string {
 	out = append(out, verdictLines(l.Verdict, w)...)
 	if v.own != nil {
 		out = append(out, wrapped(ui.Dim("разовая проверка, "+webDate(l.Ended)), w, 2)...)
+		if text := v.own.differs(l); text != "" {
+			out = append(out, wrapped(ui.Warn("\u25b2 "+text+": c"), w, 0)...)
+		}
 	}
 	out = append(out, diffLines(v.saved.Diff, w)...)
 	out = append(append(out, ""), scheme(l, w)...)
@@ -289,7 +290,9 @@ func scheme(l *oneoff.Look, w int) []string {
 		for _, p := range l.Parts {
 			text := ""
 			if i < len(p.Lines) {
-				text = ui.Clip(p.Lines[i], col-2)
+				if text = p.Lines[i]; ui.Width(text) > col-2 {
+					text = ui.Clip(strings.Replace(text, "сертификат", "серт.", 1), col-2)
+				}
 			}
 			line += middle(ui.Dim(text), col)
 		}

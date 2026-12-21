@@ -13,6 +13,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
+	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
@@ -51,7 +54,8 @@ type Site struct {
 	HTTP     string   `json:"http,omitempty"`
 	Status   int      `json:"status,omitempty"`
 	Location string   `json:"location,omitempty"`
-	Days     int      `json:"days,omitempty"` // сколько еще действует сертификат
+	Days     int      `json:"days,omitempty"`   // сколько еще действует сертификат
+	Serial   int      `json:"serial,omitempty"` // другой номер - другой сертификат с теми же данными
 
 	// Тело ответа. BodyEnd - чем кончается его вторая половина: hang или cut.
 	Body    string            `json:"body,omitempty"`
@@ -80,6 +84,7 @@ type fake struct {
 	wait  Wait
 	ca    *x509.Certificate
 	key   *ecdsa.PrivateKey
+	certs sync.Map // выданные: у сайта сертификат один, пока его не меняли
 }
 
 type conn struct {
@@ -219,7 +224,7 @@ func (f *fake) serve(host string, s Site, raw net.Conn) {
 		return
 	}
 	l := &one{conn: tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}), done: make(chan struct{})}
-	server := &http.Server{ReadHeaderTimeout: time.Minute, ConnState: func(_ net.Conn, st http.ConnState) {
+	server := &http.Server{ReadHeaderTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0), ConnState: func(_ net.Conn, st http.ConnState) {
 		if st == http.StateClosed || st == http.StateHijacked {
 			l.once.Do(func() { close(l.done) })
 		}
@@ -279,6 +284,10 @@ func (f *fake) cert(host string, s Site) (tls.Certificate, error) {
 	if s.TLS == Alien {
 		host = "alien.invalid"
 	}
+	id := fmt.Sprint(host, days, s.Serial)
+	if c, ok := f.certs.Load(id); ok {
+		return c.(tls.Certificate), nil
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, err
@@ -286,7 +295,8 @@ func (f *fake) cert(host string, s Site) (tls.Certificate, error) {
 	t := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host},
 		NotBefore: time.Now().Add(-90 * 24 * time.Hour), NotAfter: time.Now().Add(time.Duration(days)*24*time.Hour - time.Hour)}
 	raw, err := x509.CreateCertificate(rand.Reader, t, f.ca, key.Public(), f.key)
-	return tls.Certificate{Certificate: [][]byte{raw}, PrivateKey: key}, err
+	c, _ := f.certs.LoadOrStore(id, tls.Certificate{Certificate: [][]byte{raw}, PrivateKey: key})
+	return c.(tls.Certificate), err
 }
 
 // Accept отдает соединение один раз, потом ждет, пока оно закроется.

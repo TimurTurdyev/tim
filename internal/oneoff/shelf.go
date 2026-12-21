@@ -140,11 +140,11 @@ func (s *Shelf) Stop(host string) {
 	}
 }
 
-// Rebase: дальше сравнивать с последним итогом.
-func (s *Shelf) Rebase(host string) {
+// Rebase: дальше сравнивать с итогом, который кончился в seen. Если пришел уже другой, человек его еще не видел.
+func (s *Shelf) Rebase(host string, seen time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if i := s.find(host); i >= 0 && s.list[i].Done != nil && !s.list[i].Busy {
+	if i := s.find(host); i >= 0 && s.list[i].Done != nil && !s.list[i].Busy && s.list[i].Done.Ended.Equal(seen) {
 		o := s.list[i]
 		o.base, o.Diff = o.Done, nil
 		o.tell()

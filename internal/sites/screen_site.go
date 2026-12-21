@@ -30,7 +30,7 @@ func (s *siteState) page(w int, bad error) []string {
 	case s.run != nil:
 		add(2, ui.Info("сейчас проверяется, прежние ответы на месте, пока не пришли новые"))
 	case s.open != nil:
-		add(2, ui.Dim("с этой машины, "+s.seen()))
+		add(2, ui.Dim("с этой машины, "+webDate(s.open.at)+", "+s.seen()))
 	}
 	if o := s.open; o != nil {
 		if o.why != "" && o.why != o.text {

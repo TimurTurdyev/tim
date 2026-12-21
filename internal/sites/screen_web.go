@@ -82,7 +82,7 @@ func dryCheck() tui.Action {
 func (d *siteDesk) recentTab(reports bool) tui.Tab {
 	name, start := "Недавние", 0
 	empty := "Разовых проверок еще не было: e - вписать имя и проверить. " + webMemory
-	enter := "карточка"
+	enter, shown := "карточка", &onScreen{}
 	if reports {
 		name, start, enter = "Отчеты", reportTab, "отчет"
 		empty = "Отчетов еще нет: отчет появляется после разовой проверки, e - вписать имя. " + webMemory
@@ -101,22 +101,59 @@ func (d *siteDesk) recentTab(reports bool) tui.Tab {
 		}},
 	}
 	if reports {
-		actions = slices.Insert(actions, 1, tui.BoardAction{Key: "y", Label: "скопировать", Do: func(row *tui.BoardRow) tui.Action { return copyLetter(row.ID) }},
-			tui.BoardAction{Key: "p", Label: "сохранить", Do: func(row *tui.BoardRow) tui.Action { return saveReport(row.ID) }})
+		actions = slices.Insert(actions, 1, tui.BoardAction{Key: "y", Label: "скопировать", Do: func(row *tui.BoardRow) tui.Action { return copyLetter(shown.of(row.ID)) }},
+			tui.BoardAction{Key: "p", Label: "сохранить", Do: func(row *tui.BoardRow) tui.Action { return saveReport(shown.of(row.ID)) }})
 	}
-	return tui.NewBoard(tui.BoardOpts{Crumbs: []string{webTitle}, Tab: name, Order: "новые сверху", Static: true, Quiet: true, Every: sitesEvery, Stamp: webStamp,
+	return tui.NewBoard(tui.BoardOpts{Crumbs: []string{webTitle}, Named: func() string { return counted(name, len(recentRows(reports))) }, Order: "новые сверху", Static: true, Quiet: true, Every: sitesEvery, Stamp: webStamp,
 		Command: func(*tui.BoardRow) string { return "tim web" }, Actions: actions,
-		Load: func(bool) tui.BoardData { return recentData(name, empty, reports) }}).(tui.Tab)
+		Load: func(bool) tui.BoardData { return shown.data(empty, reports) }}).(tui.Tab)
 }
 
-func recentData(name, empty string, reports bool) tui.BoardData {
-	b := tui.BoardData{Tab: name, Head: []string{askLine()}, Empty: empty,
+// recentRows: у отчетов - только имена с законченной проверкой.
+func recentRows(reports bool) []oneoff.Brief {
+	return slices.DeleteFunc(shelf.Recent(), func(b oneoff.Brief) bool { return reports && b.At.IsZero() })
+}
+
+func counted(name string, n int) string {
+	if n == 0 {
+		return name
+	}
+	return name + " " + strconv.Itoa(n)
+}
+
+// onScreen: итоги, по которым собраны строки списка.
+type onScreen struct {
+	mu   sync.Mutex
+	list map[string]*oneoff.Saved
+}
+
+func (o *onScreen) of(host string) *oneoff.Saved {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.list[host]
+}
+
+func (o *onScreen) data(empty string, reports bool) tui.BoardData {
+	for {
+		mark, list := shelf.Mark(), map[string]*oneoff.Saved{}
+		recent := recentRows(reports)
+		for _, r := range recent {
+			list[r.Host] = shelf.Get(r.Host)
+		}
+		if shelf.Mark() == mark {
+			o.mu.Lock()
+			o.list = list
+			o.mu.Unlock()
+			return recentData(recent, empty, reports)
+		}
+	}
+}
+
+func recentData(recent []oneoff.Brief, empty string, reports bool) tui.BoardData {
+	b := tui.BoardData{Head: []string{askLine()}, Empty: empty,
 		Columns: ui.Pad("САЙТ", hostW) + ui.Pad("ИТОГ", answerW) + "КОГДА",
 		Long:    ui.Pad("САЙТ", hostW) + ui.Pad("ИТОГ", 32) + "КОГДА"}
-	for _, r := range shelf.Recent() {
-		if reports && r.At.IsZero() {
-			continue
-		}
+	for _, r := range recent {
 		when, text := since(r.At), r.Text
 		if r.Busy {
 			when, b.Busy = ui.Info("проверяю"), true
@@ -141,8 +178,7 @@ func recentData(name, empty string, reports bool) tui.BoardData {
 		row.Long = ui.Pad(ui.Clip(r.Show, hostW-1), hostW) + ui.Pad(level.Lamp(r.Level, ui.Clip(text, 28)), 32) + when
 		b.Rows = append(b.Rows, row)
 	}
-	if n := len(b.Rows); n > 0 {
-		b.Tab += " " + strconv.Itoa(n)
+	if len(b.Rows) > 0 {
 		b.Status, b.Foot = "только в памяти", []string{ui.Dim(webMemory)}
 	}
 	return b
@@ -239,23 +275,25 @@ func lastChanges(hosts []string) ([]siteChange, error) {
 	return out[:min(len(out), webChange)], errors.Join(broken...)
 }
 
-func copyLetter(host string) tui.Action {
-	s := shelf.Get(host)
+// copyLetter копирует тот отчет, что на экране: новый мог прийти, пока тянулись к клавише.
+func copyLetter(s *oneoff.Saved) tui.Action {
 	if s == nil || s.Letter == "" {
 		return tui.Action{}
 	}
 	return tui.Action{Work: &tui.Work{Doing: "копирую", Loose: true, Do: func() (string, error) {
-		runner.ToClipboard(s.Letter)
+		if err := runner.Copy(s.Letter); err != nil {
+			return "", errors.New("отчет не скопирован: " + ui.ShortErr(err))
+		}
 		return "отчет скопирован", nil
 	}}}
 }
 
-// saveReport: куда сохранить страницу отчета. Берется тот отчет, что был на экране, даже если потом пришел новый.
-func saveReport(host string) tui.Action {
-	s := shelf.Get(host)
+// saveReport: куда сохранить страницу отчета, что на экране.
+func saveReport(s *oneoff.Saved) tui.Action {
 	if s == nil || s.Done == nil {
 		return tui.Action{}
 	}
+	host := s.Host
 	var mu sync.Mutex
 	done := ""
 	return tui.Action{Push: tui.NewPage(tui.PageOpts{Crumbs: []string{webTitle, s.Show, "Сохранить отчет"}, Command: "tim web " + host + " report --out .", Opener: "p",

@@ -60,7 +60,11 @@ func TestShelf(t *testing.T) {
 	if v := finish("b.invalid"); v.Diff == nil || !v.Diff.Since.Equal(first) {
 		t.Fatalf("A -> B -> A: база потеряна, %+v", v.Diff)
 	}
-	s.Rebase("b.invalid")
+	s.Rebase("b.invalid", s.Get("b.invalid").Done.Ended.Add(-time.Second))
+	if s.Get("b.invalid").Diff == nil {
+		t.Error("образцом стал итог, которого на экране не было")
+	}
+	s.Rebase("b.invalid", s.Get("b.invalid").Done.Ended)
 	if v := finish("b.invalid"); v.Diff.Since.Equal(first) {
 		t.Fatal("база не заменилась")
 	}

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
@@ -86,6 +87,7 @@ type BoardOpts struct {
 	Static  bool          // данные не меняются: без r
 	Search  bool          // "/" ищет по строкам
 	Tab     string        // название вкладки, пока данных нет
+	Named   func() string // то же, если меняется и до первого показа
 	Order   string        // как отсортировано - справа в строке управления
 	Refresh bool          // первая загрузка - из кэша, сразу за ней свежая
 	// Miss: что сделать с запросом, которого нет в списке - например проверить его как домен.
@@ -178,6 +180,9 @@ func (b *board) Crumbs() []string { return b.opts.Crumbs }
 
 // TabName: доска во вкладке.
 func (b *board) TabName() string {
+	if b.opts.Named != nil {
+		return b.opts.Named()
+	}
 	if b.data.Tab != "" {
 		return b.data.Tab
 	}
@@ -237,17 +242,23 @@ func (b *board) Escape() bool {
 	return true
 }
 
-func (b *board) setInTabs() { b.inTabs = true }
+func (b *board) setInTabs() {
+	b.inTabs = true
+	b.input.SetWidth(tabSearchW)
+}
 
-func (b *board) OrderText() string { return b.opts.Order }
+func (b *board) OrderText() string { return cmp.Or(b.note, b.opts.Order) }
 
 // SearchLine: строка поиска в строке вкладок или над списком.
 func (b *board) SearchLine() string {
 	if !b.opts.Search {
 		return ""
 	}
-	if b.input.Focused() || b.input.Value() != "" {
+	switch {
+	case b.input.Focused():
 		return b.input.View()
+	case b.input.Value() != "":
+		return stylePrompt.Render(symPointer) + " " + styleText.Render(b.input.Value())
 	}
 	return styleHint.Render(symPointer + " найти")
 }
