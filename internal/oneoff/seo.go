@@ -224,7 +224,11 @@ func leads(host, href string) string {
 
 // marks: признаки под именами, которыми их зовут в сравнении.
 func (p *Page) marks() []named {
-	return []named{{"Заголовок страницы", p.Title}, {"Описание", p.Description}, {"Canonical", p.Canonical}, {robotsName, p.Robots}, {"H1", p.H1}}
+	robots := p.Robots
+	if p.Cut && !p.Closed { // запрет мог стоять ниже прочитанного
+		robots.State = Unknown
+	}
+	return []named{{"Заголовок страницы", p.Title}, {"Описание", p.Description}, {"Canonical", p.Canonical}, {robotsName, robots}, {"H1", p.H1}}
 }
 
 func (m Mark) known() bool { return m.State == Found || m.State == Absent }

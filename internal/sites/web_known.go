@@ -131,5 +131,5 @@ func (s *siteState) differs(l *oneoff.Look) string {
 		return ""
 	}
 	_, was := s.headline()
-	return "Мониторинг говорит о другом: " + was + ", " + webDate(s.open.at) + ". Это ответ старше разовой проверки, обнови его"
+	return "Мониторинг говорит о другом: " + was + ", " + webDate(s.open.at) + ". Данные мониторинга старше, обнови их"
 }

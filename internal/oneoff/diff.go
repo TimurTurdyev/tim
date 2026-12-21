@@ -111,6 +111,8 @@ func (d *Diff) page(was, now *Page) {
 		switch {
 		case !m.mark.known() || !n.mark.known():
 			part = append(part, m.name)
+		case m.name == robotsName && (was.Cut || now.Cut) && was.Closed == now.Closed:
+			// Запрет есть оба раза, а остальных слов у оборванной страницы могло не хватить.
 		case m.mark != n.mark:
 			c := Change{Name: m.name, Tone: report.Info}
 			if m.mark.State == Found {

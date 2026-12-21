@@ -167,7 +167,7 @@ func (l *Look) pageFacts() []Fact {
 		case !m.mark.known():
 			f.Text, f.Tone = "узнать не удалось, страница прочитана не вся", ""
 		case m.name == robotsName:
-			f.Name, f.Text = "Показ в поиске", "запрета нет"
+			f.Text = "в ответе страницы общий запрет индексации не найден"
 			if p.Closed {
 				f.Text, f.Tone = "страница просит ее не показывать", "warn"
 			}
@@ -184,8 +184,11 @@ func (l *Look) pageFacts() []Fact {
 		default:
 			f.Text = "есть, " + m.mark.length()
 		}
-		if m.name == "Canonical" {
+		switch m.name {
+		case "Canonical":
 			f.Name = "Основной адрес страницы"
+		case robotsName:
+			f.Name = "Показ в поиске"
 		}
 		out = append(out, f)
 	}

@@ -2,6 +2,7 @@ package oneoff
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,33 @@ func TestPage(t *testing.T) {
 		if c.site.Status == 0 && (l.Verdict.Key != "open 200" || l.Cert == nil || !l.Cert.Good) {
 			t.Errorf("%s: тело испортило ответ: %+v", c.name, l.Verdict)
 		}
+	}
+}
+
+// Страница оборвалась: разрешающий robots выше не значит, что запрета нет ниже, а найденный запрет остается запретом.
+func TestCutRobots(t *testing.T) {
+	page := func(robots, end string) Look {
+		return look(t, &fakenet.Site{Addrs: []string{"192.0.2.17"}, Body: `<title>a</title><meta name=robots content="` + robots + `"><p>` + strings.Repeat("x", 9000), BodyEnd: end})
+	}
+	whole, open, shut := page("follow", ""), page("follow", "cut"), page("noindex, follow", "cut")
+	said := func(l Look) string {
+		i := slices.IndexFunc(l.pageFacts(), func(f Fact) bool { return f.Name == "Показ в поиске" })
+		return l.pageFacts()[i].Text
+	}
+	if !strings.Contains(said(whole), "не найден") || !strings.Contains(said(open), "не удалось") || !strings.Contains(said(shut), "просит") {
+		t.Errorf("%q %q %q", said(whole), said(open), said(shut))
+	}
+	robots := func(was, now Look) []Change { // сертификат у подставных сайтов каждый раз новый
+		return slices.DeleteFunc(Compare(was, now).Changes, func(c Change) bool { return c.Name != robotsName })
+	}
+	if d := Compare(whole, open); len(robots(whole, open)) > 0 || !strings.Contains(strings.Join(d.Unsure, " "), robotsName) {
+		t.Errorf("%+v", d)
+	}
+	if c := robots(page("noindex", ""), shut); len(c) > 0 {
+		t.Errorf("%+v", c)
+	}
+	if c := robots(whole, shut); len(c) != 1 || c[0].Tone != report.Warn {
+		t.Errorf("%+v", c)
 	}
 }
 

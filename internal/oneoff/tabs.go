@@ -29,6 +29,7 @@ const (
 
 	policyKind = "DMARC"
 	manyNames  = 8
+	openText   = "В ответе страницы общий запрет индексации не найден"
 )
 
 // TabNames: разделы и как их звать.
@@ -240,7 +241,7 @@ func (r *Row) judge(text string, found []inspect.Finding) {
 
 func (l *Look) seoRows() []Row {
 	names := []struct{ id, name, none string }{{"title", "Заголовок", "Тега title нет: поиск придумает заголовок сам"}, {"description", "Описание", "Нет, это не ошибка: поиск возьмет отрывок со страницы"},
-		{"canonical", "Canonical", "Нет, это не ошибка: главный адрес страницы не назван"}, {"robots", "Robots", "Запретов для поисковиков нет"}, {"h1", "H1", "Заголовка h1 нет"}}
+		{"canonical", "Canonical", "Нет, это не ошибка: главный адрес страницы не назван"}, {"robots", "Robots", openText}, {"h1", "H1", "Заголовка h1 нет"}}
 	out := make([]Row, 0, len(names))
 	p := l.Page
 	if p == nil || p.Why != "" {
@@ -279,8 +280,11 @@ func (l *Look) seoRows() []Row {
 			out[2].Level = report.Warn
 		}
 	}
-	if p.Closed {
+	switch {
+	case p.Closed:
 		out[3].Level, out[3].Note = report.Warn, "Просит поисковики не показывать страницу"
+	case p.Cut && p.Robots.State == Found:
+		out[3].Note = "Страница прочитана не вся: запрет индексации может стоять ниже"
 	}
 	if p.Heads > 1 {
 		out[4].Note = "на странице их " + strconv.Itoa(p.Heads)

@@ -53,7 +53,7 @@ func (d *siteDesk) ownTab() tui.Tab {
 			if row != nil && !d.odd(row) {
 				return "tim web " + row.ID
 			}
-			return "tim check"
+			return "tim web"
 		},
 		Load: func(bool) tui.BoardData { return d.board() },
 		Miss: func(q string) (string, tui.Action) {
