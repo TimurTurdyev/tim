@@ -31,6 +31,7 @@ type PageAction struct {
 	Key, Label string
 	Do         func() Action
 	Hidden     bool
+	Rare       bool // только в справке "?"
 }
 
 // PageOpts: источники страницы. Load в сеть не ходит: он зовется на каждую букву поля. fresh - перечитать и то, что
@@ -44,9 +45,11 @@ type PageOpts struct {
 	Field   string        // подпись поля ввода; пусто - поля нет
 	Value   string
 	Example string
-	Opener  string // клавиша, которой открыли: зажатая, она в поле не остается
-	Reread  bool   // r перечитывает
-	Left    func() // страницу закрыли или закрыли другим экраном
+	Opener  string        // клавиша, которой открыли: зажатая, она в поле не остается
+	Reread  bool          // r перечитывает
+	Left    func()        // страницу закрыли или закрыли другим экраном
+	Closed  func()        // страницу закрыли совсем
+	Tab     func() string // название, если страница - вкладка
 }
 
 // page: длинный текст с прокруткой, действиями и, если надо, одним полем ввода.
@@ -103,13 +106,30 @@ func (p *page) Returned() tea.Cmd { return p.load(true) }
 
 // Closed: страницы больше нет на экране.
 func (p *page) Closed() {
+	p.Covered()
+	if p.opts.Closed != nil {
+		p.opts.Closed()
+	}
+}
+
+// Covered: ее не видно, но она еще вернется.
+func (p *page) Covered() {
 	if p.opts.Left != nil {
 		p.opts.Left()
 	}
 }
 
-// Covered: то же, но она еще вернется.
-func (p *page) Covered() { p.Closed() }
+func (p *page) TabName() string {
+	if p.opts.Tab == nil {
+		return ""
+	}
+	return p.opts.Tab()
+}
+
+// takes: действие страницы важнее листания вкладок той же буквой.
+func (p *page) takes(k string) bool {
+	return slices.ContainsFunc(p.data.Actions, func(a PageAction) bool { return a.Key == k })
+}
 
 func (p *page) load(fresh bool) tea.Cmd {
 	p.turn++
@@ -194,8 +214,24 @@ func (p *page) Update(msg tea.Msg, app *App) tea.Cmd {
 		return p.load(true)
 	case tea.KeyPressMsg:
 		return p.key(msg, app)
+	case tea.PasteMsg:
+		if p.Typing() {
+			p.typed = true
+			return p.edit(msg)
+		}
 	}
 	return nil
+}
+
+func (p *page) edit(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	before := p.input.Value()
+	p.input, cmd = p.input.Update(msg)
+	if p.input.Value() != before {
+		p.enter, p.top = false, 0
+		return tea.Batch(cmd, p.load(false))
+	}
+	return cmd
 }
 
 func (p *page) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
@@ -217,14 +253,7 @@ func (p *page) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
 			p.input.CursorEnd()
 			return p.load(false)
 		}
-		var cmd tea.Cmd
-		before := p.input.Value()
-		p.input, cmd = p.input.Update(msg)
-		if p.input.Value() != before {
-			p.enter, p.top = false, 0
-			return tea.Batch(cmd, p.load(false))
-		}
-		return cmd
+		return p.edit(msg)
 	}
 	if p.scroll(k) {
 		return nil
@@ -300,7 +329,7 @@ func (p *page) View(width, height int) string {
 	if !p.Typing() {
 		var caps []CardAction
 		for _, a := range p.data.Actions {
-			if a.Key != "enter" && !a.Hidden {
+			if a.Key != "enter" && !a.Hidden && !a.Rare {
 				caps = append(caps, CardAction{Key: a.Key, Label: a.Label})
 			}
 		}

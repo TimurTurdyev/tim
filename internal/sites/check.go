@@ -36,7 +36,7 @@ var checkCols = []struct {
 	{"сервер", 20},
 }
 
-// check: обход сайтов, а с --servers - и серверов. В терминале без аргументов - экран Сайтов, иначе
+// check: обход сайтов, а с --servers - и серверов. В терминале без аргументов - раздел Веб, иначе
 // таблица и замечания о машине.
 func check(env *app.Env, args []string, o checkOptions) error {
 	switch {
@@ -51,7 +51,7 @@ func check(env *app.Env, args []string, o checkOptions) error {
 		ui.Println(ui.Label("ежедневный обход убран"))
 		return nil
 	case len(args) == 0 && !o.notify && !o.json && !o.servers && app.Interactive():
-		return env.Open(SitesScreen(env))
+		return env.Open(WebScreen(env))
 	}
 	hosts := siteHosts(env.Cfg, args)
 	if len(args) == 0 {

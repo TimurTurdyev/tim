@@ -139,7 +139,7 @@ func domainScreen(env *app.Env, domain string, opt domaudit.Options, keep bool) 
 	}}
 	command := func(*tui.BoardRow) string { return "tim domain " + domain }
 	names := tui.NewBoard(tui.BoardOpts{
-		Crumbs: []string{"Сайты", domain}, Tab: "Имена", Search: true, Order: "проблемные сверху",
+		Crumbs: []string{"Веб", domain}, Tab: "Имена", Search: true, Order: "проблемные сверху",
 		Command: command, Wait: load.wait, Refresh: true,
 		Load: load.names(),
 		Actions: []tui.BoardAction{
@@ -150,7 +150,7 @@ func domainScreen(env *app.Env, domain string, opt domaudit.Options, keep bool) 
 	addrs := addrsTab(domain, load, command, mapAction, tableAction, checkAction(load), acceptAction(outsideObject(domain)), tui.BoardAction{Key: "enter", Label: "подробно",
 		Do: func(row *tui.BoardRow) tui.Action { return env.Result([]string{"ip", plainID(row)}) }})
 	mail := mailTab(env, domain)
-	return tui.NewTabs([]string{"Сайты", domain}, []tui.Tab{names, addrs, recordsTab(domain, opt.Quiet), certTab(domain, opt.Quiet), mail, twinsTab(domain)}, 0)
+	return tui.NewTabs([]string{"Веб", domain}, []tui.Tab{names, addrs, recordsTab(domain, opt.Quiet), certTab(domain, opt.Quiet), mail, twinsTab(domain)}, 0)
 }
 
 func mailWord(l level.Level) string {

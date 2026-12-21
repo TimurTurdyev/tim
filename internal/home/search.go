@@ -249,8 +249,8 @@ func (h *Home) serverHits(ix *searchIndex, q string) (g hitGroup) {
 func (h *Home) siteHits(ix *searchIndex, q string) (g hitGroup) {
 	for _, m := range rankNames(q, ix.domains, nil, 3) {
 		d := ix.domains[m.index]
-		g.add(m.near, tui.Hit{Kind: "сайты", Title: d, Hint: "карточка: имена, адреса, сертификат, почта", Enter: "открыть и проверить домен",
-			Open: func() tui.Action { return tui.Action{Push: sites.SiteScreen(h.fresh(), d)} }})
+		g.add(m.near, tui.Hit{Kind: "сайты", Title: d, Hint: "карточка: что известно, проверка, отчет", Enter: "открыть карточку",
+			Open: func() tui.Action { return tui.Action{Push: sites.CardScreen(h.fresh(), d)} }})
 	}
 	return g
 }

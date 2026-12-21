@@ -68,7 +68,7 @@ var groups = []struct {
 	{"machine", "Машина", []string{"status", "hw", "top", "ps", "kill", "ports", "port", "disk", "stats"}},
 	{"servers", "Серверы", []string{"server", "servers", "ssh", "tunnel"}},
 	{"net", "Сеть", []string{"vpn", "route", "direct", "net", "ip"}},
-	{"sites", "Сайты", []string{"site", "audit", "domain", "mail", "dns", "cert", "http", "check", "notify"}},
+	{"sites", "Веб", []string{"web", "site", "audit", "domain", "mail", "dns", "cert", "http", "check", "notify"}},
 	{"util", "Утилиты", append([]string{"tool", "request"}, utilCmds...)},
 	{"self", "Сам tim", []string{"init", "config", "data", "doctor", "version", "self-update", "render", "mod"}},
 }

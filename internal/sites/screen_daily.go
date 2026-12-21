@@ -20,7 +20,7 @@ const usualTime = "09:30"
 // dailyScreen: что с ежедневной проверкой на самом деле. Читает систему при открытии, возврате и по r.
 func (d *siteDesk) dailyScreen() tui.Screen {
 	broke := &failure{}
-	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", "Расписание"}, Command: "tim site daily", Reread: true,
+	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Веб", "Расписание"}, Command: "tim site daily", Reread: true,
 		Load: func(string, bool) tui.PageData {
 			s := DailyState()
 			p := tui.PageData{Status: dailyWord(s), Lines: broke.above(dailyLines(s))}
@@ -155,7 +155,7 @@ func dailyScope(d Daily) string {
 		}
 	}
 	if d.Odd > 0 {
-		text += ". Без проверки: " + ui.Count(d.Odd, "запись", "записи", "записей") + ", поправить - в Сайтах"
+		text += ". Без проверки: " + ui.Count(d.Odd, "запись", "записи", "записей") + ", поправить - в списке раздела Веб"
 	}
 	return text
 }
@@ -175,7 +175,7 @@ func (d *siteDesk) timeScreen(at string) tui.Screen {
 		at = usualTime
 	}
 	e := &timeEdit{}
-	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", "Расписание", "Время"}, Command: "tim site daily",
+	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Веб", "Расписание", "Время"}, Command: "tim site daily",
 		Field: "Время", Value: at, Example: usualTime, Every: sitesEvery, Stamp: Stamp, Load: e.load})
 }
 

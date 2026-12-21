@@ -26,12 +26,14 @@ const (
 	holdGap = time.Second
 
 	hostW, answerW, whenW = 25, 17, 11
+	starGroup, restGroup  = "ИЗБРАННОЕ", "ОСТАЛЬНЫЕ"
 	oddGroup              = "НЕ ПРОВЕРЯЮТСЯ, запись надо поправить"
 )
 
 // siteDesk: общее у экранов раздела - последний прочитанный список, кого выбрать и какую клавишу держат.
 type siteDesk struct {
-	env *app.Env
+	env  *app.Env
+	solo bool // карточка открыта сама по себе, с ней уходят и ее шаги
 
 	mu    sync.Mutex
 	cfg   *config.Config
@@ -41,40 +43,41 @@ type siteDesk struct {
 	at    time.Time
 }
 
-// SitesScreen: сайты из списка sites и все, что о них известно на этой машине. Сам в сеть не ходит: проверяют c, r и s.
-// Домен, которого нет в списке, проверяется по enter из поиска.
-func SitesScreen(env *app.Env) tui.Screen {
-	d := &siteDesk{env: env, cfg: env.Cfg}
+// ownTab: сайты из списка sites и все, что о них известно на этой машине. Сам в сеть не ходит: проверяют c, r и s.
+// Имя, которого нет в списке, по enter из поиска встает в строку разовой проверки.
+func (d *siteDesk) ownTab() tui.Tab {
 	return tui.NewBoard(tui.BoardOpts{
-		Crumbs: []string{"Сайты"}, Loading: "читаю список и прошлые проверки", Search: true, Order: "проблемные сверху",
-		Every: sitesEvery, Stamp: siteStamp, Quiet: true, Closed: func() { live.leave(d) },
+		Crumbs: []string{webTitle}, Tab: "Мои сайты", Loading: "читаю список и прошлые проверки", Search: true, Order: "проблемные сверху",
+		Every: sitesEvery, Stamp: webStamp, Quiet: true, Closed: func() { live.leave(d) },
 		Command: func(row *tui.BoardRow) string {
 			if row != nil && !d.odd(row) {
-				return "tim domain " + row.ID
+				return "tim web " + row.ID
 			}
 			return "tim check"
 		},
 		Load: func(bool) tui.BoardData { return d.board() },
 		Miss: func(q string) (string, tui.Action) {
-			return "проверит " + q + " как домен", tui.Action{Push: DomainScreen(d.now(), q)}
+			return "проверить " + q + " разово", tui.Action{Push: d.askScreen(q, "")}
 		},
 		Renew: &tui.BoardAction{Label: "проверить все", Do: func(*tui.BoardRow) tui.Action { return d.check("") }},
 		Actions: []tui.BoardAction{
-			{Key: "enter", Label: "домен", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: DomainScreen(d.now(), row.ID)} }},
+			{Key: "enter", Label: "карточка", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.cardScreen(row.ID, 0)} }},
 			{Key: "enter", Label: "поправить", When: d.odd, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.editScreen(row.ID)} }},
-			{Key: "tab", Label: "карточка", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.siteScreen(row.ID)} }},
 			{Key: "c", Label: "проверить", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return d.check(row.ID) }},
 			{Key: "s", Label: "по шагам", When: func(row *tui.BoardRow) bool { return d.site(row) && !walking(row.ID) }, Do: func(row *tui.BoardRow) tui.Action { return d.steps(row.ID) }},
 			{Key: "t", Label: "остановить", When: func(row *tui.BoardRow) bool { return d.site(row) && walking(row.ID) }, Do: func(row *tui.BoardRow) tui.Action { return d.halt(row.ID) }},
 			{Key: "l", Label: "следить", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.followScreen(row.ID)} }},
 			{Key: "h", Label: "история", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.historyScreen(row.ID)} }},
+			{Key: "f", Label: "избранное", When: d.site, Do: func(row *tui.BoardRow) tui.Action { shelf.Star(row.ID); return tui.Action{} }},
+			{Key: "o", Label: "домен целиком", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: DomainScreen(d.now(), row.ID)} }},
 			{Key: "w", Label: "браузер", When: d.site, Do: func(row *tui.BoardRow) tui.Action { return browse(row.ID) }},
 			{Key: "i", Label: "поправить", Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.editScreen(row.ID)} }},
 			{Key: "x", Label: "убрать", Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: d.dropScreen(row.ID)} }},
+			d.askAction(),
 			{Key: "n", Label: "добавить", Free: true, Do: func(*tui.BoardRow) tui.Action { return tui.Action{Push: d.addScreen()} }},
 			{Key: "d", Label: "расписание", Free: true, Do: func(*tui.BoardRow) tui.Action { return tui.Action{Push: d.dailyScreen()} }},
 		},
-	})
+	}).(tui.Tab)
 }
 
 // siteStamp: сохраненное, идущие проверки и минута - давность на экране тоже стареет.
@@ -160,13 +163,21 @@ func (d *siteDesk) board() tui.BoardData {
 	for _, h := range hosts {
 		list = append(list, stateOf(h))
 	}
-	slices.SortFunc(list, func(a, b siteState) int { return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.host, b.host)) })
+	sortSites(list)
+	stars := shelf.Stars(hosts)
 	b := sitesData(list)
+	b.Head, b.Tab = []string{askLine()}, "Мои сайты"
+	if len(list) > 0 {
+		b.Tab += " " + strconv.Itoa(len(list))
+	}
+	if len(stars) > 0 {
+		starred(b.Rows, stars)
+	}
 	for _, o := range odd {
 		b.Rows = append(b.Rows, oddRow(o))
 	}
 	if bad != nil {
-		b.Head = []string{ui.Bad("\u2715 список сайтов не прочитан, на экране прежний: " + ui.ShortErr(bad))}
+		b.Head = []string{askLine(), ui.Bad("\u2715 список сайтов не прочитан, на экране прежний: " + ui.ShortErr(bad))}
 	}
 	d.mu.Lock()
 	b.Pick, d.pick = d.pick, ""
@@ -174,11 +185,26 @@ func (d *siteDesk) board() tui.BoardData {
 	return b
 }
 
+// starred: избранные наверх, порядок внутри групп прежний.
+func starred(rows []tui.BoardRow, stars []string) {
+	for i := range rows {
+		rows[i].Group = restGroup
+		if slices.Contains(stars, rows[i].ID) {
+			rows[i].Group = starGroup
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b tui.BoardRow) int { return cmp.Compare(a.Group, b.Group) })
+}
+
+func sortSites(list []siteState) {
+	slices.SortFunc(list, func(a, b siteState) int { return cmp.Or(cmp.Compare(a.group, b.group), cmp.Compare(a.host, b.host)) })
+}
+
 func sitesData(list []siteState) tui.BoardData {
 	b := tui.BoardData{
 		Columns: ui.Pad("САЙТ", hostW) + ui.Pad("ОТВЕТ", answerW) + "КОГДА",
 		Long:    ui.Pad("САЙТ", hostW) + ui.Pad("ОТВЕТ", answerW) + ui.Pad("КОГДА", whenW) + ui.Pad("СЕРТ", 9) + ui.Pad("ПОЧТА", 9) + "ДОМЕН",
-		Empty:   "Список сайтов пуст: n - добавить первый сайт, d - ежедневная проверка. Любой домен можно проверить и без списка: / и enter",
+		Empty:   "Список сайтов пуст: n - добавить первый сайт, d - ежедневная проверка. Любое имя можно проверить и без списка: e",
 	}
 	ill, never, busy := 0, 0, 0
 	var oldest time.Time
@@ -253,7 +279,7 @@ func oddRow(o Odd) tui.BoardRow {
 
 // card: итог выбранного сайта. Самое важное первым: в низком окне остаются только первые строки.
 func (s *siteState) card() *tui.Card {
-	c := &tui.Card{Cut: true, Title: s.host, Sub: s.seen(), About: []string{level.Lamp(s.headline())}, Enter: "домен целиком: имена, адреса, записи, почта"}
+	c := &tui.Card{Cut: true, Title: s.host, Sub: s.seen(), About: []string{level.Lamp(s.headline())}, Enter: "карточка: DNS, HTTP, SSL, почта, SEO, скорость, отчет"}
 	add := func(label, value string) { c.Facts = append(c.Facts, tui.Fact{Label: label, Value: value}) }
 	if s.open != nil && s.open.why != "" && s.open.why != s.open.text {
 		add("причина", s.open.why)

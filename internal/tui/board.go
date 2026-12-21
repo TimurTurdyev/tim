@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -408,8 +409,27 @@ func (b *board) Update(msg tea.Msg, app *App) tea.Cmd {
 		return b.load(false)
 	case tea.KeyPressMsg:
 		return b.key(msg, app)
+	case tea.PasteMsg:
+		if b.input.Focused() {
+			return b.edit(msg)
+		}
 	}
 	return nil
+}
+
+func (b *board) edit(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	before := b.input.Value()
+	b.input, cmd = b.input.Update(msg)
+	if b.input.Value() != before {
+		b.refill()
+	}
+	return cmd
+}
+
+// takes: действие строки или экрана важнее листания вкладок той же буквой.
+func (b *board) takes(k string) bool {
+	return slices.ContainsFunc(b.opts.Actions, func(a BoardAction) bool { return a.Key == k })
 }
 
 func (b *board) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
@@ -424,13 +444,7 @@ func (b *board) key(msg tea.KeyPressMsg, app *App) tea.Cmd {
 			}
 			return nil
 		}
-		var cmd tea.Cmd
-		before := b.input.Value()
-		b.input, cmd = b.input.Update(msg)
-		if b.input.Value() != before {
-			b.refill()
-		}
-		return cmd
+		return b.edit(msg)
 	}
 	if b.list.Key(k, 10) {
 		b.moved = true

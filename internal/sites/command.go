@@ -41,7 +41,7 @@ type watchOptions struct {
 // Commands: команды раздела.
 func Commands(env *app.Env) []*cobra.Command {
 	return []*cobra.Command{checkCommand(env), certCommand(env), dnsCommand(), siteCommand(), auditCommand(env), domainCommand(env),
-		mailCommand(env), httpCommand(), ogCommand(), corsCommand(), watchCommand(), notifyCommand(env)}
+		mailCommand(env), webCommand(env), httpCommand(), ogCommand(), corsCommand(), watchCommand(), notifyCommand(env)}
 }
 
 // siteNames: сайты из списка sites - для дополнения в оболочке.

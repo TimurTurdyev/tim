@@ -13,7 +13,7 @@ import (
 
 // historyScreen: журнал одного сайта. Только то, что в нем записано: ответов каждого шага там нет.
 func (d *siteDesk) historyScreen(host string) tui.Screen {
-	return tui.NewBoard(tui.BoardOpts{Crumbs: []string{"Сайты", host, "История"}, Loading: "читаю журнал", Order: "новые сверху",
+	return tui.NewBoard(tui.BoardOpts{Crumbs: []string{"Веб", host, "История"}, Loading: "читаю журнал", Order: "новые сверху",
 		Every: sitesEvery, Stamp: siteStamp, Quiet: true,
 		Actions: []tui.BoardAction{{Key: "enter", Label: "подробно", Do: func(row *tui.BoardRow) tui.Action { return tui.Action{Push: eventScreen(host, row.Card)} }}},
 		Command: func(*tui.BoardRow) string { return "tim site history " + host },
@@ -45,7 +45,7 @@ func historyData(list []history.Event, err error) tui.BoardData {
 
 // eventScreen: запись целиком. В журнале она уже не поменяется, перечитывать нечего.
 func eventScreen(host string, c *tui.Card) tui.Screen {
-	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", host, "История", c.Title}, Command: "tim site history " + host,
+	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Веб", host, "История", c.Title}, Command: "tim site history " + host,
 		Load: func(string, bool) tui.PageData {
 			return tui.PageData{Status: c.Sub, Lines: func(w int) []string {
 				out := append(tui.PageText(ui.Strong(host), w, 0), "")

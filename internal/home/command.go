@@ -28,11 +28,14 @@ import (
 // manual: дерево, которое выполняется только набранной в терминале командой. Экран, поиск и недавнее его не запускают.
 const manual = "request"
 
+// private: команда, чьи аргументы tim не показывает и не помнит: в ссылке бывает чужое.
+const private = "web"
+
 var errManual = errors.New("запросы отсюда не отправляются: набери tim request в терминале или открой раздел \"Запросы\" в окне")
 
 // notRemembered: команды, которые не предлагать в недавнем: справка, служебные, шим, сводка терминала.
 var notRemembered = map[string]bool{"help": true, "completion": true, "__complete": true, "__completeNoDesc": true,
-	"version": true, "init": true, "status": true, "go": true, "ui": true, manual: true}
+	"version": true, "init": true, "status": true, "go": true, "ui": true, manual: true, private: true}
 
 // argsHidden: команды, чьи аргументы не пишутся в недавнее - в них бывают токены, заголовки и чужие команды.
 var argsHidden = map[string]bool{"http": true, "ssh": true, "each": true, "hook": true, "tool": true}
@@ -122,7 +125,7 @@ func cdTo(dir string) error {
 
 // result: команда выполняется, не выходя из экрана, её вывод - на экране результата.
 func (h *Home) result(args []string) tui.Action {
-	title := strings.Join(args, " ")
+	title := shown(args)
 	return tui.Action{Push: tui.NewReportResult(title, func() (string, *report.Report, error) {
 		out, rep, err := h.capture(args, true)
 		if err == nil {
@@ -217,10 +220,19 @@ func (h *Home) capture(args []string, withReport bool) (string, *report.Report, 
 	return out, rep, err
 }
 
-// isManual: первое слово после общих флагов - manual.
-func isManual(args []string) bool {
+func shown(args []string) string {
+	if isFirst(args, private) {
+		return private
+	}
+	return strings.Join(args, " ")
+}
+
+func isManual(args []string) bool { return isFirst(args, manual) }
+
+// isFirst: первое слово после общих флагов - name.
+func isFirst(args []string, name string) bool {
 	i := slices.IndexFunc(args, func(a string) bool { return !strings.HasPrefix(a, "-") && a != "tim" })
-	return i >= 0 && args[i] == manual
+	return i >= 0 && args[i] == name
 }
 
 // after выполняет команду уже в терминале, после закрытия экрана; строка с "$" - чтобы было видно,
@@ -230,7 +242,7 @@ func (h *Home) after(args []string) {
 		ui.Println(ui.Warn(errManual.Error()))
 		return
 	}
-	ui.Println(ui.Dim("$ tim " + strings.Join(args, " ")))
+	ui.Println(ui.Dim("$ tim " + shown(args)))
 	h.resetFlags(args)
 	h.root.SetArgs(args)
 	if err := h.root.Execute(); err != nil {

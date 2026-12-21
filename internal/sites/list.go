@@ -232,7 +232,7 @@ func tellOdd(cfg *config.Config) {
 	}
 }
 
-// listed: под каким именем строку списка видно в Сайтах.
+// listed: под каким именем строку списка видно в разделе Веб.
 func listed(item string) string {
 	if h, err := CleanSite(item); err == nil {
 		return h

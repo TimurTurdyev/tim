@@ -55,9 +55,9 @@ func (d *siteDesk) edit(item string) *listEdit {
 }
 
 func (e *listEdit) screen(what string, o tui.PageOpts) tui.Screen {
-	o.Crumbs = []string{"Сайты", what}
+	o.Crumbs = []string{"Веб", what}
 	if e.was != "" {
-		o.Crumbs = []string{"Сайты", e.label, what}
+		o.Crumbs = []string{"Веб", e.label, what}
 	}
 	o.Every, o.Stamp, o.Load = sitesEvery, siteStamp, e.load
 	return tui.NewPage(o)

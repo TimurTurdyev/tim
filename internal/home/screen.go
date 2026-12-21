@@ -97,8 +97,10 @@ func (h *Home) screenFor(args []string) tui.Screen {
 		return machine.HWScreen(env)
 	case args[0] == "vpn" && one:
 		return bypass.Screen(env)
-	case args[0] == "check" && one:
-		return sites.SitesScreen(env)
+	case (args[0] == "check" || args[0] == "web") && one:
+		return sites.WebScreen(env)
+	case args[0] == "web" && len(args) == 2 && !strings.HasPrefix(args[1], "-"):
+		return sites.AskScreen(env, args[1])
 	case args[0] == "ports" && one:
 		return machine.RunningScreen(env)
 	case args[0] == "domain" && len(args) == 2:
@@ -218,7 +220,7 @@ func (h *Home) sections() []tui.Section {
 		{Key: "s", Title: "Серверы", Hint: "состояние, кто ломится, ssh", Open: push(func() tui.Screen {
 			return servers.ServersScreen(h.env, nil)
 		})},
-		{Key: "w", Title: "Сайты", Hint: "ответ, сертификат, почта, домен", Open: push(func() tui.Screen { return sites.SitesScreen(h.env) })},
+		{Key: "w", Title: "Веб", Hint: "свои сайты, разовая проверка, отчет клиенту", Open: push(func() tui.Screen { return sites.WebScreen(h.env) })},
 		{Key: "n", Title: "Сеть", Hint: "обход VPN, страж, туннели", Open: push(func() tui.Screen { return bypass.Screen(h.env) })},
 		{Key: "m", Title: "Машина", Hint: "железо, процессы, запущенные, защита", Open: push(func() tui.Screen { return machine.HWScreen(h.env) })},
 		{Key: "d", Title: "Диск", Hint: "обзор, папки, хвосты", Open: push(func() tui.Screen { return diskScreen(h.env, nil) })},

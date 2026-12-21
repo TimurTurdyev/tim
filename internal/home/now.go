@@ -169,8 +169,8 @@ func (h *Home) pages(s *machineState) tui.HomeMachine {
 	srv, web := servers.Known(h.env), sites.Known(h.fresh().Cfg)
 	list := h.machineTroubles(m, s.forgotten)
 	siteOf := func(name string) trouble {
-		return trouble{section: secSites, kind: "сайт", enter: "проверить домен", goes: "открыть и проверить домен",
-			open: func() tui.Action { return tui.Action{Push: sites.SiteScreen(h.fresh(), name)} }}
+		return trouble{section: secSites, kind: "сайт", enter: "карточка", goes: "открыть карточку сайта",
+			open: func() tui.Action { return tui.Action{Push: sites.CardScreen(h.fresh(), name)} }}
 	}
 	serverOf := func(name string) trouble {
 		return trouble{section: secServers, kind: "сервер", enter: "обновить по ssh", goes: "открыть и обновить по ssh",
@@ -183,7 +183,7 @@ func (h *Home) pages(s *machineState) tui.HomeMachine {
 			secServers: knownNote("серверы", srv, false), secSites: knownNote("сайты", web, false),
 		},
 		Empty: map[string]string{"": nowEmpty(web, srv),
-			secServers: "серверов нет: tim берет их из ~/.ssh/config", secSites: "сайтов нет: открой Сайты и нажми n, чтобы добавить первый"}}
+			secServers: "серверов нет: tim берет их из ~/.ssh/config", secSites: "сайтов нет: открой Веб и нажми n, чтобы добавить первый"}}
 	if err := servers.OffError(); err != nil {
 		off := "серверы не опрашиваются: список отключенных не читается"
 		out.Notes[""], out.Notes[secServers] = knownNote("сайты", web, true)+" \u00b7 "+off, off

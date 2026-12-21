@@ -18,7 +18,7 @@ import (
 func mailTab(env *app.Env, domain string) tui.Tab {
 	records := map[string]string{} // строка -> запись DNS, которую добавить
 	return tui.NewBoard(tui.BoardOpts{
-		Crumbs: []string{"Сайты", domain}, Tab: "Почта",
+		Crumbs: []string{"Веб", domain}, Tab: "Почта",
 		Command: func(*tui.BoardRow) string { return "tim mail " + domain },
 		Load: func(bool) tui.BoardData {
 			d, recs := mailData(domain)

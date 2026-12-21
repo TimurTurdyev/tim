@@ -203,6 +203,6 @@ func (l *Look) speedFacts() []Fact {
 }
 
 // FileName: имя файла отчета. Кириллицу файлы держат, поэтому имя - как его пишут люди.
-func (l *Look) FileName() string {
-	return l.Show + "-" + l.Ended.Local().Format(time.DateOnly) + ".html"
+func FileName(host string, at time.Time) string {
+	return Show(host) + "-" + at.Local().Format(time.DateOnly) + ".html"
 }

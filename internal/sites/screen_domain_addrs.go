@@ -32,7 +32,7 @@ func checkAction(load *domainLoad) tui.BoardAction {
 // addrsTab: адреса домена - сайты, почта и серверы имён.
 func addrsTab(domain string, load *domainLoad, command func(*tui.BoardRow) string, actions ...tui.BoardAction) tui.Tab {
 	return tui.NewBoard(tui.BoardOpts{
-		Crumbs: []string{"Сайты", domain}, Tab: "Адреса", Search: true,
+		Crumbs: []string{"Веб", domain}, Tab: "Адреса", Search: true,
 		Command: command, Wait: load.wait,
 		Load:    func(fresh bool) tui.BoardData { rep, _ := load.get(fresh); return addrsData(rep) },
 		Actions: actions,

@@ -9,7 +9,7 @@ import (
 )
 
 // Вкладки: один экран из нескольких, tab и shift+tab листают, как и l и h. Вторая строка тела - вкладки слева,
-// поиск вкладки в середине, порядок справа. Крошки - только экран: вкладку видно подсветкой.
+// поиск вкладки в середине, порядок справа. Буквы l и h - вкладке, если у нее есть такое действие. Крошки - только экран: вкладку видно подсветкой.
 
 // Tab: вкладка - экран без своей строки вкладок. TabName - название со счётчиком ("Все 62").
 type Tab interface {
@@ -26,6 +26,9 @@ type tabSearch interface {
 type tabOrder interface {
 	OrderText() string
 }
+
+// tabKeys: у вкладки есть действие по этой клавише.
+type tabKeys interface{ takes(k string) bool }
 
 type tabMsg struct {
 	tab int
@@ -66,6 +69,49 @@ func (t *tabs) open(i int) tea.Cmd {
 		return tagTab(i, in.Init())
 	}
 	return nil
+}
+
+// each: вкладки, которые уже открывали.
+func (t *tabs) each(do func(i int, tab Tab)) {
+	for i, tab := range t.list {
+		if t.inited[i] {
+			do(i, tab)
+		}
+	}
+}
+
+func (t *tabs) Closed() {
+	t.each(func(_ int, tab Tab) {
+		if c, ok := tab.(interface{ Closed() }); ok {
+			c.Closed()
+		}
+	})
+}
+
+func (t *tabs) Covered() {
+	t.each(func(_ int, tab Tab) {
+		if c, ok := tab.(interface{ Covered() }); ok {
+			c.Covered()
+		}
+	})
+}
+
+func (t *tabs) Returned() tea.Cmd {
+	var cmds []tea.Cmd
+	t.each(func(i int, tab Tab) {
+		if r, ok := tab.(interface{ Returned() tea.Cmd }); ok {
+			cmds = append(cmds, tagTab(i, r.Returned()))
+		}
+	})
+	return tea.Batch(cmds...)
+}
+
+func (t *tabs) HelpKeys() []Key {
+	h, ok := t.cur().(helpKeys)
+	if !ok {
+		return t.Keys()
+	}
+	return append(h.HelpKeys(), Key{"tab", "вкладка"})
 }
 
 func (t *tabs) Crumbs() []string { return t.crumbs }
@@ -135,7 +181,7 @@ func (t *tabs) Update(msg tea.Msg, app *App) tea.Cmd {
 		}
 		return tagTab(m.tab, t.list[m.tab].Update(m.msg, app))
 	case tea.KeyPressMsg:
-		if !t.Typing() {
+		if own, ok := t.cur().(tabKeys); !t.Typing() && (!ok || !own.takes(m.String())) {
 			switch m.String() {
 			case "tab", "l":
 				return t.Switch((t.active + 1) % len(t.list))
@@ -143,6 +189,8 @@ func (t *tabs) Update(msg tea.Msg, app *App) tea.Cmd {
 				return t.Switch((t.active + len(t.list) - 1) % len(t.list))
 			}
 		}
+		return tagTab(t.active, t.cur().Update(msg, app))
+	case tea.PasteMsg:
 		return tagTab(t.active, t.cur().Update(msg, app))
 	case JobDone:
 		return tagTab(t.active, t.cur().Update(msg, app))

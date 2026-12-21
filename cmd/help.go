@@ -59,6 +59,7 @@ var examples = map[string]string{
 	"tim vpn":     "  tim vpn                    # туннель, страж и цели одним экраном",
 	"tim tunnel":  "  tim tunnel up prod          # SOCKS на 127.0.0.1:1080\n  tim tunnel all prod         # весь трафик через ssh\n  tim tunnel port 15432:5432 prod   # база сервера на localhost:15432\n  tim tunnel expose 8000",
 	"tim status":  "  tim status\n  tim status ports versions\n  tim status --all --time",
+	"tim web":     "  tim web                    # раздел \"Веб\", в трубе - что известно о своих сайтах\n  tim web example.com        # одна разовая проверка\n  tim web example.com ssl\n  tim web example.com report --out .   # отчет для печати в PDF",
 	"tim site":    "  tim site example.com\n  tim site https://shop.example.com --json",
 	"tim audit":   "  tim audit example.com\n  tim audit example.com --md   # отчёт для клиента файлом\n  tim audit example.com --json",
 	"tim mail":    "  tim mail example.com\n  tim mail example.com --selector s2024",
@@ -97,7 +98,8 @@ var overviewSections = []struct {
 		{"tim server <алиас>", "что с сервером: место, порты, sshd, кто ломится"},
 		{"tim servers", "все серверы одной таблицей"},
 	}},
-	{"Сайты", [][2]string{
+	{"Веб", [][2]string{
+		{"tim web <домен>", "проверить сайт сейчас: причина, что делать, отчет"},
 		{"tim site <домен>", "что за сайт: адреса, домен, сертификат"},
 		{"tim domain <домен>", "домен снаружи: имена, сети, порты, соседи"},
 		{"tim audit <домен>", "аудит снаружи: открытые файлы, заголовки, куки"},

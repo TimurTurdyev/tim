@@ -1,6 +1,7 @@
 package sites
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"os/signal"
@@ -46,7 +47,9 @@ func historyCommand() *cobra.Command {
 		Short:             "Прошлые проверки сайта из списка и что между ними изменилось",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: siteNames,
-		RunE:              func(cmd *cobra.Command, args []string) error { return printHistory(args[0], view.AsJSON) },
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return printPast(args[0], "tim.site.history/1", "", view.AsJSON)
+		},
 	})
 }
 
@@ -185,29 +188,20 @@ func printStep(s reach.Step) {
 	}
 }
 
-func printHistory(arg string, asJSON bool) error {
-	cfg, err := config.Load()
+// printPast: журнал проверок с диска. none - что сказать, когда его нет.
+func printPast(arg, schema, none string, asJSON bool) error {
+	host, list, err := pastOf(arg)
 	if err != nil {
 		return err
 	}
-	host := arg
-	for _, h := range Hosts(cfg) {
-		if sameSite(h, arg) {
-			host = h
-		}
-	}
-	list, err := history.List(host)
-	if err != nil {
-		return ui.Errorf("%v", err)
-	}
 	if asJSON {
-		return view.JSON(report.Report{Schema: "tim.site.history/1", Data: struct {
+		return view.JSON(report.Report{Schema: schema, Data: struct {
 			Host   string          `json:"host"`
 			Events []history.Event `json:"events"`
 		}{host, append([]history.Event{}, list...)}})
 	}
 	if len(list) == 0 {
-		ui.Println("истории у " + host + " нет: в нее попадают новые проверки сайтов из списка sites")
+		ui.Println(cmp.Or(none, "истории у "+host+" нет: в нее попадают новые проверки сайтов из списка sites"))
 		return nil
 	}
 	for _, e := range list {

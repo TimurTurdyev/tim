@@ -1,7 +1,6 @@
 package sites
 
 import (
-	"slices"
 	"strings"
 	"time"
 
@@ -13,45 +12,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
-// siteScreen: карточка сайта целиком - итог, шаги, общая проверка с давностью каждого ответа.
-func (d *siteDesk) siteScreen(host string) tui.Screen {
-	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", host}, Command: "tim site steps " + host, Every: sitesEvery, Stamp: siteStamp,
-		Load: func(string, bool) tui.PageData {
-			cfg, bad := d.read()
-			if !slices.Contains(Hosts(cfg), host) {
-				return tui.PageData{Status: "не в списке", Lines: func(w int) []string {
-					return tui.PageText(host+" в списке уже нет. Прошлая история осталась на диске.", w, 0)
-				}}
-			}
-			s := stateOf(host)
-			p := tui.PageData{Status: s.seen(), Busy: s.run != nil, Lines: func(w int) []string { return s.page(w, bad) }, Actions: d.siteActions(host)}
-			if p.Busy {
-				p.Status = "проверяю"
-			}
-			return p
-		}})
-}
-
-func (d *siteDesk) siteActions(host string) []tui.PageAction {
-	push := func(open func(string) tui.Screen) func() tui.Action {
-		return func() tui.Action { return tui.Action{Push: open(host)} }
-	}
-	steps := tui.PageAction{Key: "s", Label: "по шагам", Do: func() tui.Action { return d.steps(host) }}
-	if walking(host) {
-		steps = tui.PageAction{Key: "t", Label: "остановить", Do: func() tui.Action { return d.halt(host) }}
-	}
-	return []tui.PageAction{
-		{Key: "enter", Label: "домен", Do: func() tui.Action { return tui.Action{Push: DomainScreen(d.now(), host)} }},
-		{Key: "c", Label: "проверить", Do: func() tui.Action { return d.check(host) }},
-		steps,
-		{Key: "l", Label: "следить", Do: push(d.followScreen)},
-		{Key: "h", Label: "история", Do: push(d.historyScreen)},
-		{Key: "w", Label: "браузер", Do: func() tui.Action { return browse(host) }},
-		{Key: "i", Label: "поправить", Do: push(d.editScreen)},
-		{Key: "x", Label: "убрать", Do: push(d.dropScreen)},
-	}
-}
-
+// page: все, что известно мониторингу, - итог, шаги, общая проверка с давностью каждого ответа.
 func (s *siteState) page(w int, bad error) []string {
 	var out []string
 	add := func(indent int, text string) { out = append(out, tui.PageText(text, w, indent)...) }

@@ -79,6 +79,7 @@ type animated interface {
 // Action: что сделать по выбору пользователя. Заполнено что-то одно.
 type Action struct {
 	Push Screen                 // открыть экран поверх
+	Swap Screen                 // открыть экран вместо этого: назад сюда не вернуться
 	Run  func() (string, error) // выполнить и показать результат
 	Exit func()                 // закрыть tim и сделать это уже в терминале
 	Dir  string                 // закрыть tim и перейти в папку (через шим)
@@ -237,6 +238,8 @@ func (a *App) Do(act Action) tea.Cmd {
 	switch {
 	case act.Push != nil:
 		return a.Push(act.Push)
+	case act.Swap != nil:
+		return a.Replace(act.Swap)
 	case act.Run != nil:
 		return a.Push(newResult(act.Run))
 	case act.Dir != "":
@@ -303,6 +306,12 @@ func (a *App) update(msg tea.Msg) tea.Cmd {
 		return nil
 	case tea.KeyPressMsg:
 		return a.key(msg)
+	case tea.PasteMsg:
+		// Вставленное - только тому, кто на виду: закрытым экранам и окну подтверждения чужая строка ни к чему.
+		if a.overlay != nil || a.busy() {
+			return nil
+		}
+		return a.deliver(a.top().id, msg)
 	case ownedMsg:
 		// Ответ фоновой загрузки должен дойти до своего экрана, даже если поверх уже открыт другой.
 		return a.deliver(msg.id, msg.msg)

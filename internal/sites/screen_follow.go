@@ -22,7 +22,7 @@ const (
 // followScreen: наблюдение за одним сайтом. Запросы идут, только пока эта страница на экране.
 func (d *siteDesk) followScreen(host string) tui.Screen {
 	s := newSession(host, live)
-	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Сайты", host, "Наблюдение"},
+	return tui.NewPage(tui.PageOpts{Crumbs: []string{"Веб", host, "Наблюдение"},
 		Every: sitesEvery, Stamp: s.stamp, Left: func() { s.halt(leftForeign) },
 		Load: func(string, bool) tui.PageData {
 			s.check()
