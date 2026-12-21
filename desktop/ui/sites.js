@@ -28,8 +28,6 @@ const button = (label, ic, what, args, cls = "", off = false) => h("button", { k
 const run = (label, line, cls = "") => h("button", { key: `run ${line}`, class: cls, "data-run": line, title: `tim ${line}` }, glyph(lineIcon(line)), label);
 /** Кнопка, которая открывает окошко: list, follow или daily. @param {string} label @param {string} ic @param {string} kind @param {string} name @param {boolean} [bare] */
 const dialog = (label, ic, kind, name, bare = false) => h("button", { key: `site ${kind}`, "data-site": kind, "data-id": name, title: label, "aria-label": label }, glyph(ic), bare ? null : label);
-/** Проверка без списка. @param {string} label @param {string} name */
-const once = (label, name) => h("button", { key: "once", "data-go": "once", "data-id": name }, glyph("check"), label);
 /** @param {Level | undefined} l */
 const ill = (l) => l === "bad" || l === "warn";
 /** @param {Site} s @param {string} name */
@@ -50,9 +48,10 @@ const before = (s, c) => !!c && c.level !== "skip" && !!s.open && (c.at || s.at)
 const row = (s, on, stop) => h("div", { key: s.name, class: `row site ${on ? "on" : ""} ${s.group === 3 ? "down" : ""}`, "data-row": s.name, role: "button", tabIndex: stop ? 0 : -1 },
   h("i", { class: `dot ${s.open ? s.open.level : lamps[s.group]} ${s.busy || s.steps?.busy ? "pulse" : ""}` }),
   h("span", { class: "who" }, h("span", { class: "cut", title: s.name }, s.name), h("small", { class: `cut ${s.open && Date.now() - s.open.at > day ? "warn" : "dim"}` }, pulse(s))),
-  h("span", { class: `cut ${ill(s.open?.level) ? s.open?.level : "dim"}`, title: s.open?.text }, s.open?.brief || s.open?.text || "-"),
+  h("span", { class: `cut ${ill(s.open?.level) && !s.open?.tls ? s.open?.level : "dim"}`, title: s.open?.text }, s.open?.tls ? "-" : s.open?.brief || s.open?.text || "-"),
   cols.slice(1).map((name) => {
     const c = check(s, name), was = before(s, c), text = !c || c.level === "skip" ? "-" : c.text + (c.part ? "?" : "");
+    if (name === cols[1] && s.open?.tls) return h("span", { key: name, class: "who", title: s.open.text }, h("span", { class: "cut bad" }, s.open.brief || s.open.text), h("small", { class: "cut dim" }, was ? `${text}, ${ago(was)}` : text));
     return h("span", { key: name, class: was ? "who" : `cut ${ill(c?.level) ? c?.level : "dim"}`, title: was ? `Прежний ответ, ${ago(was)}` : c?.part ? "Прочитано не все" : undefined },
       was ? [h("span", { class: `cut ${ill(c?.level) ? c?.level : "dim"}` }, text), h("small", { class: "cut dim" }, ago(was))] : text);
   }));
@@ -62,8 +61,11 @@ export function drawRows(box, list, on, empty, first, odd) {
   const all = list.flatMap((g) => g.items), stop = all.some((s) => s.name === on) ? on : all[0]?.name;
   const rest = odd.length ? [h("div", { key: "odd", class: "head" }, "Не проверяются", h("i", null, odd.length)), ...odd.map((o) => h("div", { key: `odd ${o.item}`, class: "odd" },
     h("div", { class: "grow" }, h("div", { class: "cut" }, o.host), h("small", { class: "warn wrap" }, o.why)), dialog("Исправить", "edit", "edit", o.item)))] : [];
+  const held = document.activeElement instanceof HTMLElement && box.contains(document.activeElement) ? document.activeElement : null;
   render(all.length || rest.length ? [...list.flatMap((g) => [h("div", { key: g.title, class: "head" }, g.title, h("i", null, g.items.length)), ...g.items.map((s) => row(s, s.name === on, s.name === stop))]), ...rest]
-    : h("div", { key: "empty", class: "empty" }, empty, first && h("p", { class: "side" }, dialog("Добавить сайт", "plus", "add", ""), once("Разовая проверка", ""))), box);
+    : h("div", { key: "empty", class: "empty" }, empty, first && h("p", { class: "side" }, dialog("Добавить сайт", "plus", "add", ""))), box);
+  // Строка, переехавшая в другую группу, в WebKit теряет фокус.
+  if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true });
 }
 
 /** @param {SiteStep} s */
@@ -136,8 +138,8 @@ function headline(s) {
   return o.level === "bad" ? ["bad", `Не открывается. ${o.text}`] : o.level === "warn" ? ["warn", `Отвечает с замечанием. ${o.text}`] : ["ok", `Отвечает: ${o.text}`];
 }
 
-/** @param {Site} s @param {Note | null} n */
-function card(s, n) {
+/** Все, что знает мониторинг, вместе с действиями. @param {Site} s @param {Note | null} n */
+export function monitoring(s, n) {
   // Причина отказа сайта уже в первой фразе, если ее назвала более новая проверка по шагам.
   const list = [...s.checks ?? []].filter((c) => ill(c.level) && !(c.name === "сайт" && s.open?.from !== "check")).sort((a, b) => severity.indexOf(a.level) - severity.indexOf(b.level) || cols.indexOf(a.name) - cols.indexOf(b.name));
   const [tone, text] = headline(s), closed = s.open?.level === "bad", busy = !!s.steps?.busy, asking = busy || s.busy;
@@ -150,17 +152,17 @@ function card(s, n) {
   /** @param {string} cls */
   const walk = (cls) => busy ? button("Остановить", "stop", "steps-stop", [s.name], cls) : button("Проверить по шагам", "steps", "steps", [s.name], cls);
   /** @param {string} cls */
-  const check = (cls) => button(s.busy ? "Проверяю..." : "Проверить сейчас", "refresh", "sites", [s.name], cls, s.busy);
+  const check = (cls) => button(s.busy ? "Проверяю..." : "Обновить мониторинг", "refresh", "sites", [s.name], cls, s.busy);
   return [
-    h("div", { key: "title", class: "titled" }, h("div", { class: "named" }, h("h1", { class: "sel wrap" }, s.name), dialog("Изменить или убрать из списка", "edit", "edit", s.name, true)), h("div", { class: `${tone} sel` }, text), h("div", { class: `small ${s.open && Date.now() - s.open.at > day ? "seen warn" : "dim"}` }, s.open ? `${asking ? `До этого: ${s.open.brief || s.open.text}` : "С этой машины"}, ${s.open.from === "steps" ? "проверка по шагам" : s.open.from === "watch" ? "наблюдение" : "обычная проверка"} ${ago(s.open.at)}` : "")),
+    h("div", { key: "title", class: "titled" }, h("div", { class: "named" }, h("div", { class: `${tone} sel` }, text), dialog("Изменить или убрать из списка", "edit", "edit", s.name, true)), h("div", { class: `small ${s.open && Date.now() - s.open.at > day ? "seen warn" : "dim"}` }, s.open ? `${asking ? `До этого: ${s.open.brief || s.open.text}` : "С этой машины"}, ${s.open.from === "steps" ? "проверка по шагам" : s.open.from === "watch" ? "наблюдение" : "обычная проверка"} ${ago(s.open.at)}` : "")),
     told(n),
     list.length > 0 && h("div", { key: "causes", class: "causes sel" }, list.map((c) => cause(c, s.open?.text ?? ""))),
     !asking && !list.length && s.at > 0 && !ill(s.open?.level) && h("div", { key: "calm", class: missed.length ? "dim" : "ok" }, missed.length ? `Замечаний нет, но проверено не все: ${missed.join(", ")}` : "Замечаний нет"),
-    h("div", { key: "main", class: "side" }, closed || busy ? walk("main") : main ? run(...main, "main") : check("main"), s.follow ? null : dialog("Следить", "eye", "follow", s.name)),
+    h("div", { key: "main", class: "side" }, closed || busy ? walk("") : main ? run(...main) : check(""), s.follow ? null : dialog("Следить", "eye", "follow", s.name)),
     s.follow && watching(s, s.follow),
     s.steps && ladder(s, s.steps),
     h("div", { key: "more", class: "more" }, closed || busy || main ? check("") : null, closed || busy ? null : walk(""),
-      Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => run(...r)), once("Разовая проверка и текст клиенту", s.name), run("Аудит снаружи", `audit ${s.name}`), other.map((c) => run(`tim ${c}`, c)),
+      Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => run(...r)), run("Аудит снаружи", `audit ${s.name}`), other.map((c) => run(`tim ${c}`, c)),
       button("Открыть в браузере", "open", "site", [s.name])),
     s.checks?.length ? h("div", { key: "checks", class: "log" }, h("h2", null, "Последняя проверка"), s.at > 0 && h("div", { class: `small seen ${Date.now() - s.at > day ? "warn" : "dim"}` }, `Проверено ${ago(s.at)}`), facts(s),
       s.checks.filter((c) => c.retry || c.unread).map((c) => h("div", { key: c.name, class: "warn small" }, c.retry ? `${c.name}: DNS ответил не на все. Не прочитано: ${c.retry.unread}, взято из ответа ${ago(c.retry.since)}` : `${c.name}: DNS не ответил про ${c.unread}`))) : null,
@@ -168,10 +170,17 @@ function card(s, n) {
   ];
 }
 
-/** @param {HTMLElement} box @param {Site | undefined} s @param {Note | null} n @param {string} hint @param {number} changed когда менялся журнал @param {() => void} again */
-export function drawCard(box, s, n, hint, changed, again) {
-  render(s ? h("div", { key: s.name, class: "card" }, card(s, n)) : h("div", { key: "empty", class: "empty" }, hint), box);
-  if (s && logs[s.name]?.at !== changed) load(s.name, changed, again);
+/** @param {HTMLElement} box @param {Site | undefined} s @param {boolean} star @param {Note | null} n @param {string} hint @param {number} changed @param {() => void} again */
+export function drawCard(box, s, star, n, hint, changed, again) {
+  render(s ? h("div", { key: s.name, class: "card" }, h("div", { key: "name", class: "named" }, h("h1", { class: "sel wrap" }, s.name),
+    h("button", { "data-star": s.name, "aria-pressed": star, title: star ? "Убрать из избранного" : "В избранное, до закрытия окна", "aria-label": "Избранное" }, h("span", { class: `glyph ${star ? "w-star" : ""}` }, glyph("star")))),
+    h("div", { key: "open", class: "side" }, h("button", { class: "main", "data-go": "once", "data-id": s.name, "data-tab": "" }, glyph("globe"), "Открыть карточку")), monitoring(s, n)) : h("div", { key: "empty", class: "empty" }, hint), box);
+  if (s) ensure(s.name, changed, again);
+}
+
+/** Журнал сайта на экране. @param {string} name @param {number} changed когда менялся журнал @param {() => void} again */
+export function ensure(name, changed, again) {
+  if (logs[name]?.at !== changed) load(name, changed, again);
 }
 
 /** @param {string} name @param {number} at @param {() => void} again */
@@ -196,4 +205,7 @@ export const flip = (name) => { if (!wide.delete(name)) wide.add(name); };
 export const leave = (boxes) => { for (const b of boxes) if (b) render(null, b); };
 
 /** @param {View} v @param {string} q */
-export const found = (v, q) => groups.map((title, i) => ({ title, items: (v.sites ?? []).filter((s) => s.group === i && s.name.toLowerCase().includes(q)) })).filter((g) => g.items.length);
+export const found = (v, q) => {
+  const list = (v.sites ?? []).filter((s) => s.name.toLowerCase().includes(q)), star = (/** @type {Site} */ s) => !!v.stars?.includes(s.name);
+  return [{ title: "Избранное", items: list.filter(star) }, ...groups.map((title, i) => ({ title, items: list.filter((s) => s.group === i && !star(s)) }))].filter((g) => g.items.length);
+};

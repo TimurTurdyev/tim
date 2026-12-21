@@ -36,7 +36,7 @@ var plainWords = map[string]struct{ said, todo string }{
 
 // Letter: итог для клиента обычным текстом. Технических значений и всего, что говорит об этом компьютере, в нем нет.
 func Letter(l Look, d *Diff) string {
-	out := []string{"Проверка сайта " + l.Show + ", " + l.Ended.Local().Format("02.01.2006 15:04"), ""}
+	out := []string{"Проверка сайта " + l.Show + ", " + l.when(d), ""}
 	out = append(out, l.Verdict.told()+".")
 	if todo := plainWords[l.Verdict.class()].todo; todo != "" {
 		out = append(out, "Что сделать: "+todo+".")
@@ -65,7 +65,7 @@ func (v Verdict) class() string {
 func (v Verdict) told() string { return plainWords[v.class()].said }
 
 func (d *Diff) told() []string {
-	since := "проверкой " + d.Since.Local().Format("02.01.2006 15:04")
+	since := "проверкой " + d.When()
 	if len(d.Changes) == 0 {
 		if len(d.Unsure) > 0 {
 			return []string{"Сравнить с " + since + " удалось не все: часть ответов не пришла. В остальном отличий нет."}

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/webnet"
 	"github.com/TimurTurdyev/tim/internal/webnet/fakenet"
 )
@@ -30,7 +31,7 @@ func TestLateOnce(t *testing.T) {
 	webnet.Use(n)
 	t.Cleanup(func() { webnet.Use(webnet.Net{}) })
 	o := newLiveOnce()
-	until := func(ready func(*onceView) bool) *onceView {
+	until := func(ready func(*oneoff.Saved) bool) *oneoff.Saved {
 		t.Helper()
 		for range 200 {
 			if _, v := o.see(); v != nil && ready(v) {
@@ -43,7 +44,7 @@ func TestLateOnce(t *testing.T) {
 	}
 	o.start(pulseGate{0, 1}, "slow.invalid")
 	o.start(pulseGate{0, 2}, "fast.invalid")
-	until(func(v *onceView) bool { return !v.Busy })
+	until(func(v *oneoff.Saved) bool { return !v.Busy })
 	close(free)
 	time.Sleep(100 * time.Millisecond)
 	_, v := o.see()
@@ -56,7 +57,7 @@ func TestLateOnce(t *testing.T) {
 		t.Fatal("опоздавший запуск выполнен")
 	}
 	o.start(pulseGate{0, 6}, "fast.invalid")
-	if v = until(func(v *onceView) bool { return !v.Busy }); v.Diff == nil || !strings.Contains(v.Letter, "По сравнению") {
+	if v = until(func(v *oneoff.Saved) bool { return !v.Busy }); v.Diff == nil || !strings.Contains(v.Letter, "По сравнению") {
 		t.Fatalf("%+v", v)
 	}
 	o.start(pulseGate{0, 7}, "slow.invalid")

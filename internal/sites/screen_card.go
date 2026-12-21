@@ -91,7 +91,7 @@ func (v *cardView) status() string {
 	case v.own != nil && v.own.run != nil:
 		return "мониторинг: " + v.own.doing()
 	case v.look != nil:
-		return "разовая проверка " + webDate(v.look.Ended)
+		return "разовая проверка " + v.ended()
 	case v.own != nil:
 		return "мониторинг: " + v.own.seen()
 	}
@@ -208,7 +208,7 @@ func (v *cardView) once(w int) []string {
 	}
 	out = append(out, verdictLines(l.Verdict, w)...)
 	if v.own != nil {
-		out = append(out, wrapped(ui.Dim("разовая проверка, "+webDate(l.Ended)), w, 2)...)
+		out = append(out, wrapped(ui.Dim("разовая проверка, "+v.ended()), w, 2)...)
 		if text := v.own.differs(l); text != "" {
 			out = append(out, wrapped(ui.Warn("\u25b2 "+text+": c"), w, 0)...)
 		}
@@ -227,11 +227,19 @@ func (v *cardView) once(w int) []string {
 	return out
 }
 
+// ended: время разовой проверки. Прежняя рядом могла пройти в ту же минуту.
+func (v *cardView) ended() string {
+	if v.saved != nil && v.saved.Diff != nil {
+		return oneoff.When(v.look.Ended, v.saved.Diff.Since)
+	}
+	return webDate(v.look.Ended)
+}
+
 func (v *cardView) tab(id string, w int) []string {
 	tabs, head := []oneoff.Tab(nil), ""
 	switch {
 	case v.look != nil:
-		tabs, head = v.look.Tabs, "Разовая проверка "+webDate(v.look.Ended)
+		tabs, head = v.look.Tabs, "Разовая проверка "+v.ended()
 		if v.look.Ended.IsZero() {
 			head = "Разовая проверка идет"
 		}

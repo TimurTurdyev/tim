@@ -34,6 +34,7 @@ type opened struct {
 	why, fix    string
 	at, asked   time.Time
 	kind        string // history.Check, Steps или Watch
+	live        bool   // ответ наблюдения, а не запись о перемене
 }
 
 // siteState: все, что об одном сайте известно на этой машине. at - когда была общая проверка, пусто - не было.
@@ -159,7 +160,7 @@ func (s *siteState) headline() (level.Level, string) {
 	switch {
 	case o == nil:
 		return level.Skip, "открывается ли, еще не проверяли"
-	case o.kind == history.Watch:
+	case o.kind == history.Watch && !o.live:
 		return o.level, "последняя смена состояния: " + o.text
 	case o.level == level.Bad:
 		return o.level, "не открывается: " + o.text

@@ -92,7 +92,7 @@ func ofSteps(r *reach.Result) *opened {
 	if r == nil || r.Level == report.Skip {
 		return nil
 	}
-	o := &opened{Level: r.Level, Text: r.Text, Brief: r.Brief, At: millis(r.Ended), From: history.Steps, asked: millis(r.Started)}
+	o := &opened{Level: r.Level, Text: r.Text, Brief: r.Brief, At: millis(r.Ended), From: history.Steps, asked: millis(r.Started), TLS: r.Stop == reach.TLS}
 	if r.Stop == "" {
 		o.Text, o.Brief = r.Brief, ""
 	}

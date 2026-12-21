@@ -29,7 +29,7 @@ const maxBody = 2*kit.MaxText*6 + kit.MaxPhoto // текст в JSON бывае�
 
 // desktopTools: разделу "Инструменты" от окна нужны буфер и выбор места. Данные здесь не остаются.
 type desktopTools struct {
-	copy  func(text string)
+	copy  func(text string) error
 	paste func() (string, bool)             // только по кнопке: сам tim буфер не читает
 	ask   func(name string) (string, error) // путь новой копии, пусто - передумали
 
@@ -51,7 +51,10 @@ func (t *desktopTools) api(mux *http.ServeMux) {
 			answer(w, saved{Error: "не скопировано: слишком много"})
 			return
 		}
-		t.copy(string(text))
+		if err := t.copy(string(text)); err != nil {
+			answer(w, saved{Error: "не скопировано: " + err.Error()})
+			return
+		}
 		answer(w, saved{})
 	})
 	mux.HandleFunc("POST /api/tool/paste", func(w http.ResponseWriter, _ *http.Request) {

@@ -300,12 +300,12 @@ func (l *Look) speedRows() []Row {
 	out := make([]Row, 0, len(l.Speed))
 	for _, t := range l.Speed {
 		r := Row{ID: t.ID, Name: t.Name, State: t.State, Level: report.Skip, Note: what[t.ID], Ms: t.Ms}
-		switch {
-		case t.State == Found:
+		switch t.State {
+		case Found:
 			r.Level, r.Text = report.Info, strconv.FormatInt(t.Ms, 10)+" мс"
-		case t.State == Unknown:
+		case Unknown:
 			r.Text = "Ответа не было, мерить нечего"
-		case t.State == Skipped:
+		case Skipped:
 			r.Text = "Не дошло"
 		}
 		out = append(out, r)

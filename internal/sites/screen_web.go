@@ -9,10 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/TimurTurdyev/tim/internal/app"
-	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/runner"
@@ -22,7 +20,6 @@ import (
 
 const (
 	webTitle  = "Веб"
-	webChange = 8 // сколько последних перемен показывать
 	webMemory = "Живет, пока открыт tim. На диск не пишется, убранное не вернуть"
 )
 
@@ -161,7 +158,7 @@ func recentData(recent []oneoff.Brief, empty string, reports bool) tui.BoardData
 		}
 		c := &tui.Card{Cut: true, Title: r.Show, Sub: "разовая проверка", About: []string{level.Lamp(r.Level, text)}, Enter: "карточка с вкладками"}
 		if !r.At.IsZero() {
-			c.Sub += ", " + webDate(r.At)
+			c.Sub += ", " + oneoff.When(r.At, r.Since)
 		}
 		if reports {
 			c.Enter = "отчет целиком"
@@ -171,7 +168,7 @@ func recentData(recent []oneoff.Brief, empty string, reports bool) tui.BoardData
 			if r.Changes > 0 {
 				said = ui.Count(r.Changes, "отличие", "отличия", "отличий")
 			}
-			c.Facts = append(c.Facts, tui.Fact{Label: "сравнение", Value: said + " от проверки " + webDate(r.Since)})
+			c.Facts = append(c.Facts, tui.Fact{Label: "сравнение", Value: said + " от проверки " + oneoff.When(r.Since, r.At)})
 		}
 		row := tui.BoardRow{ID: r.Host, Find: r.Show, Card: c}
 		row.Cells = ui.Pad(ui.Clip(r.Show, hostW-1), hostW) + ui.Pad(level.Lamp(r.Level, ui.Clip(text, answerW-4)), answerW) + when
@@ -223,7 +220,7 @@ func watchLines(s Daily, hosts []string, odd []Odd, bad error, w int) []string {
 	fact("не смотрит", "SEO, скорость и другие страницы: это видно разовой проверке")
 	fact("уведомит", "на этой машине и только если стало хуже")
 	out = append(out, "", tui.PageHead("Последние перемены"))
-	list, err := lastChanges(hosts)
+	list, err := LastChanges(hosts)
 	if err != nil {
 		add(ui.Bad("\u2715 " + ui.ShortErr(err)))
 	}
@@ -231,7 +228,7 @@ func watchLines(s Daily, hosts []string, odd []Odd, bad error, w int) []string {
 		add(ui.Dim("Перемен в истории нет"))
 	}
 	for _, c := range list {
-		add(ui.Dim(webDate(c.at)+"  ") + ui.Strong(c.host) + "  " + c.text)
+		add(ui.Dim(webDate(c.At)+"  ") + ui.Strong(c.Host) + "  " + c.Text)
 	}
 	return out
 }
@@ -249,30 +246,6 @@ func watchScope(hosts []string, odd []Odd) string {
 		text += ", " + ui.Warn("не проверяются: "+strings.Join(names, ", "))
 	}
 	return text
-}
-
-type siteChange struct {
-	host, text string
-	at         time.Time
-}
-
-// lastChanges: последние перемены из журналов всех сайтов, новые первыми.
-func lastChanges(hosts []string) ([]siteChange, error) {
-	var out []siteChange
-	var broken []error
-	for _, h := range hosts {
-		list, err := history.List(h)
-		if err != nil {
-			broken = append(broken, err)
-		}
-		for _, e := range list {
-			for _, c := range e.Changes {
-				out = append(out, siteChange{h, c, e.Asked})
-			}
-		}
-	}
-	slices.SortStableFunc(out, func(a, b siteChange) int { return b.at.Compare(a.at) })
-	return out[:min(len(out), webChange)], errors.Join(broken...)
 }
 
 // copyLetter копирует тот отчет, что на экране: новый мог прийти, пока тянулись к клавише.

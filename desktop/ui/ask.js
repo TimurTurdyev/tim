@@ -1,0 +1,159 @@
+// Строка "домен или URL": одна на раздел и на карточку. Имя разбирает Go, в сеть оно уходит только по кнопке или Enter.
+import { h } from "./vendor/preact/index.js";
+import { icon } from "./html.js";
+
+/** @import { Once, View } from "./types.js" */
+/** @typedef {{ act: (what: string, ...args: string[]) => unknown, redraw: () => void, toast: (text: string) => void, card: () => void }} Host */
+
+/** Набранное и что о нем сказал Go. */
+let name = "", known = "", label = "", trimmed = false, error = "", asked = 0;
+/** Номер последней команды и чья карточка открыта у Go. */
+let turn = 0, opened = "";
+/** @type {Host} */
+let host = { act: () => {}, redraw: () => {}, toast: () => {}, card: () => {} };
+/** @type {View["onceGate"]} */
+let gate = { era: 0, turn: 0 };
+/** @type {Once | undefined} */
+let last;
+
+/** @param {string} name */
+export const glyph = (name) => h("span", { class: "glyph", dangerouslySetInnerHTML: { __html: icon(name) } });
+/** Рядом с другим временем той же минуты видны и секунды, иначе их не различить. @param {string | number | undefined} at @param {string | number} [beside] */
+export function stamp(at, beside) {
+  if (!at) return "";
+  const minute = (/** @type {string | number} */ t) => Math.floor(new Date(t).getTime() / 60e3);
+  return new Date(at).toLocaleString("ru", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: beside && minute(at) === minute(beside) ? "2-digit" : undefined }).replace(",", "");
+}
+
+/** @param {Record<string, string>} what @returns {Promise<{ host?: string, show?: string, trimmed?: boolean, error?: string }>} */
+async function call(what) {
+  try {
+    return await (await fetch("/api/once", { method: "POST", body: new URLSearchParams(what) })).json();
+  } catch {
+    return { error: "tim не ответил, попробуй еще раз" };
+  }
+}
+
+/** Последняя отправленная команда. @type {Promise<unknown>} */
+let queue = Promise.resolve();
+/** Сколько раз окно закрывали: команда из прежней жизни в сеть уже не уйдет. */
+let life = 0;
+/** Команды идут строго друг за другом: следующая уходит, когда Go ответил на прежнюю. Об отказе говорится вслух.
+ * @param {string} what @param {Record<string, string>} [more] @returns {ReturnType<typeof call>} */
+export function order(what, more = {}) {
+  const now = life, sent = { do: what, era: String(gate.era), turn: String(turn = Math.max(turn, gate.turn) + 1), ...more };
+  /** @type {ReturnType<typeof call>} */
+  const going = queue.then(() => now === life ? call(sent) : {});
+  queue = going;
+  going.then((got) => { if (got.error && now === life) host.toast(got.error.charAt(0).toUpperCase() + got.error.slice(1)); });
+  return going;
+}
+
+/** Карточку открыли, а Go ее еще не показал. */
+export const pending = () => !!known && opened === known && last?.host !== known;
+/** Что стоит в поле, даже если имя еще не разобрано. */
+export const draft = () => name;
+/** Имя, о котором сейчас речь. */
+export const named = () => known;
+/** Карточка этого имени, если Go ее уже показывает. */
+export const card = () => last?.host === known ? last : undefined;
+
+/** @param {View} v @param {Host} to */
+export function sync(v, to) {
+  host = to;
+  gate = v.onceGate;
+  last = v.once;
+}
+
+/** @param {{ host?: string, show?: string, trimmed?: boolean, error?: string }} got */
+function take(got) {
+  known = got.host ?? "";
+  label = got.show && got.show !== known ? `${got.show} (${known})` : known;
+  trimmed = !!got.trimmed;
+  error = got.error ?? "";
+}
+
+/** @param {string} text @param {boolean} [open] показать карточку имени, как только оно станет известно */
+async function type(text, open = false) {
+  name = text;
+  known = label = error = "";
+  trimmed = false;
+  const now = ++asked;
+  host.redraw();
+  if (!text.trim()) return;
+  const got = await call({ do: "name", name: text });
+  if (now !== asked) return;
+  take(got);
+  if (open) enter();
+  host.redraw();
+}
+
+/** Карточка без проверки: сеть за этим не стоит. */
+function enter() {
+  if (!known || opened === known) return;
+  opened = known;
+  order("open", { name: known });
+}
+
+/** Имя подставлено, проверка не начата. @param {string} text @param {boolean} sure имя из своих или недавних, оно уже точное */
+export function fill(text, sure) {
+  if (!sure) return type(text, true);
+  asked++;
+  name = known = label = text;
+  trimmed = false;
+  error = "";
+  enter();
+}
+
+export async function start() {
+  if (!known) return;
+  const now = ++asked, sent = known;
+  // От ссылки остается только имя: в пути и параметрах мог быть ключ.
+  name = opened = sent;
+  trimmed = false;
+  const going = order("start", { name: sent });
+  host.card();
+  const got = await going;
+  if (now !== asked) return;
+  take(got);
+  host.redraw();
+}
+
+export const stop = () => { order("stop"); };
+
+/** Ушли с карточки: проверка кончается, законченный итог остается в недавних. Имя, которое еще разбирали, не откроется. */
+export function leave() {
+  clear();
+  if (!opened) return;
+  opened = "";
+  order("leave");
+}
+
+/** Набранное не хранится: в ссылке мог быть ключ. */
+export function clear() {
+  name = known = label = error = "";
+  trimmed = false;
+  asked++;
+}
+
+/** Окно закрыли. */
+export function wipe() {
+  life++;
+  queue = Promise.resolve();
+  opened = "";
+  clear();
+}
+
+/** @param {boolean} home строка раздела: проверка откроет карточку */
+export function form(home) {
+  const o = card(), busy = !home && !!o?.busy, again = !home && !!o?.done;
+  return h("div", { key: "form", class: "o-form" },
+    h("div", { class: "o-line" },
+      h("input", { id: "once-name", value: name, readOnly: busy, placeholder: "Домен или URL: example.com", "aria-label": "Домен или URL", spellcheck: false, autocomplete: "off", autocapitalize: "off", "aria-describedby": "once-about",
+        onInput: (/** @type {Event} */ e) => { if (e.currentTarget instanceof HTMLInputElement) type(e.currentTarget.value); },
+        onKeyDown: (/** @type {KeyboardEvent} */ e) => { if (e.key === "Enter") { e.preventDefault(); if (!e.repeat && !busy) start(); } } }),
+      h("button", { id: "once-go", class: busy ? "" : "main", disabled: !busy && !known, onKeyDown: (/** @type {KeyboardEvent} */ e) => { if (e.repeat) e.preventDefault(); }, onClick: () => busy ? stop() : start() },
+        glyph(busy ? "stop" : again ? "refresh" : "search"), busy ? "Остановить" : again ? "Проверить еще раз" : "Проверить")),
+    h("div", { id: "once-about", class: `small ${error ? "bad" : "dim"}`, role: "status" }, error ? error.charAt(0).toUpperCase() + error.slice(1)
+      : `${trimmed ? `Из ссылки взято имя ${label}. ` : ""}${known ? `Проверю https://${label}/` : "Свой сайт или сайт клиента"}: публичный DNS (Cloudflare или Google) и HTTPS к корню, без записи в историю мониторинга`));
+}

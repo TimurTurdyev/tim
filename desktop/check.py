@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
-модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools --logins, --album, --quick, --results, --once, --servers, --sites или --requests."""
+модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools --logins, --album, --quick, --results, --once, --web, --servers, --sites или --requests."""
 import check_album
 import check_logins
 import check_once
@@ -10,6 +10,7 @@ import check_results
 import check_servers
 import check_sites
 import check_tools
+import check_web
 import base64, contextlib, datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -191,9 +192,9 @@ def back_section():
     click("[data-row='mail.invalid']")
     ok("переход из меню возврата не оставляет", js("!$('[data-back]')") is True)
     click("aside [data-run='cert mail.invalid']")
-    ok("из разбора видно, куда вернуться", wait("text('h1') === 'cert mail.invalid' && text('[data-back]') === 'Сайты'"), js("text('header')"))
+    ok("из разбора видно, куда вернуться", wait("text('h1') === 'cert mail.invalid' && text('[data-back]') === 'Веб'"), js("text('header')"))
     key("Escape")
-    same = "text('h1') === 'Сайты' && $('#filter').value === 'mail' && $('.row.on').dataset.row === 'mail.invalid' && document.querySelectorAll('.row.site').length === 1"
+    same = "text('h1') === 'Веб' && $('#filter').value === 'mail' && $('.row.on').dataset.row === 'mail.invalid' && document.querySelectorAll('.row.site').length === 1"
     ok("Esc вернул строку и фильтр", wait(same), js("text('header')"))
     click("aside [data-run='cert mail.invalid']")
     wait("text('h1') === 'cert mail.invalid'")
@@ -515,6 +516,10 @@ def scenario(home, probe, twin, mark):
         wait("!!$('nav')")
         js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
         return check_once.run(sys.modules[__name__], home)
+    if "--web" in sys.argv:
+        wait("!!$('nav')")
+        js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
+        return check_web.run(sys.modules[__name__], home)
     if "--requests" in sys.argv:
         wait("!!$('nav')")
         js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")

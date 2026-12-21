@@ -51,6 +51,8 @@ type opened struct {
 	At    int64        `json:"at"`
 	From  string       `json:"from"`
 
+	TLS bool `json:"tls,omitempty"` // до ответа не дошло: оборвалось на сертификате или шифровании
+
 	asked int64 // когда спросили: по нему и видно, чей ответ новее
 }
 
@@ -210,6 +212,7 @@ func (a *desk) listSites() ([]string, error) {
 		a.dropGone(hosts)
 		v.Sites, v.SitesKnown, v.SitesLog, v.SitesOdd, v.domainNews = list, true, logs, odd, news
 	})
+	a.once.tell()
 	return hosts, nil
 }
 
@@ -239,6 +242,9 @@ func (a *desk) showSite(host string, turn int) {
 		fresh.Busy, fresh.turn = v.Sites[i].Busy && v.Sites[i].turn != turn, v.Sites[i].turn
 		v.Sites[i], v.SitesLog = fresh, logs
 	})
+	if _, card := a.once.see(); card != nil && card.Host == host {
+		a.once.tell()
+	}
 }
 
 // watchSites: список, проверки и журнал меняет и tim в терминале. Перечитываются, только когда файлы другие.

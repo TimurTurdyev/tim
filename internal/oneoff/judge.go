@@ -177,7 +177,7 @@ func (l *Look) answer(w *reach.Result) Verdict {
 	case n >= 300 && n != 304:
 		l.moved(w.Redirect, &v)
 	default:
-		v.Level, v.Text, v.Why = report.OK, "Главный адрес отвечает, код "+code, "Сертификат принят. Содержимое и остальные страницы проверка не смотрела"
+		v.Level, v.Text, v.Why = report.OK, "Главный адрес отвечает, код "+code, "Сертификат принят. Другие страницы сайта не проверялись"
 	}
 	return v
 }

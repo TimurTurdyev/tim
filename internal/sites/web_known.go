@@ -1,6 +1,8 @@
 package sites
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,11 +17,28 @@ const (
 	unwatched   = "Мониторинг этого не смотрит, нужна разовая проверка"
 	neverSeen   = "Еще не проверяли"
 	registerRow = "Регистрация"
+
+	webChange = 8 // сколько последних перемен показывать
 )
 
-// KnownTabs: что мониторинг знает о своем сайте, по тем же разделам, что у разовой проверки. В сеть не ходит.
-func KnownTabs(host string) []oneoff.Tab {
+// Seen: последний ответ идущего наблюдения. В журнал попадают только перемены, поэтому его знает лишь тот, кто следит.
+type Seen struct {
+	Level level.Level
+	Text  string
+	At    time.Time
+}
+
+func stateSeen(host string, last *Seen) siteState {
 	s := stateOf(host)
+	if last != nil && (s.open == nil || last.At.After(s.open.asked)) {
+		s.open = &opened{level: last.Level, text: last.Text, at: last.At, asked: last.At, kind: history.Watch, live: true}
+	}
+	return s
+}
+
+// KnownTabs: что мониторинг знает о своем сайте, по тем же разделам, что у разовой проверки. В сеть не ходит.
+func KnownTabs(host string, last *Seen) []oneoff.Tab {
+	s := stateSeen(host, last)
 	return s.tabs()
 }
 
@@ -118,8 +137,8 @@ func dated(what string, at time.Time) string {
 }
 
 // Differs: разовая проверка новее того, что знает мониторинг, и говорит другое. Пусто - расхождения нет.
-func Differs(host string, l *oneoff.Look) string {
-	s := stateOf(host)
+func Differs(host string, last *Seen, l *oneoff.Look) string {
+	s := stateSeen(host, last)
 	return s.differs(l)
 }
 
@@ -131,5 +150,31 @@ func (s *siteState) differs(l *oneoff.Look) string {
 		return ""
 	}
 	_, was := s.headline()
-	return "Мониторинг говорит о другом: " + was + ", " + webDate(s.open.at) + ". Данные мониторинга старше, обнови их"
+	return "Мониторинг говорит о другом: " + was + ", " + oneoff.When(s.open.at, l.Ended) + ". Данные мониторинга старше, обнови их"
+}
+
+// SiteChange: перемена из журнала одного сайта.
+type SiteChange struct {
+	Host string    `json:"host"`
+	Text string    `json:"text"`
+	At   time.Time `json:"at"`
+}
+
+// LastChanges: последние перемены из журналов всех сайтов, новые первыми.
+func LastChanges(hosts []string) ([]SiteChange, error) {
+	var out []SiteChange
+	var broken []error
+	for _, h := range hosts {
+		list, err := history.List(h)
+		if err != nil {
+			broken = append(broken, err)
+		}
+		for _, e := range list {
+			for _, c := range e.Changes {
+				out = append(out, SiteChange{h, c, e.Asked})
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b SiteChange) int { return b.At.Compare(a.At) })
+	return out[:min(len(out), webChange)], errors.Join(broken...)
 }

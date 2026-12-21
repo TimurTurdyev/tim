@@ -91,6 +91,8 @@ func (d *desktopRequests) take(ctx context.Context, q taking) saved {
 	if q.File {
 		return d.tools.place(ctx, name, data)
 	}
-	d.tools.copy(string(data))
+	if err := d.tools.copy(string(data)); err != nil {
+		return saved{Error: "не скопировано: " + err.Error()}
+	}
 	return saved{}
 }

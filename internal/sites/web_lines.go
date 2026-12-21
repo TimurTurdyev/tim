@@ -10,10 +10,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
-const (
-	tabNameW = 14
-	webTime  = "02.01.2006 15:04"
-)
+const tabNameW = 14
 
 var partNames = map[string]string{"site": "Сайт", "mail": "Почта", "dns": "DNS"}
 
@@ -113,7 +110,7 @@ func diffLines(d *oneoff.Diff, w int) []string {
 	if d == nil {
 		return nil
 	}
-	out := []string{"", ui.Strong("По сравнению с " + d.Since.Local().Format(webTime))}
+	out := []string{"", ui.Strong("По сравнению с " + d.When())}
 	if len(d.Changes) == 0 && len(d.Unsure) == 0 {
 		return append(out, "ничего не изменилось")
 	}
@@ -152,4 +149,4 @@ func wrapped(text string, w, indent int) []string {
 	return lines
 }
 
-func webDate(t time.Time) string { return t.Local().Format(webTime) }
+func webDate(t time.Time) string { return oneoff.When(t, time.Time{}) }

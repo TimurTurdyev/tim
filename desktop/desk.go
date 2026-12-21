@@ -14,6 +14,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/cache"
+	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/sites"
 	"github.com/TimurTurdyev/tim/report"
 )
@@ -33,32 +34,34 @@ var extra func(a *desk, what, arg string)
 
 // view: все, что знает страница. Времена - миллисекунды эпохи, 0 - еще не было.
 type view struct {
-	Mac          bool         `json:"mac"`
-	Ports        []port       `json:"ports"`
-	PortsAt      int64        `json:"portsAt"`
-	PortsError   string       `json:"portsError"`
-	Servers      []server     `json:"servers"`
-	ServersKnown bool         `json:"serversKnown"` // список из ~/.ssh/config прочитан
-	Pulse        *pulseView   `json:"pulse,omitempty"`
-	PulseGate    pulseGate    `json:"pulseGate"`
-	Once         *onceView    `json:"once,omitempty"`
-	OnceGate     pulseGate    `json:"onceGate"`
-	Logins       []login      `json:"logins"`
-	LoginsKnown  bool         `json:"loginsKnown"`
-	LoginsError  string       `json:"loginsError"`
-	Mods         []*mod       `json:"mods"`
-	Sites        []site       `json:"sites"`
-	SitesKnown   bool         `json:"sitesKnown"` // список из конфига прочитан
-	SitesError   string       `json:"sitesError"`
-	SitesOdd     []sites.Odd  `json:"sitesOdd,omitempty"` // записи списка, которые не проверяются
-	SitesLog     int64        `json:"sitesLog"`           // когда менялся журнал проверок
-	Daily        *sites.Daily `json:"daily,omitempty"`
-	Machine      mac          `json:"machine"`
-	Troubles     []trouble    `json:"troubles"`
-	Summary      summary      `json:"summary"`
-	Runs         []*run       `json:"runs"`
-	Disk         diskView     `json:"disk"`
-	Commands     []reader     `json:"commands"`
+	Mac          bool           `json:"mac"`
+	Ports        []port         `json:"ports"`
+	PortsAt      int64          `json:"portsAt"`
+	PortsError   string         `json:"portsError"`
+	Servers      []server       `json:"servers"`
+	ServersKnown bool           `json:"serversKnown"` // список из ~/.ssh/config прочитан
+	Pulse        *pulseView     `json:"pulse,omitempty"`
+	PulseGate    pulseGate      `json:"pulseGate"`
+	Once         *onceView      `json:"once,omitempty"`
+	OnceGate     pulseGate      `json:"onceGate"`
+	Recent       []oneoff.Brief `json:"recent"` // разовые проверки этого окна, последние сверху
+	Stars        []string       `json:"stars"`  // избранные из своих сайтов
+	Logins       []login        `json:"logins"`
+	LoginsKnown  bool           `json:"loginsKnown"`
+	LoginsError  string         `json:"loginsError"`
+	Mods         []*mod         `json:"mods"`
+	Sites        []site         `json:"sites"`
+	SitesKnown   bool           `json:"sitesKnown"` // список из конфига прочитан
+	SitesError   string         `json:"sitesError"`
+	SitesOdd     []sites.Odd    `json:"sitesOdd,omitempty"` // записи списка, которые не проверяются
+	SitesLog     int64          `json:"sitesLog"`           // когда менялся журнал проверок
+	Daily        *sites.Daily   `json:"daily,omitempty"`
+	Machine      mac            `json:"machine"`
+	Troubles     []trouble      `json:"troubles"`
+	Summary      summary        `json:"summary"`
+	Runs         []*run         `json:"runs"`
+	Disk         diskView       `json:"disk"`
+	Commands     []reader       `json:"commands"`
 
 	domainNews []report.Finding
 	started    int64
@@ -357,7 +360,10 @@ func (a *desk) do(what string, args []string) {
 	case "stop":
 		a.stopPort(arg)
 	case "copy":
-		a.tools.copy(arg)
+		if err := a.tools.copy(arg); err != nil {
+			a.say("Не скопировано: " + err.Error())
+			return
+		}
 		a.say("Скопировано")
 	case "browse":
 		if n := num(0); n > 0 {

@@ -30,7 +30,12 @@ const policyExtra = " http://127.0.0.1:*"
 // newTools: системный буфер и окно выбора подменены файлами домашней папки проверки.
 func (a *desk) newTools() *desktopTools {
 	return &desktopTools{
-		copy: func(text string) { _ = os.WriteFile(paths.Home()+"/clipboard", []byte(text), 0o600) },
+		copy: func(text string) error {
+			if _, err := os.Stat(paths.Home() + "/clipboard-broken"); err == nil {
+				return errors.New("буфер не принял текст")
+			}
+			return os.WriteFile(paths.Home()+"/clipboard", []byte(text), 0o600)
+		},
 		paste: func() (string, bool) {
 			text, err := os.ReadFile(paths.Home() + "/clipboard")
 			return string(text), err == nil

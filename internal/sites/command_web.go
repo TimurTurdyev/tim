@@ -246,7 +246,7 @@ func freeFile(path, host string) (string, error) {
 	st, err := os.Stat(path)
 	if err == nil && st.IsDir() {
 		path = filepath.Join(path, oneoff.FileName(host, time.Now()))
-		st, err = os.Stat(path)
+		_, err = os.Stat(path)
 	}
 	if err == nil {
 		return "", ui.Errorf("файл уже есть, поверх не пишу: %s", path)

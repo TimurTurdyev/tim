@@ -122,8 +122,11 @@ func (a *desk) runLine(line string, sure bool) {
 		a.call("open", "disk")
 		return
 	case how == runTerminal:
-		a.tools.copy("tim " + line)
-		a.say("Этой команде нужен терминал, она скопирована: tim " + line)
+		text := "Этой команде нужен терминал, она скопирована: tim "
+		if a.tools.copy("tim "+line) != nil {
+			text = "Этой команде нужен терминал: tim "
+		}
+		a.say(text + line)
 		return
 	case how == runManual:
 		a.say("Запросы отсюда не отправляются: открой раздел \"Запросы\"")

@@ -1,6 +1,7 @@
 // Состояние окна и события. Данные приходят из Go целиком, страница помнит только, что выбрано и открыто.
-import { age, ago, bytes, esc, icon, put, span } from "./html.js";
+import { age, ago, bytes, count, esc, icon, put, span } from "./html.js";
 import * as album from "./album.js";
+import * as asking from "./ask.js";
 import * as logins from "./logins.js";
 import * as once from "./once.js";
 import * as pulse from "./pulse.js";
@@ -10,12 +11,13 @@ import * as siteList from "./sitelist.js";
 import * as tools from "./tools.js";
 import { ghosts, noteOf, noteOfRun } from "./told.js";
 import * as views from "./views.js";
+import * as web from "./web.js";
 
 /** @import { Level, Mod, Result, Trouble, View } from "./types.js" */
 /** @import { Ghost, Left } from "./told.js" */
 /** Находка Cmd+K. does - что сделает Enter, text - слова, по которым ищется. @typedef {{ icon: string, title: string, note: string, kind: string, does: string, go: [string, string?], level?: Level, text?: string, near?: number, run?: string, typed?: boolean, type?: string }} Hit */
 /** shown - находки на экране, pick - какая из них выбрана: обновление списка ее не подменит. lost - выбранная исчезла, сама новая не выберется. back - разбор, из которого вернулись: его итог виден до первой буквы. @typedef {{ query: string, pick: string, shown: Hit[], lost?: boolean, back?: string }} Search */
-/** Место, куда можно вернуться: раздел, строка, фильтр, прокрутка и поиск, если пришли из него; left - что было на экране. @typedef {{ at: string, id?: string, filter: string, scroll: number, search: Search | null, left: Left }} Place */
+/** Место, куда можно вернуться: раздел, строка, фильтр, прокрутка и поиск, если пришли из него; left - что было на экране. @typedef {{ at: string, id?: string, filter: string, scroll: number, search: Search | null, left: Left, tab: string }} Place */
 
 const maxFound = 7;
 /** Сколько видна строка на месте ушедшей беды: недолго, а если на ней стоят, то дольше. */
@@ -23,14 +25,14 @@ const ghostKept = 2 * 60e3, ghostHeld = 10 * 60e3;
 const inMenu = location.search === "?menu";
 
 /** @type {View} */
-let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, pulseGate: { era: 0, turn: 0 }, onceGate: { era: 0, turn: 0 }, logins: null, loginsKnown: false, loginsError: "", mods: null,
+let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, pulseGate: { era: 0, turn: 0 }, onceGate: { era: 0, turn: 0 }, recent: null, stars: null, logins: null, loginsKnown: false, loginsError: "", mods: null,
   sites: null, sitesKnown: false, sitesError: "", sitesLog: 0, troubles: null, summary: { mood: "asleep", text: "Собираю данные", note: "", slash: "", blink: "" }, runs: null, commands: null,
   disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
   machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
-  { id: "sites", title: "Сайты", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }, { id: "disk", title: "Диск", icon: "disk" }, { id: "tools", title: "Инструменты", icon: "tools" }, { id: "requests", title: "Запросы", icon: "send" }];
+  { id: "sites", title: "Веб", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }, { id: "disk", title: "Диск", icon: "disk" }, { id: "tools", title: "Инструменты", icon: "tools" }, { id: "requests", title: "Запросы", icon: "send" }];
 /** Места внутри раздела: в меню слева их нет, выделен сам раздел. */
-const inner = [{ id: "logins", title: "Входы SSH", icon: "lock", of: "servers" }, { id: "once", title: "Разовая проверка", icon: "check", of: "sites" }];
+const inner = [{ id: "logins", title: "Входы SSH", icon: "lock", of: "servers" }, { id: "once", title: "Карточка сайта", icon: "globe", of: "sites" }];
 const places = [...sections, ...inner];
 let at = "now";
 let filter = "";
@@ -58,6 +60,8 @@ const $ = (q) => document.querySelector(q);
 /** @param {string} what @param {...string} args */
 const act = (what, ...args) => fetch(`/api/do?${new URLSearchParams([["what", what], ...args.map((a) => ["arg", a])])}`, { method: "POST" });
 const isList = () => at !== "once" && at !== "tools" && at !== "requests" && places.some((s) => s.id === at);
+/** Под каким именем помнится выбор на экране. */
+const spot = () => at === "sites" ? web.spot() : at;
 const openMod = () => data.mods?.find((m) => `mod:${m.name}` === at);
 const covered = () => !!$("#over")?.childElementCount;
 
@@ -81,7 +85,7 @@ function withGhosts(list, q) {
 
 /** Группы списка с учетом фильтра. @returns {{ title: string, ids: string[], rows: string[], count?: number }[]} */
 function groups() {
-  const q = filter.toLowerCase(), on = chosen[at];
+  const q = filter.toLowerCase(), on = chosen[spot()];
   /** @template {{ group: number }} T @param {string[]} titles @param {T[]} list @param {(x: T) => string} id @param {(x: T, on: boolean) => string} row */
   const split = (titles, list, id, row) => {
     // Tab заходит в список один раз: на выбранную строку, а без нее на первую.
@@ -91,6 +95,8 @@ function groups() {
     return { title, ids: part.map(id), rows: part.map((x) => row(x, id(x) === on).replace("data-row", `tabindex="${id(x) === stop ? 0 : -1}" data-row`)) };
   }).filter((g) => g.ids.length); };
   if (at === "now") return withGhosts(split(views.troubleGroups, (data.troubles ?? []).filter((t) => `${t.title} ${t.text}`.toLowerCase().includes(q)), (t) => t.id, views.troubleRow), q);
+  if (at === "sites" && web.now() === "watch") return [];
+  if (at === "sites" && web.now() !== "own") return [{ title: "", ids: web.found(data, q).map((b) => b.host), rows: [] }];
   if (at === "sites") return sites.found(data, q).map((g) => ({ title: g.title, ids: g.items.map((s) => s.name), rows: [] }));
   if (at === "disk") {
     const list = data.disk.places ?? [], top = Math.max(...list.map((p) => p.size));
@@ -110,7 +116,9 @@ function draw() {
   const mod = openMod(), run = at.startsWith("run:");
   pulse.guard(at === "servers" ? chosen.servers : undefined, inFilter(chosen.servers), data, act);
   if (at !== "requests") requests.leave();
+  if (at === "once" && !chosen.once && !asking.draft() && !once.on()) at = "sites";
   if (at !== "once") once.leave();
+  if (at !== "once" && at !== "sites") asking.clear();
   if (at === "tools") return drawTools();
   tools.leave();
   if (at === "requests") return drawRequests();
@@ -120,10 +128,10 @@ function draw() {
   if (at === "now") pickTrouble();
   const app = $("#app"), kind = mod || run ? "mod" : at === "sites" || at === "servers" ? at : "list";
   if (app && app.dataset.kind !== kind) {
-    if (app.dataset.kind === "sites") sites.leave([$(".scroll"), $("aside")]);
+    if (app.dataset.kind === "sites") sites.leave([$("#web-top"), $(".scroll"), $("aside")]);
     pulse.leave($("#live"));
     app.dataset.kind = kind;
-    app.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header><div class="cols"></div><div class="scroll"></div><footer></footer></section>${kind === "mod" ? "" : kind === "servers" ? '<aside><div id="before"></div><div id="live"></div><div id="after"></div></aside>' : "<aside></aside>"}</main>`;
+    app.innerHTML = `<nav></nav><main class="${kind}-view"><section><header></header>${kind === "sites" ? '<div id="web-top"></div>' : ""}<div class="cols"></div><div class="scroll"></div><footer></footer></section>${kind === "mod" ? "" : kind === "servers" ? '<aside><div id="before"></div><div id="live"></div><div id="after"></div></aside>' : "<aside></aside>"}</main>`;
   }
   put($("nav"), views.nav(data, inner.find((x) => x.id === at)?.of ?? at, data.mac ? "\u2318K" : "Ctrl K"));
   if (mod) drawMod(mod);
@@ -157,7 +165,7 @@ function drawRequests() {
   if (section) requests.show(section, backLink(), { ask, toast });
 }
 
-/** Разовая проверка: рисует себя сама, список сайтов под ней не меняется. */
+/** Карточка сайта рисует себя сама, выбор в списке под ней не меняется. */
 function drawOnce() {
   const app = $("#app");
   if (app && app.dataset.kind !== "once") {
@@ -167,8 +175,8 @@ function drawOnce() {
   put($("nav"), views.nav(data, "sites", data.mac ? "\u2318K" : "Ctrl K"));
   const section = $(".once"), want = chosen.once;
   chosen.once = undefined;
-  if (want) once.fill(want);
-  if (section) once.show(section, backLink(), data, { act, redraw });
+  if (want) once.fill(want, !!data.sites?.some((s) => s.name === want) || !!data.recent?.some((b) => b.host === want));
+  if (section) once.show(section, backLink(), data, { act, redraw, toast, card: () => {} }, (name) => note("sites", name));
 }
 
 /** Инструмент из каталога или из другого инструмента: Назад вернет туда. @param {string} id */
@@ -221,7 +229,7 @@ function drawMod(m) {
 
 /** Чем разделы отличаются друг от друга. @returns {{ note: string, cols?: string, empty: string, card: string, hint: string, foot: string, error?: string, tool?: string }} */
 function section() {
-  const servers = data.servers ?? [], list = data.sites ?? [], id = chosen[at];
+  const servers = data.servers ?? [], list = data.sites ?? [], id = chosen[spot()];
   /** @param {{ busy: boolean, at: number }[]} some @param {string} none */
   const state = (some, none) => {
     const waiting = some.filter((x) => x.busy).length;
@@ -238,10 +246,14 @@ function section() {
     const p = data.ports?.find((x) => x.id === id), old = views.forgotten(data).length;
     return { note: !data.portsAt || data.portsError ? "" : old ? `забытых ${old}` : "забытых нет", empty: data.portsError ? "Порты не прочитаны" : data.portsAt ? "Порты никто не слушает" : "Собираю порты...", card: p ? views.portCard(p) : "", hint: "Выбери порт слева", foot: age(data.portsAt), error: data.portsError };
   }
+  if (at === "sites" && web.now() === "watch") return { note: "", empty: "", card: "", hint: "", foot: state(list, "проверить все"), error: data.sitesError,
+    tool: `<button data-act="sites" data-args="[]" ${list.length && !list.some((x) => x.busy) ? "" : "disabled"}>${icon("refresh")}Проверить все</button><button data-site="add">${icon("plus")}Добавить</button>` };
+  if (at === "sites" && web.now() !== "own") return { note: "", empty: "", card: "", hint: data.recent?.length ? "Выбери проверку слева" : "", foot: web.memory,
+    tool: `<button data-forget-all ${data.recent?.length ? "" : "disabled"}>${icon("close")}Забыть все</button>` };
   if (at === "sites") {
-    return { note: list.length ? `ОК ${list.filter((x) => x.group === 2).length}/${list.length}` : "", cols: list.length ? "<i></i><i></i><span>ответ</span><span>сертификат</span><span>почта</span><span>домен</span>" : "",
+    return { note: list.length ? `ОК ${list.filter((x) => x.group === 2).length}/${list.length}` : "", cols: list.length ? "<i></i><i></i><span>HTTP</span><span>SSL</span><span>Почта</span><span>Домен</span>" : "",
       empty: data.sitesError && !list.length ? "Список сайтов не прочитан" : data.sitesKnown ? "В списке пока нет сайтов" : "Читаю конфиг...", card: "", hint: list.length ? "Выбери сайт слева" : "",
-      tool: `<button data-go="once" title="Разовая проверка имени, без добавления в список" aria-label="Разовая проверка">${icon("check")}<span class="once-word">${list.length ? "<i>Разовая </i><b>проверка</b>" : "Разовая проверка"}</span></button><button data-site="add" title="Добавить сайт" aria-label="Добавить сайт">${icon("plus")}<span class="lbl">Добавить</span></button><button data-site="daily" title="${esc(siteList.dailyTitle(data.daily))}" aria-label="${esc(siteList.dailyTitle(data.daily))}">${icon("clock")}<span class="lbl">${esc(siteList.dailyLabel(data.daily))}</span></button>`, foot: state(list, "проверить все"), error: data.sitesError };
+      tool: `<button data-site="add" title="Добавить сайт" aria-label="Добавить сайт">${icon("plus")}Добавить</button><button data-site="daily" title="${esc(siteList.dailyTitle(data.daily))}" aria-label="${esc(siteList.dailyTitle(data.daily))}">${icon("clock")}<span class="lbl">${esc(siteList.dailyLabel(data.daily))}</span></button>`, foot: state(list, "проверить все"), error: data.sitesError };
   }
   if (at === "disk") {
     const d = data.disk, p = d.places?.find((x) => x.id === id);
@@ -265,16 +277,36 @@ function drawList() {
   put($("header"), `${backLink()}${at === "now" ? views.summary(data) : `<h1>${title}</h1><span class="grow dim cut">${s.note}</span>`}<input id="filter" placeholder="Фильтр" spellcheck="false" autocomplete="off">${s.tool ?? ""}`);
   if (cols) cols.className = `cols ${at === "now" ? "tiles" : at === "sites" ? "site" : at === "disk" ? "measuring" : at === "logins" ? "login" : "server"}`;
   put(cols, s.cols ?? "");
-  if (at === "sites" && scroll) sites.drawRows(scroll, sites.found(data, filter.toLowerCase()), chosen.sites, filter ? "Ничего не нашлось" : s.empty, !filter && data.sitesKnown && !data.sitesError, filter ? [] : data.sitesOdd ?? []);
+  const top = $("#web-top"), part = at === "sites" ? web.now() : "", main = $("main");
+  if (main) main.dataset.tab = part;
+  if (top) {
+    asking.sync(data, { act, redraw, toast, card: () => { once.turn(""); follow("once"); } });
+    web.drawTop(top, data, showPart);
+  }
+  if (part === "watch" && scroll) web.drawWatch(scroll, data, redraw);
+  else if (part && part !== "own" && scroll) web.drawRecent(scroll, web.found(data, filter.toLowerCase()), chosen[spot()], !!filter);
+  else if (at === "sites" && scroll) sites.drawRows(scroll, sites.found(data, filter.toLowerCase()), chosen.sites, filter ? "Ничего не нашлось" : s.empty, !filter && data.sitesKnown && !data.sitesError, filter ? [] : data.sitesOdd ?? []);
   else put(scroll, groups().map((g) => `<div class="head">${g.title}<i>${(g.count ?? g.ids.length) || ""}</i></div>${g.rows.join("")}`).join("") || `<div class="empty">${esc(filter ? "Ничего не нашлось" : s.empty)}</div>`);
-  const aside = $("aside"), card = `${at} ${chosen[at]}`;
+  const aside = $("aside"), card = `${spot()} ${chosen[spot()]}`;
   const one = data.sites?.find((x) => x.name === chosen.sites);
-  if (at === "sites" && aside) sites.drawCard(aside, one, one ? note("sites", one.name) || null : null, s.hint, data.sitesLog, redraw);
+  if (part && part !== "own" && aside) web.drawBrief(aside, web.found(data).find((b) => b.host === chosen[spot()]), s.hint);
+  else if (at === "sites" && aside) sites.drawCard(aside, one, !!one && !!data.stars?.includes(one.name), one ? note("sites", one.name) || null : null, s.hint, data.sitesLog, redraw);
   else if (at === "servers") drawServer(s.hint);
   else put(aside, s.card || `<div class="empty">${s.hint}</div>`);
   if (aside && aside.dataset.card !== card) { aside.dataset.card = card; aside.scrollTop = 0; }
-  put($("footer"), foot(s.foot, s.error));
+  put($("footer"), part === "recent" || part === "reports" ? `<span class="cut">${esc(s.foot)}</span>` : foot(s.foot, s.error));
   stir();
+}
+
+/** Вкладка раздела "Веб": у каждой свой список, фильтр прежнего ей не нужен. @param {string} id */
+function showPart(id) {
+  if (web.now() === id) return;
+  web.turn(id);
+  filter = "";
+  draw();
+  const input = /** @type {HTMLInputElement | null} */ ($("#filter")), scroll = $(".scroll");
+  if (input) input.value = "";
+  if (scroll) scroll.scrollTop = 0;
 }
 
 /** @param {string} [name] */
@@ -343,11 +375,11 @@ function near(title, q) {
 function hits() {
   const q = (search?.query ?? "").trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), list = data.troubles ?? [];
   /** @type {Hit[]} */
-  const spots = [...places.map((s) => /** @type {Hit} */ ({ icon: s.icon, title: s.title, note: "раздел", kind: "Разделы", does: "открыть раздел", go: [s.id] })),
+  const spots = [...places.filter((s) => s.id !== "once").map((s) => /** @type {Hit} */ ({ icon: s.icon, title: s.title, note: "раздел", kind: "Разделы", does: "открыть раздел", go: [s.id] })),
     ...(data.mods ?? []).map((m) => /** @type {Hit} */ ({ icon: m.icon, title: m.title, note: "мод", kind: "Разделы", does: "открыть отчет", go: [`mod:${m.name}`] }))];
   /** @param {Trouble} t @param {string} kind @returns {Hit} */
   const trouble = (t, kind) => ({ icon: "pulse", level: t.level, title: t.title, note: t.text, kind, does: "показать причину", text: `${t.title} ${t.text} ${t.why ?? ""}`, go: ["now", t.id] });
-  if (!words.length) return [...views.urgent(data).slice(0, 5).map((t) => trouble(t, views.troubleGroups[0] ?? "")), ...spots.filter((p) => p.go[0] !== "logins" && p.go[0] !== "once")].slice(0, 10);
+  if (!words.length) return [...views.urgent(data).slice(0, 5).map((t) => trouble(t, views.troubleGroups[0] ?? "")), ...spots.filter((p) => p.go[0] !== "logins")].slice(0, 10);
 
   /** @param {string} from @param {string} ref @param {string} ic @param {string} what @param {string} title @param {string} state @param {string} more @returns {Hit} */
   const thing = (from, ref, ic, what, title, state, more = "") => {
@@ -362,7 +394,7 @@ function hits() {
     ...(data.logins ?? []).filter((l) => !data.servers?.some((s) => s.name === l.alias)).map((l) => /** @type {Hit} */ ({ icon: "lock", title: l.alias, note: `вход SSH, ${l.off ? "отключен" : l.git ? "git" : "запасной"}`, kind: "Найдено", does: "открыть запись", text: `${l.alias} ${l.host ?? ""}`, go: ["logins", l.alias] })),
     ...(data.ports ?? []).map((p) => thing("ports", p.id, "plug", `порт ${p.ports[0]}`, p.project, p.kind, views.portText(p))).map((h, i) => ({ ...h, near: data.ports?.[i]?.ports.includes(Number(q)) ? 3 : 0 })),
     ...list.filter((t) => !own.includes(t.from)).map((t) => trouble(t, "Найдено")),
-    ...spots.map((p) => ({ ...p, kind: "Найдено", text: `${p.title} ${p.go[0]}` })),
+    ...spots.map((p) => ({ ...p, kind: "Найдено", text: `${p.title} ${p.go[0]}${p.go[0] === "sites" ? " сайты разовая проверка мониторинг недавние отчеты" : ""}` })),
   ].filter((h) => words.every((w) => h.text?.toLowerCase().includes(w))).map((h) => ({ ...h, near: Math.max(h.near ?? 0, near(h.title, q)) })).sort((a, b) => b.near - a.near).slice(0, maxFound);
   const runs = commandHits(), command = q.replace(/^tim\s+/, "").split(/\s+/)[0];
   // Набранное имя команды - явный выбор, оно выше похожих находок.
@@ -438,7 +470,7 @@ function toast(text) {
 }
 
 /** @returns {Place} */
-const here = () => ({ at, id: chosen[at], filter, scroll: $(".scroll")?.scrollTop ?? 0, search,
+const here = () => ({ at, id: at === "once" ? asking.named() : chosen[spot()], tab: web.now(), filter, scroll: $(".scroll")?.scrollTop ?? 0, search,
   // Стоят на ушедшей беде: сравнивать и дальше надо с тем временем, когда она была.
   left: returned && gone().some((g) => g.id === chosen.now) ? returned.left : { since: Date.now(), view: data } });
 
@@ -450,7 +482,7 @@ function backLink() {
   const p = trail.at(-1);
   const up = inner.find((x) => x.id === at);
   if (!p) return up ? `<button class="back" data-go="${up.of}">${icon("back")}<span class="cut">${sections.find((s) => s.id === up.of)?.title}</span></button>` : "";
-  const title = p.search ? p.search.query.trim() ? `Поиск: ${p.search.query.trim()}` : "Поиск" : p.at === "tools" ? tools.name(p.id) : places.find((s) => s.id === p.at)?.title ?? data.mods?.find((m) => `mod:${m.name}` === p.at)?.title ?? p.at.slice(4).replace(" --fast", "");
+  const title = p.search ? p.search.query.trim() ? `Поиск: ${p.search.query.trim()}` : "Поиск" : p.at === "tools" ? tools.name(p.id) : p.at === "once" ? p.id ?? "" : places.find((s) => s.id === p.at)?.title ?? data.mods?.find((m) => `mod:${m.name}` === p.at)?.title ?? p.at.slice(4).replace(" --fast", "");
   return `<button class="back" data-back title="Назад (Esc)">${icon("back")}<span class="cut">${esc(title)}</span></button>`;
 }
 
@@ -468,7 +500,8 @@ function back() {
   if (!p) return;
   close();
   ({ at, filter } = p);
-  chosen[at] = p.id;
+  if (at === "sites") web.turn(p.tab);
+  chosen[spot()] = p.id;
   picked = true;
   returned = { left: p.left, at, id: p.id, shown: Date.now() };
   draw();
@@ -494,6 +527,12 @@ function jump(section, id) {
   go(section, id, past);
 }
 
+/** Из списка в карточку: из отчетов - сразу к отчету. @param {string} name */
+function openCard(name) {
+  once.turn(web.now() === "reports" ? "report" : "");
+  follow("once", name);
+}
+
 /** @param {string} line */
 function run(line) {
   from = here();
@@ -506,7 +545,8 @@ function go(section, id, past = trail) {
   const moved = section !== at, p = at.startsWith("run:") ? past.findLast((x) => x.at === section) : undefined;
   at = section;
   if (p && isList()) returned = { left: p.left, at, id: id ?? p.id, shown: Date.now() };
-  if (id) { chosen[at] = id; picked = true; }
+  if (id && at === "sites") web.turn("own");
+  if (id) { chosen[spot()] = id; picked = true; }
   if (moved || id) filter = "";
   draw();
   if (section === "tools" || section === "requests" || section === "once") return;
@@ -541,16 +581,16 @@ function step(by) {
     return $(".hits .on")?.scrollIntoView({ block: "nearest" });
   }
   if (!isList() || confirmed) return;
-  const ids = groups().flatMap((g) => g.ids), i = ids.indexOf(chosen[at] ?? "");
+  const ids = groups().flatMap((g) => g.ids), i = ids.indexOf(chosen[spot()] ?? "");
   picked = true;
-  chosen[at] = ids[i < 0 ? 0 : Math.max(0, Math.min(i + by, ids.length - 1))];
+  chosen[spot()] = ids[i < 0 ? 0 : Math.max(0, Math.min(i + by, ids.length - 1))];
   draw();
   const row = $(".scroll .row.on");
   row?.scrollIntoView({ block: "nearest" });
   if (document.activeElement?.matches(".scroll .row")) row?.focus();
 }
 
-const refresh = () => { const m = openMod(); return at === "once" ? once.again() : at.startsWith("run:") ? act("run", at.slice(4)) : m ? act("mod", m.name) : act(at); };
+const refresh = () => { const m = openMod(); return at === "once" ? once.again() : at.startsWith("run:") ? act("run", at.slice(4)) : m ? act("mod", m.name) : at === "sites" && web.now() !== "own" && web.now() !== "watch" ? undefined : act(at); };
 
 /** @param {string} id */
 function askStop(id) {
@@ -612,15 +652,18 @@ async function pull() {
 document.addEventListener("click", (e) => {
   if (!(e.target instanceof Element)) return;
   if (e.target.id === "over") return close();
-  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back],[data-login],[data-log],[data-site]");
+  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back],[data-login],[data-log],[data-site],[data-star],[data-forget],[data-forget-all]");
   if (!(t instanceof HTMLElement)) return;
   const d = t.dataset;
   if (d.run) run(d.run);
   else if (d.act) act(d.act, ...JSON.parse(d.args ?? "[]"));
-  else if (d.row) { picked = true; chosen[at] = d.row; blur(); draw(); }
-  else if (d.go) (t.closest("nav, .back") ? jump : follow)(d.go, d.id);
+  else if (d.row) { picked = true; chosen[spot()] = d.row; blur(); draw(); }
+  else if (d.go) { if (d.go === "once") once.turn(d.tab ?? ""); (t.closest("nav, .back") ? jump : follow)(d.go, d.id); }
+  else if (d.star) asking.order("star", { name: d.star });
+  else if (d.forget) asking.order("forget", { name: d.forget });
+  else if ("forgetAll" in d) ask("Забыть разовые проверки?", `${count(data.recent?.length ?? 0, "имя", "имени", "имен")} вместе с итогами, сравнением и отчетами. Свои сайты и их история останутся.`, "Забыть", "danger", () => asking.order("clear"));
   else if (d.login) openLogin(d.login, d.id ?? "");
-  else if (d.site) siteList.open(d.site, d.id ?? "", data, { popup, result, act, pick: (name) => { chosen.sites = name; draw(); } });
+  else if (d.site) siteList.open(d.site, d.id ?? "", data, { popup, result, act, pick: (name) => { chosen.sites = name; if (at === "sites") web.turn("own"); draw(); } });
   else if (d.log) { sites.flip(d.log); draw(); }
   else if ("back" in d) back();
   else if (d.stop) askStop(d.stop);
@@ -639,7 +682,9 @@ document.addEventListener("input", (e) => {
 document.addEventListener("keydown", (e) => {
   if (inMenu || e.defaultPrevented) return;
   const command = data.mac ? e.metaKey : e.ctrlKey, el = document.activeElement;
-  const press = el instanceof HTMLElement && el.matches("a, .row, .tile") ? () => el.click() : undefined;
+  // На выбранной строке Enter ведет дальше, в карточку.
+  const row = at === "sites" && !covered() && el instanceof HTMLElement && el.dataset.row === chosen[spot()] ? el.dataset.row : undefined;
+  const press = row && e.code === "Enter" ? () => { if (!e.repeat) openCard(row); } : el instanceof HTMLElement && el.matches("a, .row, .tile") ? () => el.click() : undefined;
   if (at === "tools" && !covered() && tools.key(e, command)) return;
   if (at === "requests" && !covered() && requests.key(e, command)) return;
   /** @type {Record<string, (() => unknown) | undefined>} */
@@ -652,6 +697,8 @@ document.addEventListener("keydown", (e) => {
 addEventListener("pointerdown", () => { held = true; root.classList.remove("keys"); });
 for (const name of ["pointerup", "pointercancel", "blur"]) addEventListener(name, release);
 document.addEventListener("dblclick", (e) => {
+  const row = at === "sites" && e.target instanceof Element ? e.target.closest(".scroll [data-row]") : null;
+  if (row instanceof HTMLElement && row.dataset.row) return openCard(row.dataset.row);
   if (e.target instanceof Element && data.mac && e.target.closest("#bar, header") && !e.target.closest("button, input, select")) act("zoom");
 });
 setInterval(redraw, 5000);
@@ -667,5 +714,22 @@ const askLeave = (how) => {
   if (!lose) return act(`${how}-sure`);
   ask(album.busy() ? "Остановить очередь картинок?" : how === "quit" ? "Выйти из tim?" : "Закрыть окно?", lose, album.busy() ? `Остановить и ${done}` : done.charAt(0).toUpperCase() + done.slice(1), "danger", () => act(`${how}-sure`));
 };
-window.tim = { wipe: () => { tools.wipe(); requests.wipe(); once.wipe(); }, pictures: tools.pictures, dropped: tools.dropped, askStop: askLeave, pull, open, askRun, find: () => find(), go: jump, toast, result };
+/** Окно закрыли: ни набранного, ни имен разовых проверок в нем не остается, в том числе в поле и на пути назад. */
+function wipeWeb() {
+  once.wipe();
+  web.turn("own");
+  if (search || $(".site-box")) close();
+  trail.length = 0;
+  returned = from = null;
+  for (const k of ["once", "web:recent", "web:reports"]) delete chosen[k];
+  data = { ...data, once: undefined, recent: null, stars: null };
+  if (at === "once") at = "sites";
+  if (at === "sites") {
+    filter = "";
+    const input = /** @type {HTMLInputElement | null} */ ($("#filter"));
+    if (input) input.value = "";
+  }
+  draw();
+}
+window.tim = { wipe: () => { tools.wipe(); requests.wipe(); wipeWeb(); }, pictures: tools.pictures, dropped: tools.dropped, askStop: askLeave, pull, open, askRun, find: () => find(), go: jump, toast, result };
 pull();

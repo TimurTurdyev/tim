@@ -22,6 +22,7 @@ type Diff struct {
 
 	was, now Verdict
 	before   []Fact // что клиенту сказали бы в прошлый раз
+	ended    time.Time
 }
 
 type Change struct {
@@ -32,12 +33,33 @@ type Change struct {
 	Note string       `json:"note,omitempty"`
 }
 
+// When: дата и время до минуты, а рядом с другим временем той же минуты - до секунды, иначе их не различить.
+func When(t, beside time.Time) string {
+	const minute = "02.01.2006 15:04"
+	text := t.Local().Format(minute)
+	if beside.Local().Format(minute) == text {
+		return t.Local().Format(minute + ":05")
+	}
+	return text
+}
+
+// When: с какой проверкой сравнивается.
+func (d *Diff) When() string { return When(d.Since, d.ended) }
+
+// when: время самой проверки рядом с тем, с чем она сравнивается.
+func (l Look) when(d *Diff) string {
+	if d == nil {
+		return When(l.Ended, time.Time{})
+	}
+	return When(l.Ended, d.Since)
+}
+
 // Compare: nil, если это проверки разных имен.
 func Compare(was, now Look) *Diff {
 	if was.Host != now.Host {
 		return nil
 	}
-	d := &Diff{Since: was.Ended, was: was.Verdict, now: now.Verdict, before: was.facts()}
+	d := &Diff{Since: was.Ended, was: was.Verdict, now: now.Verdict, before: was.facts(), ended: now.Ended}
 	a, b := was.Verdict, now.Verdict
 	switch {
 	case !a.Sure || !b.Sure:

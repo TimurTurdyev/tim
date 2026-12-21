@@ -1,4 +1,4 @@
-// Окошки раздела "Сайты": список, наблюдение и ежедневная проверка. Каждое рисуется от своего состояния, поэтому ответ,
+// Окошки раздела "Веб": список, наблюдение и ежедневная проверка. Каждое рисуется от своего состояния, поэтому ответ,
 // пришедший во время набора, не трогает ни поле, ни курсор. Записать можно только ту разницу, что на экране.
 import { h, render } from "./vendor/preact/index.js";
 import { count, span } from "./html.js";
@@ -31,19 +31,22 @@ export const dailyLabel = (d) => d?.on ? `Каждый день в ${d.at}` : "�
 /** @param {Daily | undefined} d */
 export const dailyTitle = (d) => d?.on ? `Ежедневная проверка в ${d.at}` : d?.exists || d?.loaded || d?.conflict || d?.error ? "Ежедневная проверка: нужно внимание" : "Ежедневная проверка выключена";
 
+/** @param {Daily | undefined} d */
+export const dailyWord = (d) => !d ? "Узнаю, что стоит сейчас..." : d.error ? d.error : d.foreign ? "Под этим именем стоит чужое задание" : d.on ? `Включена, каждый день в ${d.at}${d.other ? ", но не по этому списку" : ""}` : d.conflict ? "Включить нельзя" : d.stale ? "Система держит не то задание, что в файле. Время и список не подтвердить: включи заново или выключи" : d.exists ? "Файл задания есть, но система его не запускает" : "Выключена";
+
 /** @param {string} kind @param {string} name @param {View} data @param {Host} host */
 export function open(kind, name, data, host) {
   if (kind === "daily") return daily(data, host);
   if (kind === "follow") return follow(name, data, host);
-  return list(kind === "edit" ? name : "", data, host);
+  return list(kind === "edit" ? name : "", data, host, kind === "add" ? name : "");
 }
 
-/** Добавить сайт, а с name - поменять его имя или убрать. @param {string} name @param {View} data @param {Host} host */
-function list(name, data, host) {
+/** Добавить сайт, а с name - поменять его имя или убрать. @param {string} name @param {View} data @param {Host} host @param {string} fresh имя, которое предложить */
+function list(name, data, host, fresh) {
   const box = frame(host, name ? "Изменить сайт" : "Добавить сайт");
   if (!box) return;
   const odd = data.sitesOdd?.find((o) => o.item === name), label = odd?.host ?? name;
-  let value = label, drop = false, busy = false, note = "", turn = 0;
+  let value = label || fresh, drop = false, busy = false, note = "", turn = 0;
   /** @type {SitePlan | null} */
   let plan = null;
   /** @type {Record<string, string>} */
@@ -145,12 +148,11 @@ function daily(data, host) {
     if (!what && d?.at) at = d.at;
     draw();
   };
-  const state = () => !d ? "Узнаю, что стоит сейчас..." : d.error ? d.error : d.foreign ? "Под этим именем стоит чужое задание" : d.on ? `Включена, каждый день в ${d.at}${d.other ? ", но не по этому списку" : ""}` : d.conflict ? "Включить нельзя" : d.stale ? "Система держит не то задание, что в файле. Время и список не подтвердить: включи заново или выключи" : d.exists ? "Файл задания есть, но система его не запускает" : "Выключена";
   const draw = () => {
     const stuck = !!d?.conflict || !!d?.error, there = !!d?.exists && !d.foreign && !d.error;
     render([
       h("h1", { key: "title" }, "Ежедневная проверка"),
-      h("div", { key: "state", class: d?.on && !stuck && !d.other ? "ok" : stuck || there ? "warn" : "dim", role: "status" }, said || state()),
+      h("div", { key: "state", class: d?.on && !stuck && !d.other ? "ok" : stuck || there ? "warn" : "dim", role: "status" }, said || dailyWord(d)),
       d?.conflict && h("div", { key: "why", class: "text" }, d.conflict),
       h("div", { key: "time", class: "fields" }, h("label", { for: "daily-at" }, "Время"), h("input", { id: "daily-at", type: "time", value: at, disabled: busy || stuck, onInput: (/** @type {Event} */ e) => { if (e.currentTarget instanceof HTMLInputElement) { at = e.currentTarget.value; draw(); } } })),
       d?.other && h("div", { key: "other", class: "text warn" }, `В файле задания записан другой конфиг: ${d.other}. Что в нем за сайты, отсюда не видно. Кнопка ниже переведет задание на ${d.config}.`),

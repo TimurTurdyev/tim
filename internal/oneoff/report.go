@@ -37,7 +37,7 @@ type sheet struct {
 
 // Report: отчет одним файлом без внешних ссылок и скриптов, с видом для печати. В нем те же слова, что в Letter.
 func Report(l Look, d *Diff) string {
-	s := sheet{Name: l.Show, Date: l.Ended.Local().Format("02.01.2006 15:04"), Tone: tone(l.Verdict.Level), Said: l.Verdict.told() + ".", Facts: l.facts()}
+	s := sheet{Name: l.Show, Date: l.when(d), Tone: tone(l.Verdict.Level), Said: l.Verdict.told() + ".", Facts: l.facts()}
 	if todo := plainWords[l.Verdict.class()].todo; todo != "" {
 		s.Todo = strings.ToUpper(todo[:len("я")]) + todo[len("я"):] + "."
 	}
@@ -47,7 +47,7 @@ func Report(l Look, d *Diff) string {
 		}
 	}
 	if d != nil {
-		s.Since = d.Since.Local().Format("02.01.2006 15:04")
+		s.Since = d.When()
 		s.Changes = d.told()[1:]
 		for i, line := range s.Changes {
 			s.Changes[i] = strings.TrimPrefix(line, "- ")

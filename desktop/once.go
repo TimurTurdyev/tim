@@ -1,35 +1,31 @@
 package main
 
 import (
-	"context"
 	"net/http"
 	"sync"
+	"time"
 
+	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/sites"
 )
 
-// onceView: разовая проверка одного имени. Done - последний законченный итог, Live - то, что уже ответили в идущей.
+// onceView: открытая карточка имени. Saved - разовая проверка, Known и Differs - что говорит мониторинг о своем сайте.
 type onceView struct {
-	Host   string       `json:"host"`
-	Show   string       `json:"show"`
-	Busy   bool         `json:"busy"`
-	Halted bool         `json:"halted,omitempty"` // последнюю проверку остановили
-	Live   *oneoff.Look `json:"live,omitempty"`
-	Done   *oneoff.Look `json:"done,omitempty"`
-	Diff   *oneoff.Diff `json:"diff,omitempty"`
-	Letter string       `json:"letter,omitempty"`
+	oneoff.Saved
+	Known   []oneoff.Tab `json:"known,omitempty"`
+	Differs string       `json:"differs,omitempty"`
+	File    string       `json:"file,omitempty"` // как назвать сохраненный отчет
 }
 
-// liveOnce: разовая проверка живет только в памяти окна. Команды страницы упорядочены так же, как у наблюдения.
+// liveOnce: разовые проверки живут только в памяти окна. Команды страницы упорядочены так же, как у наблюдения.
 type liveOnce struct {
+	shelf oneoff.Shelf
+	news  chan struct{}
+
 	mu   sync.Mutex
 	gate pulseGate
-	now  *onceView
-	base *oneoff.Look // с чем сравнивать: первый итог по этому имени или выбранный человеком
-	stop context.CancelFunc
-	run  int
-	news chan struct{}
+	open string // чья карточка на экране
 }
 
 type onceName struct {
@@ -39,7 +35,11 @@ type onceName struct {
 	Error   string `json:"error,omitempty"`
 }
 
-func newLiveOnce() *liveOnce { return &liveOnce{news: make(chan struct{}, 1), stop: func() {}} }
+func newLiveOnce() *liveOnce {
+	o := &liveOnce{news: make(chan struct{}, 1)}
+	o.shelf.Tell = o.tell
+	return o
+}
 
 func (o *liveOnce) tell() {
 	select {
@@ -48,99 +48,59 @@ func (o *liveOnce) tell() {
 	}
 }
 
-func (o *liveOnce) see() (pulseGate, *onceView) {
+// see: что показать в карточке; nil - карточка закрыта.
+func (o *liveOnce) see() (pulseGate, *oneoff.Saved) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.now == nil {
+	if o.open == "" {
 		return o.gate, nil
 	}
-	v := *o.now
-	return o.gate, &v
+	if s := o.shelf.Get(o.open); s != nil {
+		return o.gate, s
+	}
+	return o.gate, &oneoff.Saved{Host: o.open, Show: oneoff.Show(o.open)}
 }
 
-// take зовется под замком.
-func (o *liveOnce) take(at pulseGate) bool {
+// obey выполняет команду страницы, если ее не обогнала более поздняя. Нет - значит не выполнена.
+func (o *liveOnce) obey(at pulseGate, do func()) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	if at.Era != o.gate.Era || at.Turn <= o.gate.Turn {
 		return false
 	}
 	o.gate = at
+	do()
+	o.tell()
 	return true
 }
 
-// start: другое имя начинает с чистого листа, то же самое держит прежний итог на экране до нового.
-func (o *liveOnce) start(at pulseGate, host string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if !o.take(at) {
-		return
-	}
-	o.halt()
-	if o.now == nil || o.now.Host != host {
-		o.now, o.base = &onceView{Host: host, Show: oneoff.Show(host)}, nil
-	}
-	o.now.Busy, o.now.Halted = true, false
-	ctx, stop := context.WithCancel(context.Background())
-	o.stop = stop
-	mine := o.run
-	go func() {
-		defer stop()
-		look, whole := oneoff.Run(ctx, host, func(l oneoff.Look) {
-			o.mu.Lock()
-			defer o.mu.Unlock()
-			if o.run == mine {
-				o.now.Live = &l
-				o.tell()
-			}
-		})
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		if o.run == mine && whole {
-			o.finish(look)
+// show открывает карточку. Проверка другого имени останавливается: ее уже не видно.
+func (o *liveOnce) show(at pulseGate, host string) bool {
+	return o.obey(at, func() {
+		if o.open != host {
+			o.shelf.Stop("")
 		}
-	}()
-	o.tell()
+		o.open = host
+	})
 }
 
-// finish зовется под замком.
-func (o *liveOnce) finish(look oneoff.Look) {
-	o.now.Busy, o.now.Live, o.now.Done, o.now.Diff = false, nil, &look, nil
-	if o.base == nil {
-		o.base = &look
-	} else {
-		o.now.Diff = oneoff.Compare(*o.base, look)
-	}
-	o.now.Letter = oneoff.Letter(look, o.now.Diff)
-	o.tell()
+func (o *liveOnce) start(at pulseGate, host string) bool {
+	return o.obey(at, func() {
+		o.open = host
+		o.shelf.Start(host)
+	})
 }
 
-// halt зовется под замком. После него поздние ответы прежней проверки уже ничьи.
-func (o *liveOnce) halt() {
-	o.stop()
-	o.run++
-	if o.now != nil && o.now.Busy {
-		o.now.Busy, o.now.Live, o.now.Halted = false, nil, true
-	}
-	o.tell()
+func (o *liveOnce) end(at pulseGate) bool {
+	return o.obey(at, func() { o.shelf.Stop("") })
 }
 
-func (o *liveOnce) end(at pulseGate) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.take(at) {
-		o.halt()
-	}
-}
-
-// rebase: дальше сравнивать с тем итогом, что на экране.
-func (o *liveOnce) rebase(at pulseGate) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if !o.take(at) || o.now == nil || o.now.Done == nil || o.now.Busy {
-		return
-	}
-	o.base, o.now.Diff = o.now.Done, nil
-	o.now.Letter = oneoff.Letter(*o.now.Done, nil)
-	o.tell()
+// leave: с карточки ушли. Законченные итоги остаются в недавних.
+func (o *liveOnce) leave(at pulseGate) bool {
+	return o.obey(at, func() {
+		o.shelf.Stop("")
+		o.open = ""
+	})
 }
 
 // clear: окно закрыли, в памяти ничего не остается.
@@ -148,8 +108,8 @@ func (o *liveOnce) clear() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.gate = pulseGate{Era: o.gate.Era + 1}
-	o.halt()
-	o.now, o.base = nil, nil
+	o.open = ""
+	o.shelf.Reset()
 }
 
 // onceAPI: имя идет в теле запроса, как и остальное вписанное руками. Само по себе оно в сеть не выходит.
@@ -158,31 +118,101 @@ func (a *desk) onceAPI(mux *http.ServeMux) {
 		q := form(w, r)
 		at := gateOf(q.Get("era"), q.Get("turn"))
 		var out onceName
+		done := true
 		switch q.Get("do") {
-		case "name", "start":
+		case "stop":
+			done = a.once.end(at)
+		case "leave":
+			done = a.once.leave(at)
+		case "clear":
+			done = a.once.obey(at, a.once.shelf.Clear)
+		case "name", "open", "start", "base", "forget", "star":
 			host, trimmed, err := sites.OneName(q.Get("name"))
 			if err != nil {
 				out.Error = err.Error()
 				break
 			}
 			out = onceName{Host: host, Show: oneoff.Show(host), Trimmed: trimmed}
-			if q.Get("do") == "start" {
-				a.once.start(at, host)
+			switch q.Get("do") {
+			case "open":
+				done = a.once.show(at, host)
+			case "start":
+				done = a.once.start(at, host)
+			case "base":
+				// seen - какой итог был на экране: пришедший после него человек еще не видел.
+				if seen, err := time.Parse(time.RFC3339Nano, q.Get("seen")); err == nil {
+					done = a.once.obey(at, func() { a.once.shelf.Rebase(host, seen) })
+				}
+			case "forget":
+				done = a.once.obey(at, func() { a.once.shelf.Forget(host) })
+			case "star":
+				if a.isSite(host) {
+					done = a.once.obey(at, func() { a.once.shelf.Star(host) })
+				}
 			}
-		case "stop":
-			a.once.end(at)
-		case "base":
-			a.once.rebase(at)
 		default:
 			out.Error = "такого действия нет"
+		}
+		if !done {
+			out.Error = "действие не выполнено: окно успело измениться, повтори"
+		}
+		answer(w, out)
+	})
+	mux.HandleFunc("GET /api/sites/changes", func(w http.ResponseWriter, _ *http.Request) {
+		var out struct {
+			List  []sites.SiteChange `json:"list"`
+			Error string             `json:"error,omitempty"`
+		}
+		var err error
+		if out.List, err = sites.LastChanges(a.shownSites()); err != nil {
+			out.Error = err.Error()
 		}
 		answer(w, out)
 	})
 }
 
+func (a *desk) shownSites() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]string, 0, len(a.view.Sites))
+	for _, s := range a.view.Sites {
+		out = append(out, s.Name)
+	}
+	return out
+}
+
+// seenBy: последний ответ наблюдения, если оно знает о сайте больше других.
+func (a *desk) seenBy(host string) (last *sites.Seen, own bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	i := siteAt(&a.view, host)
+	if i < 0 {
+		return nil, false
+	}
+	if o := a.view.Sites[i].Open; o != nil && o.From == history.Watch {
+		last = &sites.Seen{Level: o.Level, Text: o.Text, At: time.UnixMilli(o.At)}
+	}
+	return last, true
+}
+
 func (a *desk) showOnce() {
 	for range a.once.news {
-		gate, now := a.once.see()
-		a.change(func(v *view) { v.OnceGate, v.Once = gate, now })
+		gate, saved := a.once.see()
+		var card *onceView
+		if saved != nil {
+			card = &onceView{Saved: *saved}
+			if last, own := a.seenBy(saved.Host); own {
+				card.Known, card.Differs = sites.KnownTabs(saved.Host, last), sites.Differs(saved.Host, last, saved.Done)
+			}
+			if saved.Done != nil {
+				card.File = oneoff.FileName(saved.Host, saved.Done.Ended)
+			}
+		}
+		recent := a.once.shelf.Recent()
+		var stars []string
+		if names := a.shownSites(); len(names) > 0 {
+			stars = a.once.shelf.Stars(names)
+		}
+		a.change(func(v *view) { v.OnceGate, v.Once, v.Recent, v.Stars = gate, card, recent, stars })
 	}
 }

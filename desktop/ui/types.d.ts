@@ -31,7 +31,7 @@ export interface Check { name: string; level: Level; text: string; why?: string;
 /** was - прошлый удачный ответ, rule - что настроено, а не что было. */
 export interface SiteStep { id: string; name: string; state: "wait" | "ask" | "done" | "fail" | "late" | "skip"; level: Level; text?: string; note?: string; rule?: string; at?: number; was?: { text: string; at: number } }
 export interface Steps { busy: boolean; started: number; ended?: number; list: SiteStep[]; stop?: string; level: Level; text?: string; fix?: string; tunnel?: boolean; redirect?: string; proxy?: boolean; caveats?: string[] }
-export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null; open?: { level: Level; text: string; brief?: string; at: number; from: "check" | "steps" | "watch" }; steps?: Steps; follow?: Follow }
+export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null; open?: { level: Level; text: string; brief?: string; tls?: boolean; at: number; from: "check" | "steps" | "watch" }; steps?: Steps; follow?: Follow }
 export interface Follow { every: number; started: number; asked?: number; text?: string; state?: "up" | "down"; held?: number; count: number }
 export interface SitePlan { file: string; diff: { line: number; sign: string; text: string }[]; code: string; notes?: string[]; host?: string }
 export interface SiteAnswer { plan?: SitePlan; done?: { backup: string; restore: string }; note?: string; error?: string; changed?: boolean }
@@ -66,19 +66,22 @@ export interface Disk {
 /** Итог словами и контур Слэша: те же, что у значка. */
 export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "calm" | "happy"; text: string; note: string; slash: string; blink: string }
 /** Разовая проверка: поля те же, что в oneoff. */
-export interface LookValue { text: string; note?: string }
+export interface LookValue { text: string; note?: string; ttl?: number }
+export interface LookRow { id: string; name: string; state: "ask" | "ok" | "none" | "fail" | "skip"; level: Level; text?: string; note?: string; fix?: string; values?: LookValue[]; ms?: number }
+export interface LookTab { id: string; title: string; level: Level; rows: LookRow[] | null; notes?: string[] }
+export interface Brief { host: string; show: string; busy?: boolean; level: Level; text?: string; at?: string; since?: string; changes?: number }
 export interface LookRecord { type: string; state: "ask" | "ok" | "none" | "fail"; values?: LookValue[]; why?: string; via?: string }
 export interface LookPart { id: "site" | "mail" | "dns"; level: Level; title: string; lines?: string[]; note?: string }
 export interface SiteLook {
   host: string; show: string; started: string; ended?: string; records: LookRecord[]; zone?: string; steps: SiteStep[]; tunnel?: boolean;
   cert?: { till: string; from: string; issuer?: string; names?: string[]; good: boolean };
-  verdict: { level: Level; text: string; why?: string; fix?: string; go?: string; sure: boolean }; notes?: Finding[]; parts: LookPart[];
+  verdict: { level: Level; text: string; why?: string; fix?: string; go?: string; sure: boolean }; notes?: Finding[]; parts: LookPart[]; tabs: LookTab[];
 }
 export interface LookDiff { since: string; changes?: { name: string; was?: string[]; now?: string[]; tone: Level; note?: string }[]; unsure?: string[] }
-export interface Once { host: string; show: string; busy: boolean; halted?: boolean; live?: SiteLook; done?: SiteLook; diff?: LookDiff; letter?: string }
+export interface Once { host: string; show: string; busy: boolean; halted?: boolean; live?: SiteLook; done?: SiteLook; diff?: LookDiff; letter?: string; page?: string; known?: LookTab[]; differs?: string; file?: string }
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
-  servers: Server[] | null; serversKnown: boolean; pulse?: Pulse; pulseGate: { era: number; turn: number }; once?: Once; onceGate: { era: number; turn: number }; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;
+  servers: Server[] | null; serversKnown: boolean; pulse?: Pulse; pulseGate: { era: number; turn: number }; once?: Once; onceGate: { era: number; turn: number }; recent?: Brief[] | null; stars?: string[] | null; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;
   sites: Site[] | null; sitesKnown: boolean; sitesError: string; sitesOdd?: { item: string; host: string; why: string }[]; sitesLog: number; daily?: Daily; troubles: Trouble[] | null; summary: Summary;
   runs: Run[] | null; commands: Command[] | null;
   disk: Disk;

@@ -3,6 +3,8 @@
 package main
 
 import (
+	"errors"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/TimurTurdyev/tim/internal/cache"
@@ -29,6 +31,11 @@ func (a *desk) newQuickKey() *quickKey {
 }
 
 func (a *desk) newTools() *desktopTools {
-	return &desktopTools{copy: func(text string) { a.app.Clipboard.SetText(text) },
+	return &desktopTools{copy: func(text string) error {
+		if !a.app.Clipboard.SetText(text) {
+			return errors.New("буфер не принял текст")
+		}
+		return nil
+	},
 		paste: func() (string, bool) { return a.app.Clipboard.Text() }, ask: a.askPlace}
 }
