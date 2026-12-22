@@ -56,8 +56,11 @@ func domain(env *app.Env, arg string, o domainOptions) error {
 }
 
 // ownSite: домен из sites конфига - свой, его серверы проверяем без вопросов.
-func ownSite(cfg *config.Config, domain string) bool {
-	return slices.Contains(roundDomains(siteHosts(cfg, nil)), inspect.Registrable(domain))
+func ownSite(cfg *config.Config, domain string) bool { return OwnDomain(siteHosts(cfg, nil), domain) }
+
+// OwnDomain: среди сайтов hosts есть сам домен или его поддомен.
+func OwnDomain(hosts []string, domain string) bool {
+	return slices.Contains(roundDomains(hosts), inspect.Registrable(domain))
 }
 
 // insideOf: что серверы домена из sites сами знают о своих сайтах - по сохранённому обходу, без захода по ssh;

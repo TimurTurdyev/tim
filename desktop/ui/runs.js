@@ -15,15 +15,15 @@ export function result(line, r, again) {
   return have?.result;
 }
 
-/** Открыть или сохранить файл показанного итога. @param {string} line @param {string} kind @param {string} how @param {(text: string) => void} toast */
-export async function file(line, kind, how, toast) {
+/** Открыть или сохранить файл показанного итога: at не даст подменить его более новым. @param {{ line: string, at: string, kind: string, do: string }} what @param {(text: string) => void} toast */
+export async function file(what, toast) {
   /** @type {{ path?: string, error?: string }} */
   let done;
   try {
-    done = await (await fetch("/api/run/file", { method: "POST", body: new URLSearchParams({ line, kind, do: how }) })).json();
+    done = await (await fetch("/api/run/file", { method: "POST", body: new URLSearchParams(what) })).json();
   } catch {
     done = { error: "tim не ответил, попробуй еще раз" };
   }
   if (done.error) toast(done.error.charAt(0).toUpperCase() + done.error.slice(1));
-  else if (done.path) toast(how === "save" ? `Сохранено: ${done.path.split("/").at(-1)}` : "Карта открыта в браузере");
+  else if (done.path) toast(what.do === "save" ? `Сохранено: ${done.path.split("/").at(-1)}` : "Карта открыта в браузере");
 }

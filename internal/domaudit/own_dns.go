@@ -140,12 +140,18 @@ func lookupArchive(domain string, limit int) archived {
 		return archived{err: err}
 	}
 	names, total, err := base.Lookup(domain, maxArchive)
-	if len(names) > limit {
-		slices.SortStableFunc(names, func(a, b string) int { return strings.Count(a, ".") - strings.Count(b, ".") })
-		names = names[:limit]
-	}
+	names = shallow(names, limit)
 	ready, parts := base.Parts()
 	return archived{names, total, base.Release(), ready, parts, err}
+}
+
+// shallow: не больше limit имен, самые короткие по вложенности.
+func shallow(names []string, limit int) []string {
+	if len(names) <= limit {
+		return names
+	}
+	slices.SortStableFunc(names, func(a, b string) int { return strings.Count(a, ".") - strings.Count(b, ".") })
+	return names[:limit]
 }
 
 // archive: имена из архива - в сбор; без архива - строка о том, как его поставить.

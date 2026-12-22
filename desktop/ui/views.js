@@ -370,7 +370,7 @@ function page(report, mod) {
 /** Файлы к итогу разбора: карта и таблица. @param {string} line @param {Result | undefined} result */
 export function fileButtons(line, result) {
   /** @param {string} label @param {string} ic @param {string} kind @param {string} how */
-  const one = (label, ic, kind, how) => result?.files?.includes(kind) ? `<button data-file="${kind}" data-how="${how}" data-line="${esc(line)}">${icon(ic)}${esc(label)}</button>` : "";
+  const one = (label, ic, kind, how) => result?.files?.includes(kind) ? `<button data-file="${kind}" data-how="${how}" data-at="${result.at ?? 0}" data-line="${esc(line)}">${icon(ic)}${esc(label)}</button>` : "";
   return one("Открыть карту", "open", "map", "open") + one("Сохранить карту...", "save", "map", "save") + one("Сохранить Excel...", "save", "table", "save");
 }
 

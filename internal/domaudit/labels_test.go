@@ -1,6 +1,7 @@
 package domaudit
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -94,5 +95,37 @@ func TestMemory(t *testing.T) {
 	}
 	if len(next.from) != 1 {
 		t.Errorf("в памяти лишнее: %v", next.from)
+	}
+}
+
+// Быстрый сбор берет из большой памяти не все и пропущенного не забывает.
+func TestMemoryQuick(t *testing.T) {
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	c := newCollector("example.com", Options{})
+	alive := func(c *collector, n string) { c.hosts[n] = &Host{Name: n, IPs: []string{"192.0.2.1"}} }
+	for i := range maxQuick {
+		n := fmt.Sprintf("deep.h%d.example.com", i)
+		c.learn(n, fromBase)
+		alive(c, n)
+	}
+	c.learn("git.example.com", fromPage)
+	alive(c, "git.example.com")
+	c.remember()
+
+	quick := newCollector("example.com", Options{Quick: true})
+	quick.recall()
+	if len(quick.from) != maxQuick || quick.from["git.example.com"] == nil {
+		t.Errorf("взято %d имен, git: %v", len(quick.from), quick.from["git.example.com"])
+	}
+	if len(quick.rep.Notes) != 1 {
+		t.Errorf("о пропущенном не сказано: %v", quick.rep.Notes)
+	}
+	alive(quick, "git.example.com")
+	quick.remember()
+
+	full := newCollector("example.com", Options{})
+	full.recall()
+	if len(full.from) != 2 {
+		t.Errorf("после быстрого в памяти %d имен, а живое и пропущенное - 2", len(full.from))
 	}
 }

@@ -7,33 +7,36 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 
 	"github.com/TimurTurdyev/tim/cmd"
 	"github.com/TimurTurdyev/tim/internal/sites"
 )
 
-// runView: итог разбора для страницы; вместо файлов - только их виды, сами файлы страница не читает.
+// runView: итог разбора для страницы. At - какой это итог, по нему страница потом спросит файл; вместо файлов - только
+// их виды.
 type runView struct {
 	cmd.Result
+	At    int64    `json:"at"`
 	Files []string `json:"files,omitempty"`
 }
 
-func viewOf(res cmd.Result) runView {
-	out := runView{Result: res}
+func viewOf(res cmd.Result, at int64) runView {
+	out := runView{Result: res, At: at}
 	for _, f := range res.Files {
 		out.Files = append(out.Files, f.Kind)
 	}
 	return out
 }
 
-// resultOf: последний итог строки, пусто - его нет.
-func (a *desk) resultOf(line string) cmd.Result {
+// resultOf: последний итог строки и когда он пришел, 0 - его нет.
+func (a *desk) resultOf(line string) (cmd.Result, int64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if i := slices.IndexFunc(a.view.Runs, func(o *run) bool { return o.Line == line }); i >= 0 {
-		return a.view.Runs[i].result
+		return a.view.Runs[i].result, a.view.Runs[i].At
 	}
-	return cmd.Result{}
+	return cmd.Result{}, 0
 }
 
 func (a *desk) runResult(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +48,12 @@ func (a *desk) runResult(w http.ResponseWriter, r *http.Request) {
 // runFile открывает или сохраняет файл из показанного итога, в сеть за этим не ходят.
 func (a *desk) runFile(w http.ResponseWriter, r *http.Request) {
 	q := form(w, r)
-	files := a.resultOf(q.Get("line")).Files
+	res, at := a.resultOf(q.Get("line"))
+	if q.Get("at") != strconv.FormatInt(at, 10) {
+		answer(w, saved{Error: "пришел новый итог, посмотри его и повтори"})
+		return
+	}
+	files := res.Files
 	i := slices.IndexFunc(files, func(f sites.File) bool { return f.Kind == q.Get("kind") })
 	if i < 0 {
 		answer(w, saved{Error: "этого файла уже нет, повтори разбор"})

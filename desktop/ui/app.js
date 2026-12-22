@@ -651,7 +651,7 @@ document.addEventListener("click", (e) => {
   if (!(t instanceof HTMLElement)) return;
   const d = t.dataset;
   if (d.run) run(d.run);
-  else if (d.file) runs.file(d.line ?? "", d.file, d.how ?? "", toast);
+  else if (d.file) runs.file({ line: d.line ?? "", at: d.at ?? "", kind: d.file, do: d.how ?? "" }, toast);
   else if (d.act) act(d.act, ...JSON.parse(d.args ?? "[]"));
   else if (d.row) { picked = true; chosen[spot()] = d.row; blur(); draw(); }
   else if (d.go) { if (d.go === "once") once.turn(d.tab ?? ""); (t.closest("nav, .back") ? jump : follow)(d.go, d.id); }

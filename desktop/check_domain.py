@@ -112,6 +112,18 @@ def run(c, home):
     mode("own")
     ok("итог своих сил на месте", wait("document.querySelectorAll('.d-out .table > div').length === 41"))
 
+    # Новый итог уже пришел, а на экране еще прежний: чужой файл под видом показанного не сохранится.
+    reply(own, names=6)
+    js("(window.realFetch = window.fetch, window.fetch = async (u, o) => { if (String(u).startsWith('/api/run?')) await new Promise(r => { window.letGo = r }); return realFetch(u, o); }, 1)")
+    was = len(list(target.iterdir()))
+    click("#domain-go")
+    ended(own)
+    wait("!!window.letGo")
+    click("[data-file=table]")
+    ok("файл не от показанного итога не сохранен", wait("text('#toast').includes('ришел новый итог')") and js("document.querySelectorAll('.d-out .table > div').length") == 41 and len(list(target.iterdir())) == was, js("text('#toast')"))
+    js("(window.letGo(), window.fetch = window.realFetch, 1)")
+    ok("новый итог показан и сохраняется", wait("document.querySelectorAll('.d-out .table > div').length === 7") and (click("[data-file=table]") or wait("text('#toast').startsWith('Сохранено')")) and len(list(target.iterdir())) == was + 1, js("text('#toast')"))
+
     # Уход с карточки разбор не гасит, итог ждет.
     mode("fast")
     reply(fast, names=7, hold=True)
@@ -131,12 +143,12 @@ def run(c, home):
     ok("меняющая команда без вопроса не идет", c.tool("js_eval", js="await fetch('/api/do?' + new URLSearchParams([['what', 'run-here'], ['arg', 'sites add x.invalid']]), {method: 'POST'}); return 1") == 1 and (time.sleep(.5) or view("!v.runs.some(r => r.line.startsWith('sites'))")))
 
     # Свой сайт: сказано про порты.
-    config.write_text('sites = ["client.invalid"]\n')
-    js("window.tim.go('once', 'client.invalid')")
+    config.write_text('sites = ["shop.client.invalid"]\n')
+    js("window.tim.go('once', 'api.client.invalid')")
     wait("!!$('#card-domain')")
     click("#card-domain")
     mode("full")
-    ok("у своего домена сказано о проверке портов", wait("text('.o-body').includes('сам проверит порты')", 15), js("text('.o-body')"))
+    ok("о проверке портов сказано и у соседнего имени своего сайта", wait("text('.o-body').includes('сам проверит порты')", 15), js("text('.o-body')"))
     size(1440, 900)
     mode("own")
     wait("!!$('.d-out .table')")

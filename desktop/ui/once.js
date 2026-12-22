@@ -202,7 +202,7 @@ function overview(o, own, n) {
 function body(o, own, n, v) {
   if (ask.pending()) return null;
   if (!o) return h("div", { key: "blank", class: "o-intro dim" }, h("p", null, ask.named() ? "Проверка этого имени начнется по кнопке или Enter." : "Впиши имя сайта. Пока его пишут, в сеть ничего не уходит."));
-  if (tab === "domain") return explore.draw(o, v, !!own, host);
+  if (tab === "domain") return explore.draw(o, v, host);
   const l = o.done ?? o.live, list = l?.tabs ?? o.known, sheetless = tab === "" || tab === "report" || !list;
   return [
     o.busy && sheetless && waiting(o),

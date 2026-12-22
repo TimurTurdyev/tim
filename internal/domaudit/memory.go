@@ -1,6 +1,8 @@
 package domaudit
 
 import (
+	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/TimurTurdyev/tim/internal/cache"
@@ -21,15 +23,37 @@ func (c *collector) recall() {
 	if !ok {
 		return
 	}
+	keep := c.recallable(e.Value)
 	for label, names := range e.Value.Names {
 		if !slices.Contains(reported, label) {
 			continue
 		}
 		for _, n := range names {
+			if keep != nil && !keep[n] {
+				c.skipped[label] = append(c.skipped[label], n)
+				continue
+			}
 			c.learn(n, label)
 			c.recalled[n] = append(c.recalled[n], label)
 		}
 	}
+}
+
+// recallable: какие из прошлых имен берет быстрый сбор, когда их слишком много; nil - берет все.
+func (c *collector) recallable(m memory) map[string]bool {
+	if !c.opt.Quick {
+		return nil
+	}
+	all := slices.Compact(slices.Sorted(slices.Values(slices.Concat(slices.Collect(maps.Values(m.Names))...))))
+	if len(all) <= maxQuick {
+		return nil
+	}
+	c.say(fmt.Sprintf("из прошлых находок быстрый разбор проверил %d имен из %d", maxQuick, len(all)))
+	keep := map[string]bool{}
+	for _, n := range shallow(all, maxQuick) {
+		keep[n] = true
+	}
+	return keep
 }
 
 // remember: что из названного своими источниками живо сейчас. Пустой сбор память не трогает: это сбой DNS.
@@ -48,8 +72,13 @@ func (c *collector) remember() {
 	if len(m.Names) == 0 {
 		return
 	}
-	for _, names := range m.Names {
+	// Пропущенное быстрым сбором не проверяли: забывать его не за что.
+	for l, names := range c.skipped {
+		m.Names[l] = append(m.Names[l], names...)
+	}
+	for l, names := range m.Names {
 		slices.Sort(names)
+		m.Names[l] = slices.Compact(names)
 	}
 	_ = cache.Store(memoryPath(c.domain), m, 0o600)
 }

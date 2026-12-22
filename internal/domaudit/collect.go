@@ -58,6 +58,7 @@ type collector struct {
 	asking   *asking                 // сторонние источники имён; nil - не спрашиваем
 	from     map[string][]string     // имена, которые нашли сами: откуда
 	recalled map[string][]string     // из них помнятся с прошлого сбора и пока не найдены заново: с какой подписью
+	skipped  map[string][]string     // помнились, но быстрому сбору их слишком много: с какой подписью
 	states   map[string]*SourceState // что сказать о своих источниках
 	related  []string                // чужие домены, которые назвала сама цель
 	known    map[string][]string     // адреса, которые уже спросили
@@ -168,7 +169,7 @@ func Names(domain string, opt Options) *Report {
 
 func newCollector(domain string, opt Options) *collector {
 	return &collector{domain: domain, opt: opt, rep: &Report{Domain: domain},
-		from: map[string][]string{}, recalled: map[string][]string{}, scopes: map[string][]string{},
+		from: map[string][]string{}, recalled: map[string][]string{}, skipped: map[string][]string{}, scopes: map[string][]string{},
 		states: map[string]*SourceState{}, known: map[string][]string{}, tried: map[string]bool{},
 		dropped: map[string]bool{}, wilds: map[string][]string{}, pool: map[string]pool{}, firmly: map[string]bool{}, nets: map[netip.Prefix]bool{},
 		cnames: map[string]string{}, hosts: map[string]*Host{}, addrs: map[string]*Addr{}, group: par.NewGroup(probeWidth)}
@@ -290,8 +291,11 @@ func (c *collector) finish() {
 	}
 	r.Related = slices.Compact(slices.Sorted(slices.Values(slices.Concat(found.related, c.related))))
 	if len(c.hosts) == 0 {
-		if _, err := resolveName(c.domain); err != nil {
+		switch ips, err := resolveName(c.domain); {
+		case err != nil:
 			r.DNSError = ui.Plain(ui.ShortErr(err))
+		case len(ips) > 0:
+			r.DNSError = "во время разбора DNS молчал, а сейчас уже отвечает"
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.hosts)) {
