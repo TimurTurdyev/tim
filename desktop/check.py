@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Сценарий для окна: проверочная сборка работает скрыто в своей временной домашней папке с выдуманными серверами,
-модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools --logins, --album, --quick, --results, --once, --web, --servers, --sites или --requests."""
+модами и пробным процессом. Снимки - build/shots. Запуск: make check, одна часть - check.py --tools --logins, --album, --quick, --results, --once, --web, --domain, --servers, --sites или --requests."""
 import check_album
+import check_domain
 import check_logins
 import check_once
 import check_quick
@@ -520,6 +521,10 @@ def scenario(home, probe, twin, mark):
         wait("!!$('nav')")
         js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
         return check_web.run(sys.modules[__name__], home)
+    if "--domain" in sys.argv:
+        wait("!!$('nav')")
+        js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
+        return check_domain.run(sys.modules[__name__], home)
     if "--requests" in sys.argv:
         wait("!!$('nav')")
         js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")

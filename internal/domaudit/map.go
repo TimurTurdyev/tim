@@ -14,8 +14,17 @@ import (
 //go:embed page.html
 var page string
 
-// WriteMap собирает самодостаточную HTML-страницу: сводка, карта и таблицы.
+// WriteMap сохраняет страницу Map в файл.
 func WriteMap(rep *Report, path string) error {
+	data, err := Map(rep)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
+// Map собирает самодостаточную HTML-страницу: сводка, карта и таблицы.
+func Map(rep *Report) ([]byte, error) {
 	type seen struct {
 		Ports   []int    `json:"ports"`
 		Answers []string `json:"answers"`
@@ -32,10 +41,10 @@ func WriteMap(rep *Report, path string) error {
 		Made      time.Time       `json:"made"`
 	}{rep, Networks(rep), Countries(rep), ports, time.Now()})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// json.Marshal пишет < > & кодами, поэтому закрыть тег данными нельзя.
 	out := strings.Replace(page, "__TITLE__", html.EscapeString(rep.Domain), 1)
 	out = strings.Replace(out, "__DATA__", string(data), 1)
-	return os.WriteFile(path, []byte(out), 0o644)
+	return []byte(out), nil
 }

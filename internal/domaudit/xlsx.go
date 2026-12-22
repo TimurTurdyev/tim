@@ -35,9 +35,12 @@ type sheet struct {
 	rows [][]any
 }
 
-// WriteXLSX сохраняет отчёт таблицей: имена, MX и NS, TXT, адреса.
+// XLSX: отчет таблицей - имена, MX и NS, TXT, адреса.
+func XLSX(rep *Report) ([]byte, error) { return encodeXLSX(sheets(rep)) }
+
+// WriteXLSX сохраняет таблицу XLSX в файл.
 func WriteXLSX(rep *Report, path string) error {
-	data, err := encodeXLSX(sheets(rep))
+	data, err := XLSX(rep)
 	if err != nil {
 		return err
 	}

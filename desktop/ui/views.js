@@ -346,8 +346,8 @@ function block(b, next, mod) {
 function table(cols, rows) {
   /** @param {Column} c */
   const text = (c) => (c.kind ?? "text") === "text";
-  // Лишнюю ширину берет только первая колонка: остальные не ездят при обновлении и растягивании окна.
-  const grid = cols.map((c, i) => i === 0 ? "minmax(0,1fr)" : text(c) ? "170px" : "90px").join(" ");
+  // Лишнюю ширину берет только первая колонка: остальные не ездят при обновлении и растягивании окна. В тесноте ужимаются они, а не она.
+  const grid = cols.map((c, i) => i === 0 ? "minmax(min(180px,40%),1fr)" : text(c) ? "minmax(0,170px)" : "minmax(0,90px)").join(" ");
   /** @param {string[]} cells */
   const line = (cells) => `<div style="grid-template-columns:${grid}">${cells.join("")}</div>`;
   /** @param {Cell | undefined} v @param {Column} c */
@@ -355,7 +355,7 @@ function table(cols, rows) {
     const mark = v !== null && typeof v === "object" ? v : undefined;
     const raw = mark ? mark.text : v;
     const shown = typeof raw !== "number" ? raw : raw === 0 ? "" : c.kind === "bytes" ? bytes(raw) : c.kind === "duration" ? span(raw) : raw;
-    return `<span class="cut ${text(c) ? "" : "right"} ${mark?.level ?? (c.style === "muted" ? "dim" : "")} ${c.style === "key" ? "key" : ""}">${esc(shown)}</span>`;
+    return `<span${text(c) && String(shown ?? "").length > 12 ? ` title="${esc(shown)}"` : ""} class="cut ${text(c) ? "" : "right"} ${mark?.level ?? (c.style === "muted" ? "dim" : "")} ${c.style === "key" ? "key" : ""}">${esc(shown)}</span>`;
   };
   return `<div class="table sel">${line(cols.map((c) => `<span class="cut ${text(c) ? "" : "right"}">${esc(c.title)}</span>`))}${
     rows.map((r) => line(cols.map((c, i) => cell(r[i], c)))).join("")}</div>`;
@@ -367,9 +367,24 @@ function page(report, mod) {
   return (report?.blocks ?? []).map((b) => block(b, b.next ? ++next : next, mod)).join("");
 }
 
-/** @param {Run | undefined} r @param {Result | undefined} result */
-export function runPage(r, result) {
-  const body = result?.report ? page(result.report, false) : result?.text ? `<pre class="out sel">${esc(result.text)}</pre>` : "";
+/** Файлы к итогу разбора: карта и таблица. @param {string} line @param {Result | undefined} result */
+export function fileButtons(line, result) {
+  /** @param {string} label @param {string} ic @param {string} kind @param {string} how */
+  const one = (label, ic, kind, how) => result?.files?.includes(kind) ? `<button data-file="${kind}" data-how="${how}" data-line="${esc(line)}">${icon(ic)}${esc(label)}</button>` : "";
+  return one("Открыть карту", "open", "map", "open") + one("Сохранить карту...", "save", "map", "save") + one("Сохранить Excel...", "save", "table", "save");
+}
+
+/** Имен бывают сотни, поэтому беды стоят над ними; карту предлагают кнопки, строка с командой лишняя. @param {Result | undefined} result */
+function blocksOf(result) {
+  if (!result?.files?.length) return result?.report;
+  const list = (result.report?.blocks ?? []).filter((b) => !b.next?.some((s) => s.command.endsWith(" --map"))), at = list.findIndex((b) => b.findings);
+  return { ...result.report, blocks: at < 1 ? list : [...list.splice(at - 1, 2), ...list] };
+}
+
+/** @param {Run | undefined} r @param {Result | undefined} result @param {boolean} [files] кнопки файлов над отчетом */
+export function runPage(r, result, files = true) {
+  const shelf = files && r ? fileButtons(r.line, result) : "";
+  const body = result?.report ? (shelf && `<div class="steps">${shelf}</div>`) + page(blocksOf(result), false) : result?.text ? `<pre class="out sel">${esc(result.text)}</pre>` : "";
   return `<div class="mod">${r?.error ? `<div class="fail"><b class="bad">${body ? "Не вышло, ниже прошлый результат" : "Не вышло"}</b><div class="mono sel">${esc(r.error)}</div></div>` : ""}${
     body || (r?.error ? "" : !r || r.busy ? '<div class="dim">Собираю данные...</div>' : '<div class="dim">Готово, команда ничего не напечатала</div>')}</div>`;
 }

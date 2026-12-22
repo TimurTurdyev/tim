@@ -282,6 +282,7 @@ func (a *desk) api(mux *http.ServeMux) {
 		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("GET /api/run", a.runResult)
+	mux.HandleFunc("POST /api/run/file", a.runFile)
 	mux.HandleFunc("POST /api/login", a.loginEdit)
 	mux.HandleFunc("POST /api/do", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -319,6 +320,8 @@ func (a *desk) do(what string, args []string) {
 		a.stopSteps(arg)
 	case "run":
 		a.runLine(arg, args[1] == "sure")
+	case "run-here":
+		a.runHere(arg)
 	case "disk":
 		a.measureDisk()
 	case "disk-stop":

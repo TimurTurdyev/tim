@@ -56,6 +56,11 @@ func (a *desk) newTools() *desktopTools {
 	}
 }
 
+// browse: браузер не открывается, путь остается в файле.
+func (a *desk) browse(path string) error {
+	return os.WriteFile(paths.Home()+"/browsed", []byte(path), 0o600)
+}
+
 // newAlbum: выбор - строки файла в домашней папке проверки, открытая папка записывается туда же.
 func (a *desk) newAlbum() *album {
 	lines := func(name string) []string {

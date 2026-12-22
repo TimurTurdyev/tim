@@ -6,16 +6,18 @@ import (
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/history"
+	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/sites"
 )
 
-// onceView: открытая карточка имени. Saved - разовая проверка, Known и Differs - что говорит мониторинг о своем сайте.
+// onceView: открытая карточка имени. Domain - чей это поддомен, его и разбирают целиком. Saved - разовая проверка, Known и Differs - что говорит мониторинг о своем сайте.
 type onceView struct {
 	oneoff.Saved
 	Known   []oneoff.Tab `json:"known,omitempty"`
 	Differs string       `json:"differs,omitempty"`
 	File    string       `json:"file,omitempty"` // как назвать сохраненный отчет
+	Domain  string       `json:"domain"`
 }
 
 // liveOnce: разовые проверки живут только в памяти окна. Команды страницы упорядочены так же, как у наблюдения.
@@ -202,7 +204,7 @@ func (a *desk) showOnce() {
 		gate, saved := a.once.see()
 		var card *onceView
 		if saved != nil {
-			card = &onceView{Saved: *saved}
+			card = &onceView{Saved: *saved, Domain: inspect.Registrable(saved.Host)}
 			if last, own := a.seenBy(saved.Host); own {
 				card.Known, card.Differs = sites.KnownTabs(saved.Host, last), sites.Differs(saved.Host, last, saved.Done)
 			}

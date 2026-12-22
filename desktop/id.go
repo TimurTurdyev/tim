@@ -30,6 +30,9 @@ func (a *desk) newQuickKey() *quickKey {
 		save: func(s quickSetting) error { return cache.Store(quickPath(), s, 0o600) }}
 }
 
+// browse открывает сохраненную страницу в браузере.
+func (a *desk) browse(path string) error { return a.app.Browser.OpenFile(path) }
+
 func (a *desk) newTools() *desktopTools {
 	return &desktopTools{copy: func(text string) error {
 		if !a.app.Clipboard.SetText(text) {

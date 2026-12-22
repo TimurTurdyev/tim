@@ -2,10 +2,12 @@
 import { age, ago, bytes, count, esc, icon, put, span } from "./html.js";
 import * as album from "./album.js";
 import * as asking from "./ask.js";
+import * as explore from "./explore.js";
 import * as logins from "./logins.js";
 import * as once from "./once.js";
 import * as pulse from "./pulse.js";
 import * as requests from "./requests.js";
+import * as runs from "./runs.js";
 import * as sites from "./sites.js";
 import * as siteList from "./sitelist.js";
 import * as tools from "./tools.js";
@@ -13,7 +15,7 @@ import { ghosts, noteOf, noteOfRun } from "./told.js";
 import * as views from "./views.js";
 import * as web from "./web.js";
 
-/** @import { Level, Mod, Result, Trouble, View } from "./types.js" */
+/** @import { Level, Mod, Trouble, View } from "./types.js" */
 /** @import { Ghost, Left } from "./told.js" */
 /** Находка Cmd+K. does - что сделает Enter, text - слова, по которым ищется. @typedef {{ icon: string, title: string, note: string, kind: string, does: string, go: [string, string?], level?: Level, text?: string, near?: number, run?: string, typed?: boolean, type?: string }} Hit */
 /** shown - находки на экране, pick - какая из них выбрана: обновление списка ее не подменит. lost - выбранная исчезла, сама новая не выберется. back - разбор, из которого вернулись: его итог виден до первой буквы. @typedef {{ query: string, pick: string, shown: Hit[], lost?: boolean, back?: string }} Search */
@@ -51,8 +53,6 @@ let picked = false, settled = false;
 let from = null;
 /** Вернулись из разбора: с чем сравнивать, в каком разделе и когда. До ухода из раздела. @type {{ left: Left, at: string, id?: string, shown: number } | null} */
 let returned = null;
-/** Итоги разборов: большие, поэтому берутся отдельно и только для открытого. @type {Record<string, { at: number, result?: Result }>} */
-const results = {};
 
 const root = document.documentElement;
 /** @param {string} q @returns {HTMLElement | null} */
@@ -207,15 +207,10 @@ const note = (from, ref) => returned && noteOf(returned.left, data, from, ref);
 
 /** @param {string} line */
 function drawRun(line) {
-  const r = data.runs?.find((x) => x.line === line), have = results[line];
-  if (r?.at && have?.at !== r.at) {
-    results[line] = { at: r.at, result: have?.result };
-    fetch(`/api/run?${new URLSearchParams({ line })}`).then((x) => x.json()).then((result) => { results[line] = { at: r.at, result }; redraw(); });
-  }
-  const rep = have?.result?.report, v = rep?.verdict;
+  const r = data.runs?.find((x) => x.line === line), have = runs.result(line, r, redraw), rep = have?.report, v = rep?.verdict;
   put($("header"), `${backLink()}<h1 class="cut">${esc(line.replace(" --fast", ""))}</h1><span class="grow cut ${v?.level ?? ""}">${esc(v?.text)}</span>${r?.busy ? views.button("Остановить", "stop", "halt", [line]) : views.runButton("Повторить", line, "", "refresh")}`);
   put($(".cols"), "");
-  put($(".scroll"), views.runPage(r, have?.result));
+  put($(".scroll"), views.runPage(r, have));
   put($("footer"), `<span>${r?.busy ? `выполняю, ${span((Date.now() - r.started) / 1000)}` : age(r?.at ?? 0)}</span>`);
 }
 
@@ -590,7 +585,7 @@ function step(by) {
   if (document.activeElement?.matches(".scroll .row")) row?.focus();
 }
 
-const refresh = () => { const m = openMod(); return at === "once" ? once.again() : at.startsWith("run:") ? act("run", at.slice(4)) : m ? act("mod", m.name) : at === "sites" && web.now() !== "own" && web.now() !== "watch" ? undefined : act(at); };
+const refresh = () => { const m = openMod(); return at === "once" ? once.again(data) : at.startsWith("run:") ? act("run", at.slice(4)) : m ? act("mod", m.name) : at === "sites" && web.now() !== "own" && web.now() !== "watch" ? undefined : act(at); };
 
 /** @param {string} id */
 function askStop(id) {
@@ -652,10 +647,11 @@ async function pull() {
 document.addEventListener("click", (e) => {
   if (!(e.target instanceof Element)) return;
   if (e.target.id === "over") return close();
-  const t = e.target.closest("[data-run],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back],[data-login],[data-log],[data-site],[data-star],[data-forget],[data-forget-all]");
+  const t = e.target.closest("[data-run],[data-file],[data-act],[data-row],[data-go],[data-find],[data-refresh],[data-stop],[data-step],[data-hit],[data-yes],[data-close],[data-back],[data-login],[data-log],[data-site],[data-star],[data-forget],[data-forget-all]");
   if (!(t instanceof HTMLElement)) return;
   const d = t.dataset;
   if (d.run) run(d.run);
+  else if (d.file) runs.file(d.line ?? "", d.file, d.how ?? "", toast);
   else if (d.act) act(d.act, ...JSON.parse(d.args ?? "[]"));
   else if (d.row) { picked = true; chosen[spot()] = d.row; blur(); draw(); }
   else if (d.go) { if (d.go === "once") once.turn(d.tab ?? ""); (t.closest("nav, .back") ? jump : follow)(d.go, d.id); }
@@ -703,7 +699,7 @@ document.addEventListener("dblclick", (e) => {
 });
 setInterval(redraw, 5000);
 setInterval(blink, 9000);
-setInterval(() => { if (at === "servers" && data.pulse?.on || at === "disk" && data.disk.busy || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
+setInterval(() => { if (at === "servers" && data.pulse?.on || at === "disk" && data.disk.busy || at === "once" && explore.busy(data) || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
 
 // Файл, брошенный мимо инструмента, не должен открыться вместо страницы.
 for (const type of ["dragover", "drop"]) document.addEventListener(type, (e) => { if (e instanceof DragEvent && e.dataTransfer?.types.includes("Files")) e.preventDefault(); });

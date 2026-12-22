@@ -3,13 +3,14 @@
 import { h, render } from "./vendor/preact/index.js";
 import * as ask from "./ask.js";
 import { glyph, stamp } from "./ask.js";
+import * as explore from "./explore.js";
 import * as sites from "./sites.js";
 
 /** @import { LookDiff, LookPart, LookRow, LookTab, LookValue, Once, Site, SiteLook, View } from "./types.js" */
 /** @import { Note } from "./told.js" */
 
 const longText = 200;
-const names = [["", "Обзор"], ["dns", "DNS"], ["http", "HTTP"], ["ssl", "SSL"], ["mail", "Почта"], ["seo", "SEO"], ["speed", "Скорость"], ["report", "Отчет"]];
+const names = [["", "Обзор"], ["dns", "DNS"], ["http", "HTTP"], ["ssl", "SSL"], ["mail", "Почта"], ["domain", "Домен"], ["seo", "SEO"], ["speed", "Скорость"], ["report", "Отчет"]];
 /** Ветка схемы: имя, значок, вкладка с подробностями. */
 const parts = { site: ["Сайт", "globe", "http"], mail: ["Почта", "mail", "mail"], dns: ["DNS", "server", "dns"] };
 let tab = "", entered = false;
@@ -71,9 +72,10 @@ export function fill(name, sure) {
   ask.fill(name, sure);
 }
 
-/** Cmd+R: повторить то, что уже проверяли. */
-export function again() {
+/** Cmd+R: повторить то, что уже проверяли. @param {View} v */
+export function again(v) {
   const o = ask.card();
+  if (o && tab === "domain") return explore.again(o, v, host);
   if (o?.done && !o.busy) ask.start();
 }
 
@@ -196,10 +198,11 @@ function overview(o, own, n) {
   ];
 }
 
-/** @param {Once | undefined} o @param {Site | undefined} own @param {Note | null} n */
-function body(o, own, n) {
+/** @param {Once | undefined} o @param {Site | undefined} own @param {Note | null} n @param {View} v */
+function body(o, own, n, v) {
   if (ask.pending()) return null;
   if (!o) return h("div", { key: "blank", class: "o-intro dim" }, h("p", null, ask.named() ? "Проверка этого имени начнется по кнопке или Enter." : "Впиши имя сайта. Пока его пишут, в сеть ничего не уходит."));
+  if (tab === "domain") return explore.draw(o, v, !!own, host);
   const l = o.done ?? o.live, list = l?.tabs ?? o.known, sheetless = tab === "" || tab === "report" || !list;
   return [
     o.busy && sheetless && waiting(o),
@@ -224,7 +227,7 @@ export function show(box, back, v, to, told) {
       own ? h("button", { key: "star", "data-star": name, "aria-pressed": star, title: star ? "Убрать из избранного" : "В избранное, до закрытия окна" }, h("span", { class: `glyph ${star ? "w-star" : ""}` }, glyph("star")), h("span", { class: "lbl" }, star ? "В избранном" : "В избранное"))
         : name && h("button", { key: "add", "data-site": "add", "data-id": name }, glyph("plus"), "В мои сайты")),
     ask.form(false), tabs((o?.done ?? o?.live)?.tabs ?? o?.known ?? []),
-    h("div", { key: "body", class: `scroll o-body ${o?.busy && o.done ? "o-old" : ""}`, role: "tabpanel", "aria-labelledby": `card-${tab}` }, body(o, own, own ? told(name) : null))], box);
+    h("div", { key: "body", class: `scroll o-body ${o?.busy && o.done && tab !== "domain" ? "o-old" : ""}`, role: "tabpanel", "aria-labelledby": `card-${tab}` }, body(o, own, own ? told(name) : null, v))], box);
   if (own) sites.ensure(name, v.sitesLog, to.redraw);
   if (entered || ask.pending()) return;
   entered = true;

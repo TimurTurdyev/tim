@@ -30,6 +30,8 @@ type Result struct {
 	Login string `json:"login,omitempty"`
 	// Asked: когда спросили сервер, если снято его обычное состояние.
 	Asked time.Time `json:"asked,omitzero"`
+	// Files: что к отчету можно сохранить.
+	Files []sites.File `json:"files,omitempty"`
 }
 
 // ExecuteFor выполняет команду tim без терминала и вопросов и пишет Result в out.
@@ -53,6 +55,9 @@ func ExecuteFor(args []string, out io.Writer) error {
 			return encErr
 		}
 		res.Report = raw
+		if res.Files, encErr = sites.Files(rep); encErr != nil {
+			return encErr
+		}
 	}
 	switch _, verdict := errors.AsType[ui.Verdict](err); {
 	case err == nil:

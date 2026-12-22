@@ -111,6 +111,40 @@ func saveDomain(rep *domaudit.Report, o domainOptions) error {
 	return nil
 }
 
+// File: готовый файл к отчету для окна.
+type File struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	Data []byte `json:"data"`
+}
+
+// Файлы к разбору домена.
+const (
+	FileMap   = "map"
+	FileTable = "table"
+)
+
+// Files: карта и таблица из того же сбора, что и отчет; у других отчетов файлов нет.
+func Files(r *report.Report) ([]File, error) {
+	if r == nil {
+		return nil, nil
+	}
+	d, ok := r.Data.(domainData)
+	if !ok || len(d.Hosts) == 0 {
+		return nil, nil
+	}
+	page, err := domaudit.Map(d.Report)
+	if err != nil {
+		return nil, err
+	}
+	table, err := domaudit.XLSX(d.Report)
+	if err != nil {
+		return nil, err
+	}
+	name := tableName(d.Domain, time.Now())
+	return []File{{FileMap, strings.TrimSuffix(name, ".xlsx") + ".html", page}, {FileTable, name, table}}, nil
+}
+
 // tableName: имя файла таблицы рядом, как у отчёта tim audit.
 func tableName(domain string, now time.Time) string {
 	return "domain-" + domain + "-" + now.Format("2006-01-02") + ".xlsx"

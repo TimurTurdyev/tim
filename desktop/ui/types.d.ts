@@ -52,7 +52,7 @@ export interface Mod { name: string; title: string; icon: string; path: string; 
 export interface Run { line: string; busy: boolean; started: number; at: number; ended: number; error?: string; told: Told[] | null }
 /** Что запуск сказал об одном объекте; check пуст - обо всем сразу. */
 export interface Told { from: "sites" | "servers"; ref: string; check?: string; state: "asking" | "taken" | "newer" | "partial" | "unknown" | "failed" | "stopped"; level: Level; text?: string; at?: number }
-export interface Result { report?: Report; text?: string }
+export interface Result { report?: Report; text?: string; files?: string[] }
 export interface Command { name: string; hint: string; arg?: string }
 export interface Place {
   id: string; group: number; name: string; show?: string; size: number; hint?: string; warn?: string; command?: string;
@@ -78,7 +78,7 @@ export interface SiteLook {
   verdict: { level: Level; text: string; why?: string; fix?: string; go?: string; sure: boolean }; notes?: Finding[]; parts: LookPart[]; tabs: LookTab[];
 }
 export interface LookDiff { since: string; changes?: { name: string; was?: string[]; now?: string[]; tone: Level; note?: string }[]; unsure?: string[] }
-export interface Once { host: string; show: string; busy: boolean; halted?: boolean; live?: SiteLook; done?: SiteLook; diff?: LookDiff; letter?: string; page?: string; known?: LookTab[]; differs?: string; file?: string }
+export interface Once { host: string; show: string; busy: boolean; halted?: boolean; live?: SiteLook; done?: SiteLook; diff?: LookDiff; letter?: string; page?: string; known?: LookTab[]; differs?: string; file?: string; domain: string }
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
   servers: Server[] | null; serversKnown: boolean; pulse?: Pulse; pulseGate: { era: number; turn: number }; once?: Once; onceGate: { era: number; turn: number }; recent?: Brief[] | null; stars?: string[] | null; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;

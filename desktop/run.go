@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
@@ -113,6 +112,13 @@ type run struct {
 	stop   context.CancelFunc
 }
 
+// runHere выполняет читающую команду, страницу не меняет: итог покажет та, что открыта.
+func (a *desk) runHere(line string) {
+	if args, how := judgeLine(line); how == runNow {
+		a.runArgs(args, false)
+	}
+}
+
 // runLine выполняет команду и открывает ее страницу. sure - человек видел команду и согласился.
 func (a *desk) runLine(line string, sure bool) {
 	args, how := judgeLine(line)
@@ -135,6 +141,13 @@ func (a *desk) runLine(line string, sure bool) {
 		a.call("askRun", line)
 		return
 	}
+	a.call("open", "run:"+line)
+	a.runArgs(args, how == runAsk)
+}
+
+// runArgs выполняет команду, если она еще не идет; changes - она может что-то изменить.
+func (a *desk) runArgs(args []string, changes bool) {
+	line := strings.Join(args, " ")
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	var r *run
@@ -150,7 +163,7 @@ func (a *desk) runLine(line string, sure bool) {
 			v.Runs = slices.Delete(v.Runs, i, i+1)
 		}
 		r.Busy, r.Started, r.stop, r.Told = true, now(), stop, nil
-		if how == runNow {
+		if !changes {
 			r.Told = asks(v, args)
 		}
 		v.Runs = append([]*run{r}, v.Runs...)
@@ -160,14 +173,13 @@ func (a *desk) runLine(line string, sure bool) {
 			}
 		}
 	})
-	a.call("open", "run:"+line)
 	if r == nil {
 		return
 	}
 	asked := time.Now()
-	res, err := execute(ctx, args, how == runAsk)
+	res, err := execute(ctx, args, changes)
 	var kept []told
-	if how == runNow {
+	if !changes {
 		kept = a.keep(args, asked, res, err)
 	}
 	a.change(func(*view) {
@@ -221,16 +233,4 @@ func (a *desk) stopRun(line string) {
 	if i := slices.IndexFunc(a.view.Runs, func(r *run) bool { return r.Line == line }); i >= 0 && a.view.Runs[i].stop != nil {
 		a.view.Runs[i].stop()
 	}
-}
-
-func (a *desk) runResult(w http.ResponseWriter, r *http.Request) {
-	a.mu.Lock()
-	var res cmd.Result
-	if i := slices.IndexFunc(a.view.Runs, func(o *run) bool { return o.Line == r.URL.Query().Get("line") }); i >= 0 {
-		res = a.view.Runs[i].result
-	}
-	a.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(res)
 }
