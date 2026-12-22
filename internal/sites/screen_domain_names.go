@@ -112,8 +112,10 @@ func namesData(rep *domaudit.Report, checks []health.Check) tui.BoardData {
 	switch {
 	case len(rep.Hosts) == 0 && len(rep.Errors) > 0:
 		d.Head = append(d.Head, ui.Warn("имена не собраны: источники не ответили"))
+	case rep.DNSError != "":
+		d.Head = append(d.Head, ui.Warn("DNS не ответил, есть ли такой домен, неизвестно: "+rep.DNSError))
 	case len(rep.Hosts) == 0:
-		d.Head = append(d.Head, ui.Warn("ни одно имя не резолвится: домена нет, он не делегирован или DNS недоступен"))
+		d.Head = append(d.Head, ui.Warn("ни одно имя не резолвится: домена нет или он не делегирован"))
 	}
 	if len(rep.Related) > 0 {
 		d.Foot = append(d.Foot, ui.Dim("в тех же сертификатах: "+strings.Join(cut(rep.Related, 8), " ")))

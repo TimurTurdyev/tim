@@ -387,8 +387,12 @@ func neighborText(a domaudit.Addr, n int) string {
 
 // domainFindings: что стоит исправить в DNS.
 func domainFindings(rep *domaudit.Report) report.Findings {
+	if rep.DNSError != "" {
+		return report.Findings{{Area: "dns", Level: level.Skip, Text: "DNS не ответил, есть ли такой домен, неизвестно", Why: rep.DNSError,
+			Fix: "проверить сеть и VPN и повторить: tim net check"}}
+	}
 	if len(rep.Hosts) == 0 {
-		return report.Findings{{Area: "dns", Level: level.Bad, Text: "ни одно имя не резолвится: домена нет, он не делегирован или DNS недоступен",
+		return report.Findings{{Area: "dns", Level: level.Bad, Text: "ни одно имя не резолвится: домена нет или он не делегирован",
 			Fix: "проверить, нет ли опечатки, и записи у регистратора: tim site " + rep.Domain}}
 	}
 	out := portFindings(rep)

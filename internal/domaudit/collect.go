@@ -16,6 +16,7 @@ import (
 
 	"github.com/TimurTurdyev/tim/internal/asn"
 	"github.com/TimurTurdyev/tim/internal/par"
+	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
 const (
@@ -183,7 +184,11 @@ func (c *collector) discover() {
 	}
 	c.startWords()
 	var known archived
-	par.All(c.records, func() { known = lookupArchive(c.domain) }, func() { c.wild = wildcard(c.domain) })
+	limit := maxArchive
+	if c.opt.Quick {
+		limit = maxQuick
+	}
+	par.All(c.records, func() { known = lookupArchive(c.domain, limit) }, func() { c.wild = wildcard(c.domain) })
 	c.archive(known)
 	if c.asking != nil {
 		c.asking.wait(fastWait)
@@ -284,6 +289,11 @@ func (c *collector) finish() {
 		found = c.asking.found()
 	}
 	r.Related = slices.Compact(slices.Sorted(slices.Values(slices.Concat(found.related, c.related))))
+	if len(c.hosts) == 0 {
+		if _, err := resolveName(c.domain); err != nil {
+			r.DNSError = ui.Plain(ui.ShortErr(err))
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(c.hosts)) {
 		h := *c.hosts[name]
 		labels := slices.Concat(c.from[name], found.labels[name])

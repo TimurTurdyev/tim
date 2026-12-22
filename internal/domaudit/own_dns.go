@@ -25,6 +25,7 @@ const (
 	sweepNight = time.Minute
 	maxHits    = 3000             // больше имён словарь не находит и у огромных зон: дальше похоже на незамеченную запись *
 	maxArchive = 10000            // больше имён в архиве только у площадок с чужими поддоменами
+	maxQuick   = 1000             // быстрому сбору: за VPN проверяется несколько сотен имен в секунду
 	wordsSlack = 10 * time.Second // поиск серверов зоны перед перебором
 
 	// NoIface: мимо VPN просили, а физического интерфейса не нашлось.
@@ -132,13 +133,17 @@ type archived struct {
 	err          error
 }
 
-// lookupArchive: имена домена из локального архива - что видел обход интернета.
-func lookupArchive(domain string) archived {
+// lookupArchive: имена домена из локального архива - что видел обход интернета. Сверх limit отбрасываются самые глубокие.
+func lookupArchive(domain string, limit int) archived {
 	base, err := namebase.Open(paths.Data("names"))
 	if err != nil {
 		return archived{err: err}
 	}
 	names, total, err := base.Lookup(domain, maxArchive)
+	if len(names) > limit {
+		slices.SortStableFunc(names, func(a, b string) int { return strings.Count(a, ".") - strings.Count(b, ".") })
+		names = names[:limit]
+	}
 	ready, parts := base.Parts()
 	return archived{names, total, base.Release(), ready, parts, err}
 }

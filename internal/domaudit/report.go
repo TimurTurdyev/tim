@@ -103,6 +103,8 @@ type Report struct {
 	Related  []string  `json:"related,omitempty"`
 	Trackers []Tracker `json:"trackers,omitempty"`
 	Errors   []string  `json:"errors,omitempty"`
+	// DNSError: имен нет, потому что DNS не ответил; пусто - ответил, что домена нет.
+	DNSError string `json:"dns_error,omitempty"`
 	// Sources: что дал каждый источник имён - свои первыми.
 	Sources []SourceState `json:"sources,omitempty"`
 	// InsideOnly: сайты, которые настроены на своих серверах, а записи в DNS у них нет.

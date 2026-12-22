@@ -273,16 +273,25 @@ func places(list []*Addr) {
 	}
 }
 
-// lookup: адреса имени. Сбой резолвера - не "имени нет": спрашиваем ещё раз, иначе живое имя пропадёт из отчёта.
+// lookup: адреса имени; сбой DNS здесь неотличим от "имени нет".
 func lookup(name string) []string {
+	ips, _ := resolveName(name)
+	return ips
+}
+
+// resolveName: адреса имени; ошибка - DNS не ответил. Сбой резолвера - не "имени нет": спрашиваем еще раз, иначе живое
+// имя пропадет из отчета.
+func resolveName(name string) ([]string, error) {
+	var last error
 	for range lookupTries {
 		ctx, cancel := context.WithTimeout(context.Background(), dnsTimeout)
 		addrs, err := dnsq.Resolver().LookupIPAddr(ctx, name)
 		cancel()
 		if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr.IsNotFound {
-			return nil
+			return nil, nil
 		}
 		if err != nil {
+			last = err
 			continue
 		}
 		var out []string
@@ -290,9 +299,9 @@ func lookup(name string) []string {
 			out = append(out, a.IP.String())
 		}
 		sort.Strings(out)
-		return out
+		return out, nil
 	}
-	return nil
+	return nil, last
 }
 
 func ptr(ip string) string {
