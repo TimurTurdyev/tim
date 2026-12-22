@@ -89,23 +89,39 @@ func AnalyzeSPF(txt []string) (string, []Finding) {
 	return spf[0], out
 }
 
+// IsDMARC: эта TXT-запись - политика, а не что-то постороннее у того же имени.
+func IsDMARC(txt string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(txt)), "v=dmarc1")
+}
+
 // AnalyzeDMARC оценивает TXT-записи _dmarc.<домен>.
 func AnalyzeDMARC(txt []string) (string, []Finding) {
-	rec := ""
+	rec, many := "", 0
 	for _, t := range txt {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(t)), "v=dmarc1") {
+		if IsDMARC(t) {
 			rec = t
+			many++
 		}
 	}
 	if rec == "" {
 		return "", []Finding{{level.Bad, "DMARC нет: получатели не знают, что делать с подделкой", "нет DMARC"}}
 	}
-	tags := map[string]string{}
+	tags, policies := map[string]string{}, 0
 	for _, part := range strings.Split(rec, ";") {
 		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
 		if ok {
-			tags[strings.ToLower(k)] = strings.TrimSpace(v)
+			k = strings.ToLower(strings.TrimSpace(k))
+			tags[k] = strings.TrimSpace(v)
+			if k == "p" {
+				policies++
+			}
 		}
+	}
+	if many > 1 {
+		return rec, []Finding{{level.Bad, "записей DMARC несколько: получатели не применят ни одну", "DMARC с ошибкой"}}
+	}
+	if policies > 1 {
+		return rec, []Finding{{level.Bad, "p= указано несколько раз: получатели вправе не применять такую запись", "DMARC с ошибкой"}}
 	}
 	var out []Finding
 	switch strings.ToLower(tags["p"]) {
@@ -201,7 +217,7 @@ func mailCheck(r *net.Resolver, domain string, selectors []string) *Mail {
 		}
 		m.DMARC, m.DMRF = AnalyzeDMARC(txt)
 		for _, t := range txt {
-			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(t)), "v=dmarc1") {
+			if !IsDMARC(t) {
 				m.DMARCOther = append(m.DMARCOther, t)
 			}
 		}

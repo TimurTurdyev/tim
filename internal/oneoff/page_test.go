@@ -41,6 +41,9 @@ func TestPage(t *testing.T) {
 		{"noindex одному роботу", "ok none none none none", "", fakenet.Site{Body: `<title>a</title>`, Heads: map[string]string{"X-Robots-Tag": "otherbot: noindex"}}, func(p *Page) bool { return !p.Closed }},
 		{"canonical в теле", "none none none none none", "", fakenet.Site{Body: `<body><p>a<link rel=canonical href="https://x.invalid/">`}, nil},
 		{"canonical чужой", "none none ok none none", "", fakenet.Site{Body: `<link rel=canonical href="https://x.invalid/">`}, func(p *Page) bool { return p.leads == otherSite }},
+		{"canonical от чужого base", "none none ok none none", "", fakenet.Site{Body: `<base href="https://other.invalid/"><link rel=canonical href="/">`}, func(p *Page) bool { return p.leads == otherSite }},
+		{"кусок страницы, 206", "fail fail fail fail fail", "", fakenet.Site{Body: `<h1>partial<!--`, Status: 206}, func(p *Page) bool { return p.Cut }},
+		{"обрыв посреди тега", "ok fail fail fail fail", "", fakenet.Site{Body: `<title>Весь</title><body><h1>Нача<a href="` + strings.Repeat("x", 100), BodyEnd: "cut"}, nil},
 		{"не HTML", "fail fail fail fail fail", "не страницей HTML", fakenet.Site{Body: "{}", Heads: map[string]string{"Content-Type": "application/json"}}, nil},
 		{"ошибка", "fail fail fail fail fail", "кодом 503", fakenet.Site{Body: good, Status: 503}, nil},
 		{"перенаправление", "fail fail fail fail fail", "другой адрес", fakenet.Site{Body: good, Status: 301, Location: "/a"}, nil},
@@ -173,6 +176,35 @@ func TestComparePage(t *testing.T) {
 	now = look(t, &b)
 	if d := Compare(was, now); !strings.Contains(strings.Join(d.Unsure, " "), "неизвестно про") {
 		t.Errorf("%+v", d)
+	}
+}
+
+// Перемена, которой не видно в самом признаке, не теряется, а посторонняя TXT у _dmarc переменой политики не считается.
+func TestCompareQuiet(t *testing.T) {
+	const policy = "v=DMARC1; p=reject"
+	names := func(a, b fakenet.Site) string {
+		a.Addrs, b.Addrs = []string{"192.0.2.17"}, []string{"192.0.2.17"}
+		was, now := look(t, &a), look(t, &b)
+		now.Cert = was.Cert
+		var out []string
+		for _, c := range Compare(was, now).Changes {
+			out = append(out, c.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	link := `<link rel=canonical href="/">`
+	for name, c := range map[string]struct {
+		was, now fakenet.Site
+		want     string
+	}{
+		"чужая TXT":       {fakenet.Site{DMARC: []string{policy, "verify=1"}}, fakenet.Site{DMARC: []string{policy, "verify=2"}}, ""},
+		"стало два H1":    {fakenet.Site{Body: "<h1>x</h1>"}, fakenet.Site{Body: "<h1>x</h1><h1>y</h1>"}, headName},
+		"H1 у оборванной": {fakenet.Site{Body: "<h1>x</h1>"}, fakenet.Site{Body: "<h1>x</h1><h1>y</h1>" + strings.Repeat("<p>z</p>", 50), BodyEnd: "cut"}, ""},
+		"сменился base":   {fakenet.Site{Body: link}, fakenet.Site{Body: `<base href="https://other.invalid/">` + link}, linkName},
+	} {
+		if got := names(c.was, c.now); got != c.want {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }
 

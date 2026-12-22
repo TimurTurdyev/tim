@@ -53,6 +53,9 @@ func TestAnalyzeDMARC(t *testing.T) {
 		{[]string{"v=DMARC1; p=none"}, "warn,info"},
 		{[]string{"v=DMARC1; p=quarantine; pct=25; rua=mailto:x@y"}, "ok,warn"},
 		{[]string{"v=DMARC1; rua=mailto:x@y"}, "bad"},
+		{[]string{"v=DMARC1; p=reject; p=none"}, "bad"},
+		{[]string{"v=DMARC1; p=reject", "v=DMARC1; p=none"}, "bad"},
+		{[]string{"verify=1", "v=DMARC1; p=reject; rua=mailto:x@y"}, "ok"},
 	}
 	for _, c := range cases {
 		if _, fs := AnalyzeDMARC(c.txt); levels(fs) != c.want {

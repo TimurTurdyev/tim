@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/ui"
 	"github.com/TimurTurdyev/tim/report"
@@ -103,6 +104,9 @@ func (l *Look) facts() []Fact {
 			text, level = "не принят", report.Bad
 		} else {
 			text += ", осталось " + ui.Count(days, "день", "дня", "дней")
+			if days <= health.CertWarnDays {
+				level = report.Warn
+			}
 		}
 		add("Сертификат", text, level)
 		out[len(out)-1].key = tone(level) + c.Till.String()
@@ -144,12 +148,11 @@ func (l *Look) mailFacts() []Fact {
 }
 
 func policy(txt []string) string {
-	text, _ := inspect.AnalyzeDMARC(txt)
-	for part := range strings.SplitSeq(text, ";") {
-		if k, v, _ := strings.Cut(part, "="); strings.EqualFold(strings.TrimSpace(k), "p") {
-			if s := map[string]string{"reject": "не принимать", "quarantine": "класть в спам", "none": "только наблюдать"}[strings.ToLower(strings.TrimSpace(v))]; s != "" {
-				return s
-			}
+	_, found := inspect.AnalyzeDMARC(txt)
+	for _, f := range found {
+		said, _, _ := strings.Cut(f.Text, ":")
+		if s := map[string]string{"p=reject": "не принимать", "p=quarantine": "класть в спам", "p=none": "только наблюдать"}[said]; s != "" {
+			return s
 		}
 	}
 	return "задано с замечанием"
@@ -176,7 +179,7 @@ func (l *Look) pageFacts() []Fact {
 			if m.name == "Заголовок страницы" {
 				f.Tone = "warn"
 			}
-		case m.name == "Canonical":
+		case m.name == linkName:
 			f.Text = map[string]string{sameHome: "эта же страница", samePage: "другая страница этого сайта", otherSite: "другой сайт", badLink: "указан с ошибкой"}[p.leads]
 			if p.leads == otherSite || p.leads == badLink {
 				f.Tone = "warn"
@@ -185,7 +188,7 @@ func (l *Look) pageFacts() []Fact {
 			f.Text = "есть, " + m.mark.length()
 		}
 		switch m.name {
-		case "Canonical":
+		case linkName:
 			f.Name = "Основной адрес страницы"
 		case robotsName:
 			f.Name = "Показ в поиске"

@@ -109,6 +109,8 @@ func mailFixes(domain string, m *inspect.Mail) []mailFix {
 			add("DMARC", level.Warn, do, "_dmarc."+domain+` TXT "`+dmarcP.ReplaceAllString(m.DMARC, "p=quarantine")+`"`)
 		case f.Why == "DMARC без политики":
 			add("DMARC", level.Bad, "добавь политику, для начала p=none", "_dmarc."+domain+` TXT "v=DMARC1; p=none; `+rua+`"`)
+		case f.Why == "DMARC с ошибкой":
+			add("DMARC", level.Bad, "оставь у _dmarc."+domain+" одну запись v=DMARC1 с одним p=", "")
 		case f.Why == "DMARC не для всех писем":
 			add("DMARC", level.Warn, "убери pct=, чтобы политика касалась всех писем", "")
 		case strings.HasPrefix(f.Text, "нет rua"):

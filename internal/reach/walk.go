@@ -367,7 +367,8 @@ func readPage(resp *http.Response, limit int64) *Page {
 		return p
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	p.Cut = err != nil || int64(len(data)) > limit
+	// 206 - кусок страницы, хотя его не просили.
+	p.Cut = err != nil || int64(len(data)) > limit || resp.StatusCode == http.StatusPartialContent
 	p.Data = data[:min(int64(len(data)), limit)]
 	return p
 }

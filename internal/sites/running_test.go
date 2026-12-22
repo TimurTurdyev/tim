@@ -12,6 +12,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/health"
 	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/level"
+	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/reach"
 	"github.com/TimurTurdyev/tim/internal/webnet"
 	"github.com/TimurTurdyev/tim/internal/webnet/fakenet"
@@ -187,6 +188,41 @@ func TestJudge(t *testing.T) {
 		c.s.judge(c.watched)
 		if _, said := c.s.headline(); c.s.group != c.group || !strings.Contains(said, c.want) {
 			t.Errorf("%s: группа %d, %q", name, c.s.group, said)
+		}
+	}
+}
+
+// Мониторинг и разовая проверка спрашивают по-разному: расхождение - только то, что видно в словах обоих.
+func TestDiffers(t *testing.T) {
+	now := time.Now()
+	oneShop(t)
+	for name, c := range map[string]struct {
+		open opened
+		site fakenet.Site
+		want bool
+	}{
+		"то же":                       {opened{text: "200"}, fakenet.Site{}, false},
+		"было 200, стало 404":         {opened{text: "200"}, fakenet.Site{Status: 404}, true},
+		"было 404, стало 200":         {opened{level: level.Warn, text: "сайт отвечает 404", brief: "404"}, fakenet.Site{}, true},
+		"общая прошла по редиректу":   {opened{text: "200"}, fakenet.Site{Status: 301, Location: "/a"}, false},
+		"по шагам редиректа не было":  {opened{text: "200", kind: history.Steps}, fakenet.Site{Status: 301, Location: "/a"}, true},
+		"порт закрыт, стал просрочен": {opened{level: level.Bad, text: "Сервер отказал в соединении", brief: "порт закрыт"}, fakenet.Site{TLS: "expired"}, true},
+		"просрочен оба раза":          {opened{level: level.Bad, text: "Сертификат просрочен", brief: "сертификат"}, fakenet.Site{TLS: "expired"}, false},
+		"ошибка 500, стал просрочен":  {opened{level: level.Bad, text: "смена: 500"}, fakenet.Site{TLS: "expired"}, true},
+		"причина непонятна":           {opened{level: level.Bad, text: "нет ответа", why: "сайт не отвечает: EOF"}, fakenet.Site{TLS: "expired"}, false},
+	} {
+		c.site.Addrs = []string{"192.0.2.17"}
+		n, err := fakenet.New(func() map[string]fakenet.Site { return map[string]fakenet.Site{shop: c.site} }, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		webnet.Use(n)
+		l, _ := oneoff.Run(t.Context(), shop, func(oneoff.Look) {})
+		c.open.level = max(c.open.level, level.OK)
+		c.open.at = now.Add(-time.Hour)
+		s := siteState{open: &c.open}
+		if got := s.differs(&l); (got != "") != c.want {
+			t.Errorf("%s: %q, разовая %q", name, got, l.Verdict.Key)
 		}
 	}
 }

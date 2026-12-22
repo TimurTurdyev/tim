@@ -14,9 +14,9 @@ def run(c, home):
               "dmarc": ["v=DMARC1; p=reject; rua=mailto:MARK-MAIL@post.invalid"], "body": page}
     long = "very-long-client-name-for-the-printed-report-of-a-small-company." * 2 + "invalid"
 
-    def network(**change):
+    def network(named={}, **change):
         net.write_text(json.dumps({"client.invalid": client | change, "shop.invalid": {"addrs": ["192.0.2.30"], "tls": "expired", "zone": "shop.invalid"}, "blog.invalid": {"addrs": ["192.0.2.31"]},
-                                   "other.invalid": {"addrs": ["192.0.2.40"], "zone": "other.invalid"}, long: {"addrs": ["192.0.2.41"], "zone": "invalid", "body": "<title>a</title>"}}))
+                                   "other.invalid": {"addrs": ["192.0.2.40"], "zone": "other.invalid"}, long: {"addrs": ["192.0.2.41"], "zone": "invalid", "mx": ["10 mx1.post.invalid."], "body": "<title>a</title><h1>b</h1>"} | named}))
 
     def saved(name, hours):
         at = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)).isoformat()
@@ -268,9 +268,22 @@ def run(c, home):
     check(long)
     ok("длинное имя не ломает карточку", fits() and js("$('.o-body').scrollWidth <= $('.o-body').clientWidth"), js("[$('.o-body').scrollWidth, $('.o-body').clientWidth]"))
     shot("web-long")
+    network(named={"deaf": {"MX": "fail"}})
+    check(long, "!!v.once.diff?.unsure")
+    key("Escape")
+    part("recent")
+    click(f"[data-row='{long}']")
+    ok("неполное сравнение не названо одинаковым", wait("text('.row.recent').includes('не все ясно') && text('aside').includes('Сравнить удалось не все')"), js("text('.scroll') + text('aside')"))
+    shot("web-unsure")
+    network(named={"days": 5, "mx": ["5 mx2.post.invalid."], "dmarc": ["v=DMARC1; p=none"], "body": "<title>Другой заголовок</title><meta name=robots content=noindex><h1>b</h1><h1>c</h1>"})
+    click("aside .main")
+    check(long, "v.once.diff?.changes?.length > 4")
+    shot("web-long-compare")
     card("report")
-    wait("!!$('.w-page')")
+    wait("$('.w-page')?.srcdoc.includes('По сравнению')")
     shot("web-long-report")
+    (c.SHOTS / "web-report-long.html").write_text(js("$('.w-page').srcdoc"))
+    network()
     for word in ("сайты", "веб", "отчеты"):
         c.ask(word)
         ok(f"поиск: {word}", wait("!!$('[data-hit=\"sites\"]')"), js("text('.hits')"))
@@ -280,6 +293,13 @@ def run(c, home):
     click("[data-row='blog.invalid']")
     config.write_text('sites = ["blog.invalid"]\n')
     ok("исчезнувший сайт ушел из избранного", wait("v.sites.length === 1 && !v.stars?.length", 10, view), str(view("v.stars")))
+    click("[data-row='blog.invalid']")
+    click("aside [data-star]")
+    wait("v.stars?.join() === 'blog.invalid'", 10, view)
+    config.write_text("sites = []\n")
+    wait("!v.sites?.length", 10, view)
+    config.write_text('sites = ["blog.invalid"]\n')
+    ok("из пустого списка избранное тоже ушло", wait("v.sites?.length === 1", 10, view) and view("!v.stars?.length"), str(view("v.stars")))
     fill("other.invalid")
     hold("other.invalid", "ask-A")
     click("#once-go")

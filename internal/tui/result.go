@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +18,8 @@ import (
 // и время - в статусе; что логично сделать дальше - цифрами сразу под выводом. Отчёт команды экран
 // раскладывает сам под свою ширину, его таблицу сортирует p.
 type result struct {
-	run     func() (string, *report.Report, error)
+	run     func(context.Context) (string, *report.Report, error)
+	stop    context.CancelFunc // экран закрыли - команда больше не нужна
 	rep     *report.Report
 	sortBy  int
 	title   string
@@ -50,7 +52,7 @@ type ResultOpts struct {
 }
 
 func newResult(run func() (string, error)) *result {
-	return &result{run: func() (string, *report.Report, error) {
+	return &result{run: func(context.Context) (string, *report.Report, error) {
 		out, err := run()
 		return out, nil, err
 	}, title: "команда"}
@@ -63,8 +65,8 @@ func NewResult(title string, run func() (string, error), opts ResultOpts) Screen
 	return r
 }
 
-// NewReportResult: то же, но команда может отдать отчёт - тогда экран рисует его, а не текст.
-func NewReportResult(title string, run func() (string, *report.Report, error), opts ResultOpts) Screen {
+// NewReportResult: то же, но команда может отдать отчет - тогда экран рисует его, а не текст. Контекст кончается вместе с экраном.
+func NewReportResult(title string, run func(context.Context) (string, *report.Report, error), opts ResultOpts) Screen {
 	r := &result{run: run}
 	r.setOpts(title, opts)
 	return r
@@ -78,10 +80,19 @@ func (r *result) setOpts(title string, opts ResultOpts) {
 }
 
 func (r *result) Init() tea.Cmd {
+	r.Closed()
 	r.started = time.Now()
+	var ctx context.Context
+	ctx, r.stop = context.WithCancel(context.Background())
 	return func() tea.Msg {
-		out, rep, err := r.run()
+		out, rep, err := r.run(ctx)
 		return resultMsg{out, rep, err}
+	}
+}
+
+func (r *result) Closed() {
+	if r.stop != nil {
+		r.stop()
 	}
 }
 

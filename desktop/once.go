@@ -164,21 +164,23 @@ func (a *desk) onceAPI(mux *http.ServeMux) {
 			Error string             `json:"error,omitempty"`
 		}
 		var err error
-		if out.List, err = sites.LastChanges(a.shownSites()); err != nil {
+		names, _ := a.shownSites()
+		if out.List, err = sites.LastChanges(names); err != nil {
 			out.Error = err.Error()
 		}
 		answer(w, out)
 	})
 }
 
-func (a *desk) shownSites() []string {
+// shownSites: свои сайты на экране; known - список уже прочитан, пусть и пустой.
+func (a *desk) shownSites() (names []string, known bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := make([]string, 0, len(a.view.Sites))
+	names = make([]string, 0, len(a.view.Sites))
 	for _, s := range a.view.Sites {
-		out = append(out, s.Name)
+		names = append(names, s.Name)
 	}
-	return out
+	return names, a.view.SitesKnown
 }
 
 // seenBy: последний ответ наблюдения, если оно знает о сайте больше других.
@@ -210,7 +212,7 @@ func (a *desk) showOnce() {
 		}
 		recent := a.once.shelf.Recent()
 		var stars []string
-		if names := a.shownSites(); len(names) > 0 {
+		if names, known := a.shownSites(); known {
 			stars = a.once.shelf.Stars(names)
 		}
 		a.change(func(v *view) { v.OnceGate, v.Once, v.Recent, v.Stars = gate, card, recent, stars })

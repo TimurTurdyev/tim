@@ -2,6 +2,7 @@ package sites
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -165,10 +166,16 @@ func recentData(recent []oneoff.Brief, empty string, reports bool) tui.BoardData
 		}
 		if !r.Since.IsZero() {
 			said := "отличий нет"
-			if r.Changes > 0 {
+			switch {
+			case r.Changes > 0:
 				said = ui.Count(r.Changes, "отличие", "отличия", "отличий")
+			case r.Unsure:
+				said = "в том, что удалось сравнить, отличий нет"
 			}
 			c.Facts = append(c.Facts, tui.Fact{Label: "сравнение", Value: said + " от проверки " + oneoff.When(r.Since, r.At)})
+			if r.Unsure && r.Changes > 0 {
+				c.Facts = append(c.Facts, tui.Fact{Label: "", Value: ui.Warn("сравнить удалось не все")})
+			}
 		}
 		row := tui.BoardRow{ID: r.Host, Find: r.Show, Card: c}
 		row.Cells = ui.Pad(ui.Clip(r.Show, hostW-1), hostW) + ui.Pad(level.Lamp(r.Level, ui.Clip(text, answerW-4)), answerW) + when
@@ -286,7 +293,7 @@ func saveReport(s *oneoff.Saved) tui.Action {
 						if runner.DryRun {
 							return dryNote, nil
 						}
-						if err := writeNew(path, s.Page); err != nil {
+						if err := writeNew(context.Background(), path, s.Page); err != nil {
 							return "", err
 						}
 						mu.Lock()

@@ -2,6 +2,7 @@ package oneoff
 
 import (
 	"bytes"
+	"cmp"
 	"io"
 	"net/url"
 	"slices"
@@ -28,6 +29,8 @@ const (
 	badLink   = "bad"
 
 	robotsName = "Robots"
+	headName   = "H1"
+	linkName   = "Canonical"
 
 	tornMark = "\ue000tim-cut\ue000" // дописывается к оборванной странице: где он окажется, там она и кончилась
 )
@@ -45,6 +48,7 @@ type Page struct {
 	Closed      bool   `json:"noindex,omitempty"` // просит не показывать себя в поиске
 
 	leads  string // куда указывает canonical
+	target string // он же полным адресом, с учетом <base>
 	failed bool   // страницу не прочитали, хотя она могла быть
 }
 
@@ -123,14 +127,15 @@ func (p *Page) read(host string, in *reach.Page) {
 	if in.Cut {
 		p.Title.State, p.Description.State, p.Canonical.State, p.Robots.State, p.H1.State = Unknown, Unknown, Unknown, Unknown, Unknown
 	}
-	put := func(to *Mark, text string) {
-		// Элемент, на котором страница оборвалась, прочитан не целиком.
-		if to.State != Found && !strings.Contains(text, tornMark) {
+	torn := tornIn(doc, in.Cut)
+	put := func(to *Mark, n *html.Node, text string) {
+		if to.State != Found && !torn(n) {
 			if m := mark(text); m.State == Found {
 				*to = m
 			}
 		}
 	}
+	var base, href string
 	var walk func(n *html.Node, head bool)
 	walk = func(n *html.Node, head bool) {
 		if n.Type == html.ElementNode && n.Namespace == "" {
@@ -140,23 +145,25 @@ func (p *Page) read(host string, in *reach.Page) {
 			case "template":
 				return
 			case "title":
-				put(&p.Title, textOf(n))
+				put(&p.Title, n, textOf(n))
 			case "meta":
 				switch strings.ToLower(strings.TrimSpace(attr(n, "name"))) {
 				case "description":
-					put(&p.Description, attr(n, "content"))
+					put(&p.Description, n, attr(n, "content"))
 				case "robots":
 					p.Robots = mark(strings.TrimPrefix(p.Robots.full+", "+strings.ToLower(attr(n, "content")), ", "))
 				}
+			case "base":
+				base = cmp.Or(base, attr(n, "href"))
 			case "link":
 				// Вне head поисковики canonical не учитывают.
 				if head && slices.Contains(strings.Fields(strings.ToLower(attr(n, "rel"))), "canonical") && p.Canonical.State != Found {
-					put(&p.Canonical, attr(n, "href"))
-					p.leads = leads(host, attr(n, "href"))
+					put(&p.Canonical, n, attr(n, "href"))
+					href = attr(n, "href")
 				}
 			case "h1":
 				p.Heads++
-				put(&p.H1, textOf(n))
+				put(&p.H1, n, textOf(n))
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -164,6 +171,37 @@ func (p *Page) read(host string, in *reach.Page) {
 		}
 	}
 	walk(doc, false)
+	if href != "" {
+		p.leads, p.target = leads(host, base, href)
+	}
+}
+
+// tornIn: какой элемент прочитан не целиком. Обрыв посреди тега разборщик выбрасывает вместе с пометкой, и тогда
+// недочитанным считается все, что могло остаться открытым.
+func tornIn(doc *html.Node, cut bool) func(*html.Node) bool {
+	if !cut {
+		return func(*html.Node) bool { return false }
+	}
+	var marked func(n *html.Node) bool
+	marked = func(n *html.Node) bool {
+		if strings.Contains(n.Data, tornMark) || slices.ContainsFunc(n.Attr, func(a html.Attribute) bool { return strings.Contains(a.Key+a.Val, tornMark) }) {
+			return true
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if marked(c) {
+				return true
+			}
+		}
+		return false
+	}
+	if marked(doc) {
+		return marked
+	}
+	last := map[*html.Node]bool{}
+	for n := doc; n != nil; n = n.LastChild {
+		last[n] = true
+	}
+	return func(n *html.Node) bool { return last[n] }
 }
 
 func attr(n *html.Node, name string) string {
@@ -208,18 +246,22 @@ func closes(text string) bool {
 	})
 }
 
-func leads(host, href string) string {
-	base := &url.URL{Scheme: "https", Host: host, Path: "/"}
-	u, err := base.Parse(strings.TrimSpace(href))
+// leads: относительная ссылка отсчитывается от <base>, если он на странице есть.
+func leads(host, base, href string) (kind, target string) {
+	from := &url.URL{Scheme: "https", Host: host, Path: "/"}
+	if b, err := from.Parse(strings.TrimSpace(base)); err == nil {
+		from = b
+	}
+	u, err := from.Parse(strings.TrimSpace(href))
 	switch {
 	case err != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http":
-		return badLink
+		return badLink, ""
 	case !strings.EqualFold(u.Hostname(), host) || u.Port() != "" && u.Port() != "443":
-		return otherSite
+		return otherSite, u.String()
 	case (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Scheme == "https":
-		return sameHome
+		return sameHome, u.String()
 	}
-	return samePage
+	return samePage, u.String()
 }
 
 // marks: признаки под именами, которыми их зовут в сравнении.
@@ -228,7 +270,7 @@ func (p *Page) marks() []named {
 	if p.Cut && !p.Closed { // запрет мог стоять ниже прочитанного
 		robots.State = Unknown
 	}
-	return []named{{"Заголовок страницы", p.Title}, {"Описание", p.Description}, {"Canonical", p.Canonical}, {robotsName, robots}, {"H1", p.H1}}
+	return []named{{"Заголовок страницы", p.Title}, {"Описание", p.Description}, {linkName, p.Canonical}, {robotsName, robots}, {headName, p.H1}}
 }
 
 func (m Mark) known() bool { return m.State == Found || m.State == Absent }

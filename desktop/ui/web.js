@@ -39,13 +39,15 @@ export function drawTop(box, v, pick) {
 
 /** @param {Brief} b */
 const differs = (b) => !b.since ? "" : b.changes ? count(b.changes, "отличие", "отличия", "отличий") : "отличий нет";
+/** Для узкого столбца: "отличий нет" при неполном ответе было бы неправдой. @param {Brief} b */
+const short = (b) => b.unsure && !b.changes ? "не все ясно" : differs(b);
 
 /** @param {HTMLElement} box @param {Brief[]} list @param {string | undefined} on @param {boolean} filtered */
 export function drawRecent(box, list, on, filtered) {
   const stop = list.some((b) => b.host === on) ? on : list[0]?.host;
   render(list.length ? list.map((b) => h("div", { key: b.host, class: `row recent ${b.host === on ? "on" : ""}`, "data-row": b.host, role: "button", tabIndex: b.host === stop ? 0 : -1 },
     h("i", { class: `dot ${b.busy ? "info pulse" : b.level}` }), h("span", { class: "who" }, h("span", { class: "cut", title: b.show }, b.show), h("small", { class: "cut dim" }, b.busy ? "проверяю..." : ago(Date.parse(b.at ?? "")))),
-    h("span", { class: `cut ${b.level === "bad" || b.level === "warn" ? b.level : ""}`, title: b.text }, b.text || "Жду ответа"), h("span", { class: "cut dim" }, differs(b))))
+    h("span", { class: `cut ${b.level === "bad" || b.level === "warn" ? b.level : ""}`, title: b.text }, b.text || "Жду ответа"), h("span", { class: `cut ${b.unsure ? "warn" : "dim"}`, title: b.unsure ? "Сравнить удалось не все" : undefined }, short(b))))
     : h("div", { key: "empty", class: "empty" }, filtered ? "Ничего не нашлось" : tab === "reports" ? "Отчетов пока нет" : "Разовых проверок пока нет",
       !filtered && h("p", null, `${tab === "reports" ? "Отчет для клиента появляется после разовой проверки. " : ""}Впиши имя сверху и нажми "Проверить". ${memory}.`)), box);
 }
@@ -55,7 +57,7 @@ export function drawBrief(box, b, hint) {
   const report = tab === "reports";
   render(!b ? h("div", { key: "empty", class: "empty" }, hint) : h("div", { key: b.host, class: "card" },
     h("div", { class: "titled" }, h("h1", { class: "sel wrap" }, b.show), h("div", { class: `sel ${b.level === "skip" ? "dim" : b.level}` }, b.text || "Жду ответа"), b.at && h("div", { class: "small dim" }, `Разовая проверка ${stamp(b.at, b.since)}`)),
-    b.since && h("div", { class: "dim" }, `${differs(b).replace(/^о/, "О")} от проверки ${stamp(b.since, b.at)}`),
+    b.since && h("div", { class: "dim" }, b.unsure && !b.changes ? `В том, что удалось сравнить с проверкой ${stamp(b.since, b.at)}, отличий нет` : `${differs(b).replace(/^о/, "О")} от проверки ${stamp(b.since, b.at)}`, b.unsure && h("div", { class: "small warn" }, "Сравнить удалось не все, подробности в карточке")),
     h("div", { class: "side" }, h("button", { class: "main", "data-go": "once", "data-id": b.host, "data-tab": report ? "report" : "" }, glyph(report ? "report" : "globe"), report ? "Открыть отчет" : "Открыть карточку")),
     h("div", { class: "more" }, h("button", { "data-go": "once", "data-id": b.host, "data-tab": report ? "" : "report" }, glyph(report ? "globe" : "report"), report ? "Открыть карточку" : "Отчет для клиента"),
       h("button", { "data-forget": b.host }, glyph("close"), "Забыть"))), box);

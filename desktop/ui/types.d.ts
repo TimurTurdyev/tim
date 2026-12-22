@@ -69,7 +69,7 @@ export interface Summary { mood: "asleep" | "upset" | "worried" | "blank" | "cal
 export interface LookValue { text: string; note?: string; ttl?: number }
 export interface LookRow { id: string; name: string; state: "ask" | "ok" | "none" | "fail" | "skip"; level: Level; text?: string; note?: string; fix?: string; values?: LookValue[]; ms?: number }
 export interface LookTab { id: string; title: string; level: Level; rows: LookRow[] | null; notes?: string[] }
-export interface Brief { host: string; show: string; busy?: boolean; level: Level; text?: string; at?: string; since?: string; changes?: number }
+export interface Brief { host: string; show: string; busy?: boolean; level: Level; text?: string; at?: string; since?: string; changes?: number; unsure?: boolean }
 export interface LookRecord { type: string; state: "ask" | "ok" | "none" | "fail"; values?: LookValue[]; why?: string; via?: string }
 export interface LookPart { id: "site" | "mail" | "dns"; level: Level; title: string; lines?: string[]; note?: string }
 export interface SiteLook {

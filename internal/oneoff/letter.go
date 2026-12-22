@@ -86,7 +86,7 @@ func (d *Diff) told() []string {
 			cert = true
 		case "A", "AAAA":
 			addrs = true
-		case "Заголовок страницы", "Описание", "Canonical", robotsName, "H1":
+		case "Заголовок страницы", "Описание", linkName, robotsName, headName:
 			page = true
 		case policyKind:
 			out = append(out, "- политика для поддельных писем стала другой.")

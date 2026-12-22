@@ -50,6 +50,7 @@ type Brief struct {
 	At      time.Time    `json:"at,omitzero"`
 	Since   time.Time    `json:"since,omitzero"` // с какой проверкой сравнивается, если их было две
 	Changes int          `json:"changes,omitempty"`
+	Unsure  bool         `json:"unsure,omitempty"` // сравнить удалось не все
 }
 
 type saved struct {
@@ -209,7 +210,7 @@ func (s *Shelf) Recent() []Brief {
 			b.Level, b.Text, b.At = l.Verdict.Level, l.Verdict.Text, l.Ended
 		}
 		if o.Diff != nil {
-			b.Since, b.Changes = o.Diff.Since, len(o.Diff.Changes)
+			b.Since, b.Changes, b.Unsure = o.Diff.Since, len(o.Diff.Changes), len(o.Diff.Unsure) > 0
 		}
 		out = append(out, b)
 	}

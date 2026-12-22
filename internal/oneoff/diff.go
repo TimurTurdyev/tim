@@ -1,10 +1,13 @@
 package oneoff
 
 import (
+	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/report"
 )
 
@@ -105,11 +108,16 @@ func Compare(was, now Look) *Diff {
 	x, y := &was.DMARC, &now.DMARC
 	if x.State == Unknown || y.State == Unknown {
 		d.unsure(policyKind, x.State == Unknown, y.State == Unknown)
-	} else if gone, come := without(x.Values, y.Values), without(y.Values, x.Values); len(gone)+len(come) > 0 {
+	} else if gone, come := without(policies(x), policies(y)), without(policies(y), policies(x)); len(gone)+len(come) > 0 {
 		d.Changes = append(d.Changes, Change{Name: policyKind, Was: gone, Now: come, Tone: report.Info})
 	}
 	d.page(was.Page, now.Page)
 	return d
+}
+
+// policies: у _dmarc лежат и чужие TXT, политикой они не становятся.
+func policies(r *Record) []Value {
+	return slices.DeleteFunc(slices.Clone(r.Values), func(v Value) bool { return !inspect.IsDMARC(v.Text) })
 }
 
 // page: признаки главной, узнанные оба раза. Страницы, которой не было, с прежней не сравнить.
@@ -135,6 +143,10 @@ func (d *Diff) page(was, now *Page) {
 			part = append(part, m.name)
 		case m.name == robotsName && (was.Cut || now.Cut) && was.Closed == now.Closed:
 			// Запрет есть оба раза, а остальных слов у оборванной страницы могло не хватить.
+		case m.name == headName && m.mark == n.mark && was.Heads != now.Heads && !was.Cut && !now.Cut:
+			d.Changes = append(d.Changes, Change{Name: headName, Was: []string{"на странице: " + strconv.Itoa(was.Heads)}, Now: []string{"на странице: " + strconv.Itoa(now.Heads)}, Tone: report.Info, Note: "Первый заголовок прежний"})
+		case m.name == linkName && m.mark == n.mark && was.target != now.target:
+			d.Changes = append(d.Changes, Change{Name: linkName, Was: []string{cmp.Or(was.target, "никуда")}, Now: []string{cmp.Or(now.target, "никуда")}, Tone: report.Info, Note: "Сама ссылка прежняя, сменился <base>"})
 		case m.mark != n.mark:
 			c := Change{Name: m.name, Tone: report.Info}
 			if m.mark.State == Found {

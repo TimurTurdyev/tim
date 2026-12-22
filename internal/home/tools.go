@@ -106,8 +106,8 @@ func (h *Home) fileTool(args []string) tui.Action {
 	for _, a := range args {
 		line = append(line, config.ExpandHome(a))
 	}
-	act := toolResult(args[0], func() (string, *report.Report, error) {
-		out, rep, err := h.capture(line, true)
+	act := toolResult(args[0], func(ctx context.Context) (string, *report.Report, error) {
+		out, rep, err := h.capture(ctx, line, true)
 		if c, _, ferr := h.root.Find(line); err == nil && ferr == nil {
 			remember(c, line, h.utils)
 		}
@@ -133,13 +133,13 @@ func sampleTool(e kit.Entry) tui.Action {
 }
 
 func runLocal(e kit.Entry, q kit.Request) tui.Action {
-	return toolResult(e.ID, func() (string, *report.Report, error) {
+	return toolResult(e.ID, func(context.Context) (string, *report.Report, error) {
 		var err error
 		out := ui.Capture(func() { err = tools.Local(context.Background(), e, q) })
 		return out, nil, err
 	})
 }
 
-func toolResult(id string, run func() (string, *report.Report, error)) tui.Action {
+func toolResult(id string, run func(context.Context) (string, *report.Report, error)) tui.Action {
 	return tui.Action{Push: tui.NewReportResult(toolPrefix+id, run, tui.ResultOpts{Copy: runner.ToClipboard})}
 }

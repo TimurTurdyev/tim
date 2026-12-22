@@ -3,6 +3,7 @@ package sites
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,11 +147,46 @@ func (s *siteState) differs(l *oneoff.Look) string {
 	if l == nil || s.open == nil || !l.Ended.After(s.open.at) || !l.Verdict.Sure {
 		return ""
 	}
-	if (l.Verdict.Level == level.Bad) == (s.open.level == level.Bad) {
+	if (l.Verdict.Level == level.Bad) == (s.open.level == level.Bad) && !s.open.other(l) {
 		return ""
 	}
 	_, was := s.headline()
 	return "Мониторинг говорит о другом: " + was + ", " + oneoff.When(s.open.at, l.Ended) + ". Данные мониторинга старше, обнови их"
+}
+
+// other: уровень тот же, но код ответа или причина другие. Чего не узнать в словах мониторинга, расхождением не считается.
+func (o *opened) other(l *oneoff.Look) bool {
+	was, now := cause(o.brief+"\n"+o.text+"\n"+o.why), cause(l.Verdict.Key)
+	if n := l.Status(); n > 0 {
+		now = strconv.Itoa(n)
+		// Общая проверка идет по перенаправлениям до конца, разовая останавливается на первом ответе.
+		if n/100 == 3 && o.kind != history.Steps {
+			return false
+		}
+	}
+	return was != "" && now != "" && was != now
+}
+
+// cause: код ответа или причина отказа одним словом, пусто - по словам не понять.
+func cause(text string) string {
+	for line := range strings.Lines(strings.ToLower(text)) {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "смена: ")
+		if len(line) >= 3 && strings.Trim(line[:3], "0123456789") == "" && (len(line) == 3 || line[3] == ' ' || line[3] == ',') {
+			return line[:3]
+		}
+	}
+	for _, c := range []struct{ name, words string }{
+		{"cert", "сертификат|x509|certificate|cert-"},
+		{"dns", "нет в dns|не нашлось в dns|no such host|missing|noaddr|cname|inner"},
+		{"refused", "порт закрыт|отказал в соединении|connection refused|refused"},
+		{"late", "таймаут|не ответил"},
+		{"cut", "оборван|закрыл соединение|cut"},
+	} {
+		if slices.ContainsFunc(strings.Split(c.words, "|"), func(w string) bool { return strings.Contains(strings.ToLower(text), w) }) {
+			return c.name
+		}
+	}
+	return ""
 }
 
 // SiteChange: перемена из журнала одного сайта.

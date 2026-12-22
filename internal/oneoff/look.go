@@ -109,6 +109,14 @@ type Verdict struct {
 	Sure  bool         `json:"sure"`
 }
 
+// Status: код ответа главной, 0 - до ответа не дошло.
+func (l *Look) Status() int {
+	if l.web == nil {
+		return 0
+	}
+	return l.web.Status
+}
+
 type Finding struct {
 	Level report.Level `json:"level"`
 	Text  string       `json:"text"`

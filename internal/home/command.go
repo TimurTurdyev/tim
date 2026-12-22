@@ -2,6 +2,7 @@
 package home
 
 import (
+	"context"
 	"errors"
 	"os"
 	"slices"
@@ -126,8 +127,8 @@ func cdTo(dir string) error {
 // result: команда выполняется, не выходя из экрана, её вывод - на экране результата.
 func (h *Home) result(args []string) tui.Action {
 	title := shown(args)
-	return tui.Action{Push: tui.NewReportResult(title, func() (string, *report.Report, error) {
-		out, rep, err := h.capture(args, true)
+	return tui.Action{Push: tui.NewReportResult(title, func(ctx context.Context) (string, *report.Report, error) {
+		out, rep, err := h.capture(ctx, args, true)
 		if err == nil {
 			if c, _, ferr := h.root.Find(args); ferr == nil {
 				remember(c, args, h.utils)
@@ -182,13 +183,14 @@ func remember(c *cobra.Command, args, utils []string) {
 
 // inside выполняет команду tim внутри экрана: вывод собирается, вопросы не задаются.
 func (h *Home) inside(args []string) (string, error) {
-	out, _, err := h.capture(args, false)
+	out, _, err := h.capture(context.Background(), args, false)
 	return out, err
 }
 
 // capture: команда без терминала, вывод собирается. С withReport отчёт команды забирает окно результата,
 // а не текст: фоновым вызовам (Env.Inside) нужен именно текст.
-func (h *Home) capture(args []string, withReport bool) (string, *report.Report, error) {
+// capture: ctx отменяет только проверку сайта, остальные команды доходят до конца и после ухода с экрана.
+func (h *Home) capture(ctx context.Context, args []string, withReport bool) (string, *report.Report, error) {
 	if isManual(args) {
 		return "", nil, errManual
 	}
@@ -198,6 +200,10 @@ func (h *Home) capture(args []string, withReport bool) (string, *report.Report, 
 	h.resetFlags(args)
 	if h.prepare != nil {
 		h.prepare(args)
+	}
+	if c, _, err := h.root.Find(args); err == nil && isFirst(args, private) {
+		c.SetContext(ctx)
+		defer c.SetContext(context.Background())
 	}
 	var err error
 	run := func() {

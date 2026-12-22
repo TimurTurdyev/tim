@@ -142,7 +142,7 @@ tim.web.history/1, без имени - tim.web.sites/1, с --dry-run - tim.web.p
 			if len(args) > 1 {
 				section = args[1]
 			}
-			return webOne(args[0], section, o, view.AsJSON)
+			return webOne(cmd.Context(), args[0], section, o, view.AsJSON)
 		},
 	}
 	c.Flags().BoolVar(&o.html, "html", false, "отчет страницей: без скриптов и внешних файлов, для печати в PDF")
@@ -150,7 +150,7 @@ tim.web.history/1, без имени - tim.web.sites/1, с --dry-run - tim.web.p
 	return app.WithJSON(c)
 }
 
-func webOne(arg, section string, o webOptions, asJSON bool) error {
+func webOne(parent context.Context, arg, section string, o webOptions, asJSON bool) error {
 	if section != "" && !slices.Contains(webSections(), section) {
 		return ui.Errorf("такого раздела нет, есть %s", strings.Join(webSections(), ", "))
 	}
@@ -187,14 +187,14 @@ func webOne(arg, section string, o webOptions, asJSON bool) error {
 		}
 		ui.Aside(ui.Dim, said)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt)
 	defer stop()
 	look, whole := oneoff.Run(ctx, host, func(oneoff.Look) {})
-	if !whole {
+	if !whole || ctx.Err() != nil {
 		return ui.Errorf("проверка прервана, итога нет")
 	}
 	if section == webReport {
-		return giveReport(look, o, asJSON)
+		return giveReport(ctx, look, o, asJSON)
 	}
 	tabs := slices.DeleteFunc(slices.Clone(look.Tabs), func(t oneoff.Tab) bool { return section != "" && t.ID != section })
 	if asJSON {
@@ -215,11 +215,11 @@ func webOne(arg, section string, o webOptions, asJSON bool) error {
 	return nil
 }
 
-func giveReport(l oneoff.Look, o webOptions, asJSON bool) error {
+func giveReport(ctx context.Context, l oneoff.Look, o webOptions, asJSON bool) error {
 	out := webLetter{Host: l.Host, Ended: l.Ended, Level: l.Verdict.Level, Text: oneoff.Letter(l, nil)}
 	page := oneoff.Report(l, nil)
 	if o.out != "" {
-		if err := writeNew(o.out, page); err != nil {
+		if err := writeNew(ctx, o.out, page); err != nil {
 			return err
 		}
 		out.File = o.out
@@ -257,8 +257,11 @@ func freeFile(path, host string) (string, error) {
 	return path, nil
 }
 
-// writeNew не трогает то, что уже лежит под этим именем.
-func writeNew(path, text string) error {
+// writeNew не трогает то, что уже лежит под этим именем, и ничего не создает, если отчета уже не ждут.
+func writeNew(ctx context.Context, path, text string) error {
+	if ctx.Err() != nil {
+		return ui.Errorf("проверка прервана, отчет не сохранен")
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return ui.Errorf("файл уже есть, поверх не пишу: %s", path)

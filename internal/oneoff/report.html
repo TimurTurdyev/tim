@@ -35,9 +35,10 @@ footer { margin-top: 24px; color: #666a73; font-size: 13px; line-height: 19px; }
 <ul>{{range .Changes}}<li>{{.}}</li>{{end}}</ul>
 {{end}}<h2>Что проверено</h2>
 <table>
-<tr><th>Проверка</th>{{if .Since}}<th>Было, если изменилось</th>{{end}}<th>{{if .Since}}Сейчас{{else}}Итог{{end}}</th></tr>
-{{range .Facts}}<tr><td>{{.Name}}</td>{{if $.Since}}<td class="was">{{.Was}}</td>{{end}}<td class="{{.Tone}}">{{.Text}}</td></tr>
-{{end}}</table>
+<thead><tr><th>Проверка</th>{{if .Since}}<th>Было, если изменилось</th>{{end}}<th>{{if .Since}}Сейчас{{else}}Итог{{end}}</th></tr></thead>
+<tbody>{{range .Facts}}<tr><td>{{.Name}}</td>{{if $.Since}}<td class="was">{{.Was}}</td>{{end}}<td class="{{.Tone}}">{{.Text}}</td></tr>
+{{end}}</tbody>
+</table>
 <footer>Это разовая проверка из одной сети: главный адрес сайта, записи домена и начало главной страницы. Остальные страницы, работу почты и полную загрузку она не смотрит. Числа скорости - один замер, в другой сети они будут другими.</footer>
 </body>
 </html>
