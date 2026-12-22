@@ -125,6 +125,9 @@ func (d *Diff) page(was, now *Page) {
 	read := func(p *Page) bool { return p != nil && p.Why == "" }
 	switch {
 	case !read(was) && !read(now):
+		if was != nil && now != nil && (was.failed || now.failed) {
+			d.Unsure = append(d.Unsure, "SEO: страницу не прочитали оба раза")
+		}
 		return
 	case !read(was) || !read(now):
 		when := "сейчас"
@@ -138,14 +141,15 @@ func (d *Diff) page(was, now *Page) {
 	a, b := was.marks(), now.marks()
 	for i, m := range a {
 		n := b[i]
+		if m.name == headName && m.mark.known() && n.mark.known() && (was.Cut || now.Cut) {
+			part = append(part, "число H1")
+		}
 		switch {
 		case !m.mark.known() || !n.mark.known():
 			part = append(part, m.name)
 		case m.name == robotsName && (was.Cut || now.Cut) && was.Closed == now.Closed:
 			// Запрет есть оба раза, а остальных слов у оборванной страницы могло не хватить.
-		case m.name == headName && m.mark == n.mark && (was.Cut || now.Cut):
-			part = append(part, "число H1")
-		case m.name == headName && m.mark == n.mark && was.Heads != now.Heads:
+		case m.name == headName && m.mark == n.mark && was.Heads != now.Heads && !was.Cut && !now.Cut:
 			d.Changes = append(d.Changes, Change{Name: headName, Was: []string{"на странице: " + strconv.Itoa(was.Heads)}, Now: []string{"на странице: " + strconv.Itoa(now.Heads)}, Tone: report.Info, Note: "Первый заголовок прежний"})
 		case m.name == linkName && m.mark == n.mark && was.target != now.target:
 			d.Changes = append(d.Changes, Change{Name: linkName, Was: []string{cmp.Or(was.target, "никуда")}, Now: []string{cmp.Or(now.target, "никуда")}, Tone: report.Info, Note: "Сама ссылка прежняя, сменился <base>"})

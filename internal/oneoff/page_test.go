@@ -208,14 +208,27 @@ func TestCompareQuiet(t *testing.T) {
 	}
 }
 
-// У двух оборванных страниц одинаковое начало, но сколько H1 на них всего, неизвестно.
+// Две недочитанные страницы: что изменилось, известно не все, и об этом сказано.
 func TestCompareCut(t *testing.T) {
-	const top = `<title>a</title><meta name=description content=b><link rel=canonical href="/"><meta name=robots content=noindex><h1>x</h1>`
-	was := look(t, &fakenet.Site{Addrs: []string{"192.0.2.17"}, Status: 206, Body: top + "<p>"})
-	now := look(t, &fakenet.Site{Addrs: []string{"192.0.2.17"}, Status: 206, Body: top + "<h1>y</h1><p>"})
-	now.Cert = was.Cert
-	if d := Compare(was, now); len(d.Changes) > 0 || !strings.Contains(strings.Join(d.Unsure, " "), "число H1") || strings.Contains(Letter(now, d), "ничего не изменилось") {
-		t.Errorf("%+v", d)
+	const top = `<title>a</title><meta name=description content=b><link rel=canonical href="/"><meta name=robots content=noindex>`
+	empty := strings.Repeat(" ", 9000)
+	for name, c := range map[string]struct {
+		was, now, end string
+		changes       int
+		unsure        string
+	}{
+		"первый H1 прежний":    {top + "<h1>x</h1><p>", top + "<h1>x</h1><h1>y</h1><p>", "", 0, "число H1"},
+		"первый H1 другой":     {top + "<h1>x</h1><p>", top + "<h1>y</h1><h1>z</h1><p>", "", 1, "число H1"},
+		"до разметки не дошло": {empty + "<title>A</title>", empty + "<title>B</title>", "cut", 0, "не прочитали оба раза"},
+	} {
+		site := func(body string) *fakenet.Site {
+			return &fakenet.Site{Addrs: []string{"192.0.2.17"}, Status: map[bool]int{true: 206, false: 200}[c.end == ""], Body: body, BodyEnd: c.end}
+		}
+		was, now := look(t, site(c.was)), look(t, site(c.now))
+		now.Cert = was.Cert
+		if d := Compare(was, now); len(d.Changes) != c.changes || !strings.Contains(strings.Join(d.Unsure, " "), c.unsure) || strings.Contains(Letter(now, d), "ничего не изменилось") {
+			t.Errorf("%s: %+v", name, d)
+		}
 	}
 }
 
