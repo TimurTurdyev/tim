@@ -127,7 +127,7 @@ func (l *Look) mailFacts() []Fact {
 	}
 	out := []Fact{first}
 	for _, r := range l.mailRows()[1:] {
-		f := Fact{Name: map[string]string{"spf": "Кому можно слать почту (SPF)", "dmarc": "Что делать с подделками (DMARC)"}[r.ID], Tone: tone(r.Level)}
+		f := Fact{Name: map[string]string{"spf": "Кто может отправлять письма от имени домена (SPF)", "dmarc": "Что делать с подделками (DMARC)"}[r.ID], Tone: tone(r.Level)}
 		switch r.State {
 		case Found:
 			f.Text = "задано"

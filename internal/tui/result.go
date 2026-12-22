@@ -19,7 +19,8 @@ import (
 // раскладывает сам под свою ширину, его таблицу сортирует p.
 type result struct {
 	run     func(context.Context) (string, *report.Report, error)
-	stop    context.CancelFunc // экран закрыли - команда больше не нужна
+	stop    context.CancelFunc // с экрана ушли - команда больше не нужна
+	turn    int
 	rep     *report.Report
 	sortBy  int
 	title   string
@@ -37,9 +38,10 @@ type result struct {
 }
 
 type resultMsg struct {
-	out string
-	rep *report.Report
-	err error
+	turn int // ответ прежнего запуска экрану не нужен
+	out  string
+	rep  *report.Report
+	err  error
 }
 
 // ResultOpts: как показывать результат команды. CopyOutput - у утилит без аргументов полезен
@@ -84,9 +86,11 @@ func (r *result) Init() tea.Cmd {
 	r.started = time.Now()
 	var ctx context.Context
 	ctx, r.stop = context.WithCancel(context.Background())
+	r.turn++
+	turn := r.turn
 	return func() tea.Msg {
 		out, rep, err := r.run(ctx)
-		return resultMsg{out, rep, err}
+		return resultMsg{turn, out, rep, err}
 	}
 }
 
@@ -95,6 +99,9 @@ func (r *result) Closed() {
 		r.stop()
 	}
 }
+
+// Covered: поверх открыли другой экран.
+func (r *result) Covered() { r.Closed() }
 
 func (r *result) Crumbs() []string { return []string{r.title} }
 
@@ -133,6 +140,9 @@ func (r *result) Command() string { return "tim " + r.title }
 func (r *result) Update(msg tea.Msg, app *App) tea.Cmd {
 	switch msg := msg.(type) {
 	case resultMsg:
+		if msg.turn != r.turn {
+			return nil
+		}
 		r.done, r.err, r.out, r.rep = true, msg.err, msg.out, msg.rep
 		r.took = time.Since(r.started)
 		r.lines = strings.Split(strings.TrimRight(msg.out, "\n"), "\n")
@@ -162,6 +172,9 @@ func (r *result) Update(msg tea.Msg, app *App) tea.Cmd {
 		case "end", "G":
 			r.top = len(r.lines)
 		case "r":
+			if !r.done {
+				return nil
+			}
 			r.done, r.lines, r.top, r.rep = false, nil, 0, nil
 			return r.Init()
 		case "p":

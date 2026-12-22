@@ -143,7 +143,9 @@ func (d *Diff) page(was, now *Page) {
 			part = append(part, m.name)
 		case m.name == robotsName && (was.Cut || now.Cut) && was.Closed == now.Closed:
 			// Запрет есть оба раза, а остальных слов у оборванной страницы могло не хватить.
-		case m.name == headName && m.mark == n.mark && was.Heads != now.Heads && !was.Cut && !now.Cut:
+		case m.name == headName && m.mark == n.mark && (was.Cut || now.Cut):
+			part = append(part, "число H1")
+		case m.name == headName && m.mark == n.mark && was.Heads != now.Heads:
 			d.Changes = append(d.Changes, Change{Name: headName, Was: []string{"на странице: " + strconv.Itoa(was.Heads)}, Now: []string{"на странице: " + strconv.Itoa(now.Heads)}, Tone: report.Info, Note: "Первый заголовок прежний"})
 		case m.name == linkName && m.mark == n.mark && was.target != now.target:
 			d.Changes = append(d.Changes, Change{Name: linkName, Was: []string{cmp.Or(was.target, "никуда")}, Now: []string{cmp.Or(now.target, "никуда")}, Tone: report.Info, Note: "Сама ссылка прежняя, сменился <base>"})

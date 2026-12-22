@@ -91,7 +91,9 @@ func AnalyzeSPF(txt []string) (string, []Finding) {
 
 // IsDMARC: эта TXT-запись - политика, а не что-то постороннее у того же имени.
 func IsDMARC(txt string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(txt)), "v=dmarc1")
+	first, _, _ := strings.Cut(txt, ";")
+	k, v, _ := strings.Cut(first, "=")
+	return strings.EqualFold(strings.TrimSpace(k), "v") && strings.EqualFold(strings.TrimSpace(v), "DMARC1")
 }
 
 // AnalyzeDMARC оценивает TXT-записи _dmarc.<домен>.

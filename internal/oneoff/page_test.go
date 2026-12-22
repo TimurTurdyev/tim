@@ -208,6 +208,17 @@ func TestCompareQuiet(t *testing.T) {
 	}
 }
 
+// У двух оборванных страниц одинаковое начало, но сколько H1 на них всего, неизвестно.
+func TestCompareCut(t *testing.T) {
+	const top = `<title>a</title><meta name=description content=b><link rel=canonical href="/"><meta name=robots content=noindex><h1>x</h1>`
+	was := look(t, &fakenet.Site{Addrs: []string{"192.0.2.17"}, Status: 206, Body: top + "<p>"})
+	now := look(t, &fakenet.Site{Addrs: []string{"192.0.2.17"}, Status: 206, Body: top + "<h1>y</h1><p>"})
+	now.Cert = was.Cert
+	if d := Compare(was, now); len(d.Changes) > 0 || !strings.Contains(strings.Join(d.Unsure, " "), "число H1") || strings.Contains(Letter(now, d), "ничего не изменилось") {
+		t.Errorf("%+v", d)
+	}
+}
+
 func TestReportKeepsSecrets(t *testing.T) {
 	const mark = "LEAKMARK"
 	body := `<title>` + mark + `<script>1</script></title><meta name=description content="` + mark + `"><link rel=canonical href="https://` + mark + `.invalid/` + mark + `?k=` + mark + `"><meta name=robots content="noindex,` + mark + `"><h1>` + mark + `</h1>`

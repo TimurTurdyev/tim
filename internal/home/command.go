@@ -189,28 +189,34 @@ func (h *Home) inside(args []string) (string, error) {
 
 // capture: команда без терминала, вывод собирается. С withReport отчёт команды забирает окно результата,
 // а не текст: фоновым вызовам (Env.Inside) нужен именно текст.
-// capture: ctx отменяет только проверку сайта, остальные команды доходят до конца и после ухода с экрана.
+// ctx отменяет только проверку сайта: остальные команды доходят до конца и после ухода с экрана. Дерево команд одно на
+// всех, поэтому готовится оно уже под замком захвата, когда прежняя команда закончилась.
 func (h *Home) capture(ctx context.Context, args []string, withReport bool) (string, *report.Report, error) {
 	if isManual(args) {
 		return "", nil, errManual
 	}
-	prevIn, prevDis := runner.NoInput, tui.Disabled
-	runner.NoInput, tui.Disabled = true, true
-	defer func() { runner.NoInput, tui.Disabled = prevIn, prevDis }()
-	h.resetFlags(args)
-	if h.prepare != nil {
-		h.prepare(args)
-	}
-	if c, _, err := h.root.Find(args); err == nil && isFirst(args, private) {
-		c.SetContext(ctx)
-		defer c.SetContext(context.Background())
-	}
 	var err error
 	run := func() {
+		prevIn, prevDis := runner.NoInput, tui.Disabled
+		runner.NoInput, tui.Disabled = true, true
+		defer func() { runner.NoInput, tui.Disabled = prevIn, prevDis }()
+		h.resetFlags(args)
+		if h.prepare != nil {
+			h.prepare(args)
+		}
+		if c, _, ferr := h.root.Find(args); ferr == nil && isFirst(args, private) {
+			c.SetContext(ctx)
+			defer c.SetContext(context.Background())
+		}
 		// Справку и ошибки cobra пишет сама, мимо ui: без этого они ложатся поверх экрана.
 		h.root.SetOut(ui.Writer())
 		h.root.SetErr(ui.Writer())
 		h.root.SetArgs(args)
+		defer func() {
+			h.root.SetOut(nil)
+			h.root.SetErr(nil)
+			h.root.SetArgs(nil)
+		}()
 		err = h.root.Execute()
 	}
 	var out string
@@ -220,9 +226,6 @@ func (h *Home) capture(ctx context.Context, args []string, withReport bool) (str
 	} else {
 		out = ui.Capture(run)
 	}
-	h.root.SetOut(nil)
-	h.root.SetErr(nil)
-	h.root.SetArgs(nil)
 	return out, rep, err
 }
 
