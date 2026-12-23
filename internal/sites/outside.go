@@ -51,7 +51,8 @@ func outsideSnapshot(rep *domaudit.Report) baseline.Snapshot {
 	scanned := map[string]bool{}
 	var ports, addrs []baseline.Item
 	for _, a := range rep.Addrs {
-		if !a.Checked && (!a.Scanned || !rep.PortsKnown()) {
+		// Порты чужих серверов, почты и DNS, показываем, но следить за ними не нам.
+		if !a.Own || !a.Checked && (!a.Scanned || !rep.PortsKnown()) {
 			continue
 		}
 		scanned[a.IP] = true

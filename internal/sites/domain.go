@@ -44,12 +44,15 @@ func domain(env *app.Env, arg string, o domainOptions) error {
 		opt.Notify = func(s string) { ui.Println(ui.Dim(s)) }
 	}
 	if o.json {
-		return view.Show(report.Report{Schema: "tim.domain/1", Data: collectDomain(name, opt)}, true)
+		rep := collectDomain(name, opt)
+		past, _ := recordPast(rep, domainAbout{}, time.Now())
+		return view.Show(report.Report{Schema: "tim.domain/1", Data: domainData{Report: rep, History: past}}, true)
 	}
 	var rep *domaudit.Report
 	var about domainAbout
 	par.All(func() { rep = collectDomain(name, opt) }, func() { about = aboutDomain(name, opt.Quiet) })
-	if err := view.Show(domainReport(rep, about), false); err != nil {
+	past, since := recordPast(rep, about, time.Now())
+	if err := view.Show(domainReport(rep, about, past, since), false); err != nil {
 		return err
 	}
 	return saveDomain(rep, o)

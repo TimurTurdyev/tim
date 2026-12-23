@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/asn"
+	"github.com/TimurTurdyev/tim/internal/dnsbl"
 	"github.com/TimurTurdyev/tim/internal/internetdb"
 	"github.com/TimurTurdyev/tim/internal/portscan"
 )
@@ -52,6 +53,7 @@ type Addr struct {
 	PTR      string     `json:"ptr,omitempty"`
 	AS       asn.ASInfo `json:"as,omitempty"`
 	Country  string     `json:"country,omitempty"` // где стоит сервер (AS.Country - где зарегистрирована сеть); у CDN места нет
+	City     string     `json:"city,omitempty"`
 	Hosts    []string   `json:"hosts"`
 	MX       []string   `json:"mx,omitempty"`
 	NS       []string   `json:"ns,omitempty"`
@@ -61,7 +63,10 @@ type Addr struct {
 	Shared   []string   `json:"shared,omitempty"` // чужие сайты, которые и сейчас на адресе
 	// SharedSeen: сколько имён видели на адресе за всё время - чужих и своих.
 	SharedSeen int `json:"shared_seen,omitempty"`
-	// Services: что сканеры видели на своём адресе; nil - не спрашивали или данных нет. Scanned - спросили и ответ был.
+	// Back: ведёт ли обратное имя на тот же адрес, для почтовых серверов; Lists - ответы чёрных списков.
+	Back  string         `json:"ptr_back,omitempty"`
+	Lists []dnsbl.Result `json:"lists,omitempty"`
+	// Services: что сканеры видели на адресе; nil - не спрашивали или данных нет. Scanned - спросили и ответ был.
 	Services *internetdb.Info `json:"services,omitempty"`
 	Scanned  bool             `json:"scanned,omitempty"`
 	// Open: что ответило на портах, когда проверили сами; Checked - проверили.
@@ -75,6 +80,7 @@ type Addr struct {
 	met    bool     // соседей уже спросили
 	tried  bool     // порты уже проверяли сами
 	shaken bool     // сертификат без имени уже спрашивали
+	place  asn.Place
 }
 
 // Found: итог по именам отчёта. Own - знает хотя бы один свой источник, Added - только сторонние сервисы,
@@ -92,6 +98,16 @@ type Server struct {
 	IPs  []string `json:"ips,omitempty"`
 }
 
+// Moved: где имена домена стояли раньше, по базе стороннего сервиса; сейчас они отвечают с других адресов.
+type Moved struct {
+	IP      string     `json:"ip"`
+	Names   []string   `json:"names"`
+	Source  string     `json:"source"`
+	AS      asn.ASInfo `json:"as,omitempty"`
+	Country string     `json:"country,omitempty"`
+	PTR     string     `json:"ptr,omitempty"`
+}
+
 // Report: всё, что собрано по домену.
 type Report struct {
 	Domain   string    `json:"domain"`
@@ -100,9 +116,13 @@ type Report struct {
 	MX       []Server  `json:"mx,omitempty"`
 	NS       []Server  `json:"ns,omitempty"`
 	TXT      []string  `json:"txt,omitempty"`
+	Zone     *Zone     `json:"zone,omitempty"`
+	Moved    []Moved   `json:"moved,omitempty"`
 	Related  []string  `json:"related,omitempty"`
 	Trackers []Tracker `json:"trackers,omitempty"`
 	Errors   []string  `json:"errors,omitempty"`
+	// Unanswered: о каких записях DNS не ответил; их отсутствие в отчёте ничего не значит.
+	Unanswered []string `json:"unanswered,omitempty"`
 	// DNSError: имен нет, потому что DNS не ответил; пусто - ответил, что адреса у домена нет.
 	DNSError string `json:"dns_error,omitempty"`
 	// Sources: что дал каждый источник имён - свои первыми.

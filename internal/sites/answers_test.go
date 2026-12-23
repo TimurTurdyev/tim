@@ -131,7 +131,7 @@ func TestRegAnswers(t *testing.T) {
 func TestDomainAnswers(t *testing.T) {
 	t.Setenv("TIM_STATE_DIR", t.TempDir())
 	about := domainAbout{regErr: errors.New("x"), mail: &inspect.Mail{At: time.Now()}}
-	r := domainReport(&domaudit.Report{Domain: "shop.example.com"}, about)
+	r := domainReport(&domaudit.Report{Domain: "shop.example.com"}, about, nil, time.Time{})
 	var got []string
 	for _, a := range Answers(&r, nil) {
 		got = append(got, a.Check.Name+" "+a.Domain)

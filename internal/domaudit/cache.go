@@ -17,11 +17,13 @@ const (
 // nameList: ответ одного источника. Got - когда он ответил в последний раз; Error - почему не ответил сейчас,
 // тогда списки - прошлые.
 type nameList struct {
-	Subs    []string  `json:"subs,omitempty"`
-	Related []string  `json:"related,omitempty"`
-	Cut     bool      `json:"cut,omitempty"`
-	Got     time.Time `json:"got,omitzero"`
-	Error   string    `json:"error,omitempty"`
+	Subs    []string `json:"subs,omitempty"`
+	Related []string `json:"related,omitempty"`
+	// Seen: на каком адресе источник видел имя; бывает давно.
+	Seen  map[string]string `json:"seen,omitempty"`
+	Cut   bool              `json:"cut,omitempty"`
+	Got   time.Time         `json:"got,omitzero"`
+	Error string            `json:"error,omitempty"`
 }
 
 func namesPath(source, domain string) string { return cache.Path(paths.State("names", source), domain) }

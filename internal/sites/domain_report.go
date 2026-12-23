@@ -42,7 +42,10 @@ type domainAbout struct {
 // domainData: данные отчета и то, что из них нужно карточкам сайтов; в JSON уходит сам отчет.
 type domainData struct {
 	*domaudit.Report
-	found []Answer
+	History []Event `json:"history,omitempty"`
+	found   []Answer
+	about   domainAbout
+	since   time.Time
 }
 
 // aboutDomain: регистрация и почта домена; quiet - регистрацию спрашиваем только у реестра зоны.
@@ -65,8 +68,8 @@ func (a domainAbout) answers(domain string) []Answer {
 }
 
 // domainReport: всё о домене блоками; Data - то же, что уходит в --json.
-func domainReport(rep *domaudit.Report, about domainAbout) report.Report {
-	r := report.Report{Schema: "tim.domain/1", Title: rep.Domain, Data: domainData{rep, about.answers(rep.Domain)}}
+func domainReport(rep *domaudit.Report, about domainAbout, past []Event, since time.Time) report.Report {
+	r := report.Report{Schema: "tim.domain/1", Title: rep.Domain, Data: domainData{rep, past, about.answers(rep.Domain), about, since}}
 	found := domainFindings(rep)
 	if len(found) > 0 {
 		worst := level.Skip
@@ -82,7 +85,10 @@ func domainReport(rep *domaudit.Report, about domainAbout) report.Report {
 		r.Blocks = append(r.Blocks, report.Heading("Сети"), networksTable(rep), report.Heading("Имена"), namesTable(rep))
 	}
 	if t := portsTable(rep); len(t.Rows) > 0 {
-		r.Blocks = append(r.Blocks, report.Heading("Порты наружу"), t, report.Note(portsNote(rep)))
+		r.Blocks = append(r.Blocks, report.Heading("Серверы и порты"), t)
+		if n := portsNote(rep); n != "" {
+			r.Blocks = append(r.Blocks, report.Note(n))
+		}
 	}
 	if near := neighborFacts(rep); len(near) > 0 {
 		r.Blocks = append(r.Blocks, report.Heading("Соседи по адресу"), near)
@@ -90,6 +96,9 @@ func domainReport(rep *domaudit.Report, about domainAbout) report.Report {
 	if news := outsideNews(rep.Domain); len(news) > 0 {
 		r.Blocks = append(r.Blocks, report.Heading("Новое снаружи"), report.Facts{{Key: "с прошлого раза", Value: strings.Join(news, ", "), Level: level.Warn}},
 			report.Note("своё отметить: space на экране tim domain "+rep.Domain))
+	}
+	if f := pastFacts(rep, past, since); len(f) > 0 {
+		r.Blocks = append(r.Blocks, report.Heading("История"), f)
 	}
 	if len(found) > 0 {
 		r.Blocks = append(r.Blocks, report.Heading("Что не так"), found)
@@ -113,6 +122,9 @@ func domainFacts(rep *domaudit.Report, about domainAbout) report.Facts {
 			text, l := deadline(d.Expires, time.Now())
 			add("оплачен до", text, l)
 		}
+		if !d.Created.IsZero() {
+			add("создан", d.Created.Format("2006-01-02"), level.Skip)
+		}
 	}
 	addrs := addrIndex(rep)
 	for _, s := range rep.NS {
@@ -124,6 +136,20 @@ func domainFacts(rep *domaudit.Report, about domainAbout) report.Facts {
 	if m := about.mail; m != nil && len(rep.Hosts) > 0 {
 		text, l := mailText(m)
 		add("почта", text, l)
+	}
+	if z := rep.Zone; z != nil && len(rep.Hosts) > 0 {
+		words := zoneWords(rep)
+		if at := z.Changed(time.Now()); !at.IsZero() {
+			words = append(words, "зону правили "+at.Format("2006-01-02"))
+		}
+		add("защита", strings.Join(words, " · "), level.Skip)
+		add("письма", "MTA-STS "+settingWord(z.MTASTS)+" · TLS-RPT "+settingWord(z.TLSRPT)+" · BIMI "+settingWord(z.BIMI), level.Skip)
+	}
+	if t := listsTile(rep); t.Level > level.Skip {
+		add("чёрные списки", strings.TrimSuffix(t.Value+", "+ui.Clip(t.Note, 60), ", "), t.Level)
+	}
+	if len(rep.Unanswered) > 0 {
+		add("не узнали", strings.Join(rep.Unanswered, ", ")+": DNS не ответил", level.Warn)
 	}
 	for _, t := range rep.TXT {
 		add("TXT", t, level.Info)
@@ -303,19 +329,30 @@ func hostWhat(h domaudit.Host, note string) string {
 }
 
 func portsTable(rep *domaudit.Report) report.Table {
-	t := report.Table{Columns: []report.Column{{Title: "АДРЕС", Style: report.Key}, {Title: "ПОРТЫ"}, {Title: "ЧТО ОТВЕЧАЕТ", Style: report.Muted}, {Title: "CVE", Kind: report.Number}}}
+	t := report.Table{Columns: []report.Column{{Title: "АДРЕС", Style: report.Key}, {Title: "ЗАЧЕМ"}, {Title: "ПОРТЫ"}, {Title: "ЧТО ОТВЕЧАЕТ", Style: report.Muted}, {Title: "CVE", Kind: report.Number}}}
 	for _, a := range rep.Addrs {
-		ports := a.Ports()
-		if len(ports) == 0 {
+		s := serverRow(rep, a)
+		if len(s.Ports) == 0 && !a.Own { // у своего сервера важно и то, что портов не видно
 			continue
 		}
-		cve := 0
-		if a.Services != nil {
-			cve = len(a.Services.CVE)
-		}
-		t.Rows = append(t.Rows, []any{a.IP, ui.Clip(portList(ports), 40), ui.Clip(strings.Join(a.Answers(), ", "), whatWidth), cve})
+		t.Rows = append(t.Rows, []any{a.IP, s.Role, cmp.Or(ui.Clip(portList(s.Ports), 40), s.Blank), ui.Clip(strings.Join(s.Runs, ", "), whatWidth), s.CVE})
 	}
 	return t
+}
+
+// pastFacts: что менялось у домена и где он стоял раньше.
+func pastFacts(rep *domaudit.Report, past []Event, since time.Time) report.Facts {
+	var f report.Facts
+	for _, e := range past[:min(len(past), 8)] {
+		f = append(f, report.Fact{Key: e.At.Local().Format("02.01.2006"), Value: eventText(e)})
+	}
+	if len(past) == 0 && !since.IsZero() {
+		f = append(f, report.Fact{Key: "перемен нет", Value: "tim следит с " + since.Local().Format("02.01.2006"), Level: level.Info})
+	}
+	for _, m := range rep.Moved {
+		f = append(f, report.Fact{Key: "раньше " + m.IP, Value: movedText(m) + " (по базе " + m.Source + ")", Level: level.Info})
+	}
+	return f
 }
 
 func portList(ports []int) string {

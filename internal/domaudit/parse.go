@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 
+	"github.com/TimurTurdyev/tim/internal/netinfo"
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
@@ -109,19 +110,25 @@ func ParseNeighbors(out string, self string) []string {
 	return list
 }
 
-// ParseHostSearch разбирает CSV "имя,адрес" построчно; rows - сколько строк пришло.
-func ParseHostSearch(out, domain string) (subs []string, rows int, err error) {
+// ParseHostSearch разбирает CSV "имя,адрес" построчно; seen - адреса имён по базе сервиса, rows - сколько строк пришло.
+func ParseHostSearch(out, domain string) (subs []string, seen map[string]string, rows int, err error) {
 	if strings.Contains(out, "API count exceeded") || strings.Contains(out, "error ") {
-		return nil, 0, errors.New(ui.Plain(strings.TrimSpace(firstLine(out))))
+		return nil, nil, 0, errors.New(ui.Plain(strings.TrimSpace(firstLine(out))))
 	}
 	var names []string
+	seen = map[string]string{}
 	for line := range strings.SplitSeq(out, "\n") {
-		if name, _, ok := strings.Cut(strings.TrimSpace(line), ","); ok {
-			names = append(names, name)
+		name, ip, ok := strings.Cut(strings.TrimSpace(line), ",")
+		if !ok {
+			continue
+		}
+		names = append(names, name)
+		if own, _ := splitNames([]string{name}, domain); len(own) == 1 && netinfo.IsPublic(ip) {
+			seen[own[0]] = ip
 		}
 	}
 	subs, _ = splitNames(names, domain)
-	return subs, len(names), nil
+	return subs, seen, len(names), nil
 }
 
 // ParseTHC разбирает список имён по строке на имя; rows - сколько строк пришло.

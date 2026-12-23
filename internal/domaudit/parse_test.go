@@ -38,11 +38,11 @@ func TestParseCRT(t *testing.T) {
 }
 
 func TestParseHostSearch(t *testing.T) {
-	subs, rows, err := ParseHostSearch("admin.example.com,192.0.2.4\nwww.example.com,192.0.2.4\nother.org,192.0.2.8\n", "example.com")
+	subs, _, rows, err := ParseHostSearch("admin.example.com,192.0.2.4\nwww.example.com,192.0.2.4\nother.org,192.0.2.8\n", "example.com")
 	if err != nil || rows != 3 || len(subs) != 2 || subs[0] != "admin.example.com" {
 		t.Fatalf("%v %d %v", subs, rows, err)
 	}
-	if _, _, err := ParseHostSearch("error API count exceeded\n", "example.com"); err == nil {
+	if _, _, _, err := ParseHostSearch("error API count exceeded\n", "example.com"); err == nil {
 		t.Error("quota error should be reported")
 	}
 }

@@ -176,7 +176,7 @@ func (c *collector) enrich(touched map[string]*Addr) {
 		})
 	}
 	group.Wait()
-	var standing, own []*Addr
+	var standing, own, others []*Addr
 	for _, a := range list {
 		c.learn(a.PTR, fromPTR)
 		if where, ok := asn.Where(a.IP); ok && !a.CDN && !a.Internal {
@@ -190,14 +190,19 @@ func (c *collector) enrich(touched map[string]*Addr) {
 		if !a.CDN && !a.Internal && a.Country == "" { // узел CDN отвечает отовсюду, места у него нет
 			standing = append(standing, a)
 		}
-		if a.Own && !a.seen && netinfo.IsIPv4(a.IP) {
+		if a.CDN || a.Internal || a.seen || !netinfo.IsIPv4(a.IP) {
+			continue
+		}
+		if a.Own {
 			own = append(own, a)
+		} else {
+			others = append(others, a)
 		}
 	}
 	if c.opt.night {
-		standing = nil
+		standing, others = nil, nil
 	}
-	par.All(func() { places(standing) }, func() { c.services(own) })
+	par.All(func() { places(standing) }, func() { c.services(append(own, others...)) })
 	for _, a := range list {
 		if a.CDN {
 			a.Country = ""
@@ -205,7 +210,7 @@ func (c *collector) enrich(touched map[string]*Addr) {
 	}
 }
 
-// services: что сканеры видели на своих адресах; самих адресов не трогаем.
+// services: что сканеры видели на адресах, своих и чужих - почты и DNS; самих адресов не трогаем.
 func (c *collector) services(list []*Addr) {
 	for _, a := range list {
 		a.seen = true

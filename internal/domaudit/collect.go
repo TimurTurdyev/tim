@@ -114,6 +114,8 @@ func Collect(domain string, opt Options) *Report {
 	var met sync.WaitGroup
 	met.Go(func() { c.neighbors(first) })
 	met.Go(func() { c.checkPorts(ports) })
+	met.Go(c.mailAddrs())
+	met.Go(c.cities())
 	c.surface()
 	c.round(nil)
 	c.deepen()
@@ -313,7 +315,9 @@ func (c *collector) finish() {
 		r.Hosts = append(r.Hosts, h)
 	}
 	for _, ip := range slices.Sorted(maps.Keys(c.addrs)) {
-		r.Addrs = append(r.Addrs, *c.addrs[ip])
+		a := *c.addrs[ip]
+		a.City = a.settled()
+		r.Addrs = append(r.Addrs, a)
 	}
 	r.Sources = append(c.ownStates(), found.states...)
 	for _, s := range found.states {
@@ -335,6 +339,7 @@ func (c *collector) finish() {
 		r.Notes = append(r.Notes, netsNote(c.opt.Quiet))
 	}
 	r.Trackers = homeTrackers(c.domain, r.Hosts)
+	r.Moved = c.moved(found.seen)
 	c.remember()
 	c.unbind()
 }

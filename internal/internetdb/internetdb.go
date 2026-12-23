@@ -29,7 +29,7 @@ var products = map[string]string{
 	"postfix": "Postfix", "dovecot": "Dovecot", "proftpd": "ProFTPD", "pure-ftpd": "Pure-FTPd", "bind": "BIND",
 	"node.js": "Node.js", "wordpress": "WordPress", "bootstrap": "Bootstrap", "bitrix24": "Bitrix24", "linux_kernel": "Linux",
 	"windows": "Windows", "openssl": "OpenSSL", "gunicorn": "Gunicorn", "tomcat": "Tomcat", "openresty": "OpenResty",
-	"python": "Python", "mailman": "Mailman", "cpanel": "cPanel", "plesk": "Plesk", "angie": "Angie",
+	"python": "Python", "mailman": "Mailman", "cpanel": "cPanel", "plesk": "Plesk", "angie": "Angie", "authoritative_server": "PowerDNS",
 }
 
 // Info: что видно на адресе. CVE - догадка по номеру версии: дистрибутивы чинят, не меняя номер.

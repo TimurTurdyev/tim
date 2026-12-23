@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -73,6 +74,7 @@ type sourceNames struct {
 	by      map[string][]string // имя -> источники
 	labels  map[string][]string // имя -> подписи источников
 	related []string
+	seen    map[string]string // имя -> адрес из базы источника
 	states  []SourceState
 }
 
@@ -144,7 +146,7 @@ func (a *asking) waiting() []string {
 
 // found: имена ответивших - по порядку источников, а не ответов.
 func (a *asking) found() sourceNames {
-	f := sourceNames{by: map[string][]string{}, labels: map[string][]string{}}
+	f := sourceNames{by: map[string][]string{}, labels: map[string][]string{}, seen: map[string]string{}}
 	for i, got := range a.answers {
 		if got == nil {
 			f.states = append(f.states, SourceState{Name: a.list[i].name, Error: errSlow.Error()})
@@ -152,6 +154,7 @@ func (a *asking) found() sourceNames {
 		}
 		f.states = append(f.states, got.state)
 		f.related = append(f.related, got.got.Related...)
+		maps.Copy(f.seen, got.got.Seen)
 		for _, n := range got.got.Subs {
 			f.by[n] = append(f.by[n], a.list[i].name)
 			if !slices.Contains(f.labels[n], a.list[i].label) {
@@ -192,7 +195,7 @@ func (s source) ask(domain string, fresh bool) (nameList, SourceState) {
 		// Прошлый список лучше пустого; ошибка запоминается, чтобы не ждать молчащего при каждом запуске.
 		got = nameList{Error: ui.Plain(ui.ShortErr(netError(err)))}
 		if has {
-			got.Subs, got.Related, got.Cut, got.Got = old.Value.Subs, old.Value.Related, old.Value.Cut, old.Value.Got
+			got.Subs, got.Related, got.Seen, got.Cut, got.Got = old.Value.Subs, old.Value.Related, old.Value.Seen, old.Value.Cut, old.Value.Got
 		}
 		state.Cached = got.Got
 		storeNames(s.name, domain, got)
@@ -301,8 +304,8 @@ func fetchHostSearch(domain string) (nameList, error) {
 	if err != nil {
 		return nameList{}, err
 	}
-	subs, rows, err := ParseHostSearch(string(r.body), domain)
-	return nameList{Subs: subs, Cut: rows >= hostLimit}, err
+	subs, seen, rows, err := ParseHostSearch(string(r.body), domain)
+	return nameList{Subs: subs, Seen: seen, Cut: rows >= hostLimit}, err
 }
 
 // reply: ответ источника.
