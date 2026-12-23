@@ -28,6 +28,7 @@ import (
 const (
 	webHistory = "history"
 	webReport  = "report"
+	webAll     = "all"
 	webWidth   = 100
 
 	webAsks = "8 вопросов публичному DNS (Cloudflare или Google) и не больше одного запроса к самому сайту"
@@ -89,7 +90,7 @@ func webSections() []string {
 	for _, t := range oneoff.TabNames {
 		out = append(out, t.ID)
 	}
-	return append(out, webHistory, webReport)
+	return append(out, webAll, webHistory, webReport)
 }
 
 func webCommand(env *app.Env) *cobra.Command {
@@ -108,14 +109,18 @@ GET https://имя/ без переходов по перенаправлени�
   http    соединение и ответ                   seo     заголовок, описание, canonical, robots, h1
   ssl     сертификат и его срок                speed   DNS, TCP, TLS и первый байт
   report  отчет для клиента: текст, --html - страница для печати, --out - сохранить ее в новый файл
+  all     все сразу: эта же проверка, домен целиком и безопасность, коротко на одном экране; около минуты
   history прошлые проверки сайта из списка; только с диска, в сеть не ходит
 
 Чем отличается от соседей: tim check обходит весь список sites и записывает итог, tim site daily делает это каждый день.
-tim web ничего не записывает и в список не добавляет. Саму команду вместе с аргументами может помнить история оболочки.
+tim web ничего не записывает и в список не добавляет.
+Раздел all делает то же, что tim domain и tim audit: имя домена узнают crt.sh, Shodan и другие сервисы, а tim запоминает
+ответы о домене, чтобы в следующий раз показать, что изменилось. Чужой сайт, которого нет в sites, спрашивают осторожно:
+без забытых файлов и портов баз. Саму команду вместе с аргументами может помнить история оболочки.
 
 --json: у проверки schema tim.web/1 - host, verdict (level, text, why, fix), notes и tabs со строками rows; у строки
 state ok, none (записи нет), fail (не узнали) или skip (не дошло). У report - tim.web.report/1, у history -
-tim.web.history/1, без имени - tim.web.sites/1, с --dry-run - tim.web.plan/1.
+tim.web.history/1, у all - tim.web.all/1, без имени - tim.web.sites/1, с --dry-run - tim.web.plan/1.
 Код выхода 0, если проверка дошла до конца, даже когда с сайтом беда: она в verdict. Неверное имя, занятый файл
 или прерванная проверка - код 1.`,
 		Args: cobra.MaximumNArgs(2),
@@ -142,7 +147,7 @@ tim.web.history/1, без имени - tim.web.sites/1, с --dry-run - tim.web.p
 			if len(args) > 1 {
 				section = args[1]
 			}
-			return webOne(cmd.Context(), args[0], section, o, view.AsJSON)
+			return webOne(cmd.Context(), env, args[0], section, o, view.AsJSON)
 		},
 	}
 	c.Flags().BoolVar(&o.html, "html", false, "отчет страницей: без скриптов и внешних файлов, для печати в PDF")
@@ -150,7 +155,7 @@ tim.web.history/1, без имени - tim.web.sites/1, с --dry-run - tim.web.p
 	return app.WithJSON(c)
 }
 
-func webOne(parent context.Context, arg, section string, o webOptions, asJSON bool) error {
+func webOne(parent context.Context, env *app.Env, arg, section string, o webOptions, asJSON bool) error {
 	if section != "" && !slices.Contains(webSections(), section) {
 		return ui.Errorf("такого раздела нет, есть %s", strings.Join(webSections(), ", "))
 	}
@@ -168,6 +173,9 @@ func webOne(parent context.Context, arg, section string, o webOptions, asJSON bo
 		if o.out, err = freeFile(o.out, host); err != nil {
 			return err
 		}
+	}
+	if section == webAll {
+		return webEverything(parent, env, host, trimmed, asJSON)
 	}
 	url := "https://" + host + "/"
 	if runner.DryRun {

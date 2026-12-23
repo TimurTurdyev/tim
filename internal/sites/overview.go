@@ -32,6 +32,12 @@ const (
 	TileNames  = "names"
 )
 
+// areaPorts: замечания об открытых портах, одно слово у tim domain и tim audit.
+const areaPorts = "порты"
+
+// notGuard: о чем аудит тоже говорит, но к безопасности это не относится.
+var notGuard = []string{"скорость", "доставка", "ссылки", "индексация", "страница"}
+
 var tileOrder = []string{TileSite, TileCert, TileDomain, TileMail, TileDNS, TileGuard, TilePorts, TileLists, TileSpeed, TileSEO, TileTech, TileNames}
 
 // Tile: одна плитка обзора - о чем, что узнали и насколько это плохо.
@@ -82,6 +88,7 @@ type Overview struct {
 	Moved   []MovedRow       `json:"moved,omitempty"`
 	Scheme  any              `json:"scheme,omitempty"`
 	Notes   []string         `json:"notes,omitempty"` // откуда порты и чего данные не значат
+	Owns    []string         `json:"owns,omitempty"`  // о чем отчет знает лучше других: их замечания о том же лишние
 }
 
 // OverviewOf: часть обзора из отчета tim domain или tim audit; у других отчетов ее нет.
@@ -99,16 +106,16 @@ func OverviewOf(r *report.Report) *Overview {
 }
 
 func auditOverview(r *audit.Report) *Overview {
-	bad, first := 0, ""
+	var holes []report.Finding
+	worst := level.OK
 	for _, f := range r.Findings {
-		if f.Level >= level.Warn {
-			bad++
-			first = cmp.Or(first, f.Text)
+		if f.Level >= level.Warn && !slices.Contains(notGuard, f.Area) {
+			holes, worst = append(holes, f), max(worst, f.Level)
 		}
 	}
-	t := Tile{TileGuard, "Безопасность", level.OK, "дыр не видно", "проверок " + strconv.Itoa(len(r.Checked))}
-	if bad > 0 {
-		t.Level, t.Value, t.Note = r.Verdict(), ui.Count(bad, "замечание", "замечания", "замечаний"), first
+	t := Tile{TileGuard, "Безопасность", worst, "дыр не видно", "проверок " + strconv.Itoa(len(r.Checked))}
+	if n := len(holes); n > 0 {
+		t.Value, t.Note = ui.Count(n, "замечание", "замечания", "замечаний"), holes[0].Text
 	}
 	return &Overview{Tiles: []Tile{t}, Fixes: r.Findings}
 }
@@ -124,6 +131,12 @@ func domainOverview(d domainData) *Overview {
 		return out
 	}
 	out.Tiles = []Tile{registrationTile(d.about), mailTile(rep, d.about.mail), dnsTile(rep), portsTile(rep), listsTile(rep), techTile(rep), namesTile(rep)}
+	if out.Tiles[1].Level != level.Skip {
+		out.Owns = append(out.Owns, oneoff.AreaMail)
+	}
+	if len(portFindings(rep)) > 0 {
+		out.Owns = append(out.Owns, areaPorts)
+	}
 	for _, a := range rep.Addrs {
 		out.Servers = append(out.Servers, serverRow(rep, a))
 	}

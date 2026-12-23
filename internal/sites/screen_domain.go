@@ -28,6 +28,9 @@ type domainLoad struct {
 	mu      sync.Mutex // сам сбор: вкладки ждут один и тот же
 	rep     *domaudit.Report
 	checks  []health.Check
+	about   domainAbout
+	past    []Event
+	since   time.Time
 	smu     sync.Mutex // этапы и свои адреса - их читает отрисовка, пока сбор держит mu
 	mine    map[string]bool
 	stages  []string
@@ -57,7 +60,8 @@ func (l *domainLoad) get(fresh bool) (*domaudit.Report, []health.Check) {
 		if l.checks, row = domainChecks(l.domain, opt.Quiet); l.keep {
 			health.SaveRows([]health.Row{row})
 		}
-	}, func() { l.rep = collectDomain(l.domain, opt) })
+	}, func() { l.rep = collectDomain(l.domain, opt) }, func() { l.about = aboutDomain(l.domain, opt.Quiet) })
+	l.past, l.since = recordPast(l.rep, l.about, time.Now())
 	l.smu.Lock()
 	l.mine = map[string]bool{}
 	for _, a := range l.rep.Addrs {
@@ -65,6 +69,14 @@ func (l *domainLoad) get(fresh bool) (*domaudit.Report, []health.Check) {
 	}
 	l.smu.Unlock()
 	return l.rep, l.checks
+}
+
+// short: сводка по тому же сбору.
+func (l *domainLoad) short(fresh bool) *Overview {
+	l.get(fresh)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return domainOverview(domainData{Report: l.rep, History: l.past, about: l.about, since: l.since})
 }
 
 // own: адрес - сервер домена; зовётся при каждой отрисовке, поэтому мимо замка сбора.
@@ -104,7 +116,7 @@ func (l *domainLoad) wait(width int) []string {
 	return tui.WaitNotice("Собираю всё по "+l.domain, -1, "обычно до минуты", started, stage+"; если уйти, сбор дойдёт до конца в фоне", width)
 }
 
-// DomainScreen: домен целиком вкладками - имена, адреса, записи, сертификат, почта, двойники; лампы сайта,
+// DomainScreen: домен целиком вкладками - имена, сводка, адреса, записи, сертификат, почта, двойники; лампы сайта,
 // сертификата, регистрации и почты над таблицей.
 func DomainScreen(env *app.Env, domain string) tui.Screen {
 	return domainScreen(env, domain, cardOptions(env, domain), false)
@@ -150,7 +162,7 @@ func domainScreen(env *app.Env, domain string, opt domaudit.Options, keep bool) 
 	addrs := addrsTab(domain, load, command, mapAction, tableAction, checkAction(load), acceptAction(outsideObject(domain)), tui.BoardAction{Key: "enter", Label: "подробно",
 		Do: func(row *tui.BoardRow) tui.Action { return env.Result([]string{"ip", plainID(row)}) }})
 	mail := mailTab(env, domain)
-	return tui.NewTabs([]string{"Веб", domain}, []tui.Tab{names, addrs, recordsTab(domain, opt.Quiet), certTab(domain, opt.Quiet), mail, twinsTab(domain)}, 0)
+	return tui.NewTabs([]string{"Веб", domain}, []tui.Tab{names, shortTab(domain, load, command, mapAction, tableAction), addrs, recordsTab(domain, opt.Quiet), certTab(domain, opt.Quiet), mail, twinsTab(domain)}, 0)
 }
 
 func mailWord(l level.Level) string {

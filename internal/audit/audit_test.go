@@ -207,3 +207,18 @@ func TestForeignLogins(t *testing.T) {
 		t.Errorf("не российский сайт: %+v", f)
 	}
 }
+
+// 429 - просьба спрашивать реже, а не битая ссылка; о неспрошенном так и сказано.
+func TestLinkFindings(t *testing.T) {
+	order := []string{"https://example.com/a", "https://example.com/b", "https://example.com/c", "https://example.com/d"}
+	from := map[string]string{order[1]: "/"}
+	if got := linkFindings(order, from, []int{200, 200, notAsked, notAsked}); len(got) != 1 || got[0].Level != level.Info || !strings.Contains(got[0].Text, "2 из 4") {
+		t.Errorf("%+v", got)
+	}
+	if got := linkFindings(order, from, []int{200, 404, notAsked, 200}); len(got) != 2 || got[0].Level != level.Warn || !strings.Contains(got[0].Text, "1 из 3") || !strings.Contains(got[0].Why, "/b (404, на /)") {
+		t.Errorf("%+v", got)
+	}
+	if got := linkFindings(order, from, []int{200, 200, 200, 200}); len(got) != 0 {
+		t.Errorf("%+v", got)
+	}
+}

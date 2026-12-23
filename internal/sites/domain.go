@@ -51,11 +51,16 @@ func domain(env *app.Env, arg string, o domainOptions) error {
 	var rep *domaudit.Report
 	var about domainAbout
 	par.All(func() { rep = collectDomain(name, opt) }, func() { about = aboutDomain(name, opt.Quiet) })
-	past, since := recordPast(rep, about, time.Now())
-	if err := view.Show(domainReport(rep, about, past, since), false); err != nil {
+	if err := view.Show(remembered(rep, about), false); err != nil {
 		return err
 	}
 	return saveDomain(rep, o)
+}
+
+// remembered: отчет вместе с историей, которую этот разбор дополнил.
+func remembered(rep *domaudit.Report, about domainAbout) report.Report {
+	past, since := recordPast(rep, about, time.Now())
+	return domainReport(rep, about, past, since)
 }
 
 // ownSite: домен из sites конфига - свой, его серверы проверяем без вопросов.
