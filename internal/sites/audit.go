@@ -15,20 +15,25 @@ import (
 // auditOptions: как отдать отчёт - на экран, JSON, файлом для клиента.
 type auditOptions struct {
 	json, md, html bool
+	gentle         bool
 	out            string
 }
 
-// runAudit: проверка сайта снаружи; цель - домен или url. Пути вроде /.env и порты баз tim проверяет
-// всегда: tim запускают на своих сайтах или с согласия владельца.
+// runAudit: проверка сайта снаружи; цель - домен или url. Пути вроде /.env и порты баз tim проверяет, если не просили
+// мягко: tim запускают на своих сайтах или с согласия владельца.
 func runAudit(arg string, o auditOptions) error {
 	target, err := sitecheck.Target(arg)
 	if err != nil {
 		return ui.Errorf("%v: tim audit example.ru", err)
 	}
 	if !o.json {
-		ui.Println(ui.Dim("проверяю " + target + ": главная, заголовки, куки, " + fmt.Sprint(len(audit.ProbePaths())) + " путей, разметка, dns"))
+		paths := ", " + fmt.Sprint(len(audit.ProbePaths())) + " путей"
+		if o.gentle {
+			paths = ""
+		}
+		ui.Println(ui.Dim("проверяю " + target + ": главная, заголовки, куки" + paths + ", разметка, dns"))
 	}
-	r, err := sitecheck.Check(target, sitecheck.Options{Intrusive: true})
+	r, err := sitecheck.Check(target, sitecheck.Options{Intrusive: !o.gentle})
 	if err != nil {
 		return ui.Errorf("%s: %v", target, err)
 	}

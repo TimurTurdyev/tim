@@ -2,9 +2,11 @@ package audit
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/par"
@@ -16,6 +18,8 @@ const (
 	linkLimit  = 150
 	deepPages  = 10
 	sitemapMax = 50
+
+	notAsked = -1 // сайт попросил спрашивать реже: о самой странице это ничего не говорит
 )
 
 var locRe = regexp.MustCompile(`<loc>\s*([^<\s]+)\s*</loc>`)
@@ -73,19 +77,44 @@ func brokenLinks(s *site) []Finding {
 	if len(order) == 0 {
 		return nil
 	}
-	statuses := par.Map(order, 8, func(u string) int { return s.get(u, true).status })
+	var enough atomic.Bool
+	return linkFindings(order, from, par.Map(order, 8, func(u string) int {
+		if enough.Load() {
+			return notAsked
+		}
+		status := s.get(u, true).status
+		if status == http.StatusTooManyRequests {
+			enough.Store(true)
+			return notAsked
+		}
+		return status
+	}))
+}
+
+// linkFindings: битые ссылки по ответам; from - где стоит ссылка.
+func linkFindings(order []string, from map[string]string, statuses []int) []Finding {
 	var broken []string
+	asked := 0
 	for i, st := range statuses {
+		if st == notAsked {
+			continue
+		}
+		asked++
 		if st >= 400 || st == 0 {
 			broken = append(broken, fmt.Sprintf("%s (%s, на %s)", pathOf(order[i]), statusWord(st), from[order[i]]))
 		}
 	}
-	if len(broken) == 0 {
-		return nil
+	var out []Finding
+	if len(broken) > 0 {
+		out = append(out, Finding{Area: "ссылки", Level: level.Warn, Text: fmt.Sprintf("битые ссылки: %d из %d", len(broken), asked),
+			Why: "посетитель и поисковик упираются в ошибку: " + strings.Join(broken[:min(3, len(broken))], ", "),
+			Fix: "поправить адреса или поставить редиректы; sitemap - только живые страницы"})
 	}
-	return []Finding{{Area: "ссылки", Level: level.Warn, Text: fmt.Sprintf("битые ссылки: %d из %d", len(broken), len(order)),
-		Why: "посетитель и поисковик упираются в ошибку: " + strings.Join(broken[:min(3, len(broken))], ", "),
-		Fix: "поправить адреса или поставить редиректы; sitemap - только живые страницы"}}
+	if asked < len(order) {
+		out = append(out, Finding{Area: "ссылки", Level: level.Info, Text: fmt.Sprintf("ссылки проверены не все: %d из %d", asked, len(order)),
+			Why: "сайт ответил 429 и просит спрашивать реже, дальше tim его не трогал", Fix: "повторить позже или разрешить свой адрес в ограничителе запросов"})
+	}
+	return out
 }
 
 func pathOf(u string) string {
