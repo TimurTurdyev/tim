@@ -4,6 +4,7 @@ import { h, render } from "./vendor/preact/index.js";
 import * as ask from "./ask.js";
 import { glyph, stamp } from "./ask.js";
 import * as explore from "./explore.js";
+import * as all from "./overview.js";
 import * as sites from "./sites.js";
 
 /** @import { LookDiff, LookPart, LookRow, LookTab, LookValue, Once, Site, SiteLook, View } from "./types.js" */
@@ -119,7 +120,7 @@ const tabs = (list) => h("div", { key: "tabs", class: "q-tabs w-tabs" }, h("div"
 const part = (p) => h("div", { key: p.id, class: "o-part", "data-part": p.id },
   h("div", { class: "o-kind dim" }, glyph(parts[p.id][1] ?? ""), parts[p.id][0], p.id === "site" && p.level !== "skip" && h("i", { class: `dot ${p.level}` })),
   h("b", { class: `sel wrap ${p.level === "skip" && !p.lines?.length ? "dim" : ""}` }, p.title), (p.lines ?? []).map((l) => h("div", { key: l, class: "small sel wrap" }, l)), p.note && h("div", { class: "small dim" }, p.note),
-  h("button", { class: "o-link", "data-aim": parts[p.id][2], onClick: () => { pick(parts[p.id][2] ?? ""); document.getElementById(`card-${parts[p.id][2]}`)?.focus(); } }, "Подробно"));
+  h("button", { class: "o-link", "data-aim": parts[p.id][2], onClick: () => jump(parts[p.id][2] ?? "") }, "Подробно"));
 
 /** @param {SiteLook} l */
 const map = (l) => h("div", { key: "map", class: "o-map", role: "group", "aria-label": `Кто обслуживает ${l.show}` },
@@ -134,9 +135,6 @@ function verdict(l, beside) {
       l.tunnel && h("p", { class: "small dim" }, "Соединение шло через VPN: без него ответ может быть другим."),
       h("p", { class: "small dim" }, `Разовая проверка ${stamp(l.ended, beside)}`)));
 }
-
-/** @param {SiteLook} l */
-const notes = (l) => (l.notes ?? []).length > 0 && h("div", { key: "notes", class: "o-block sel" }, h("h2", null, "Еще стоит поправить"), (l.notes ?? []).map((n) => h("div", { key: n.text, class: "finding" }, h("i", { class: `dot ${n.level}` }), h("div", null, h("div", null, n.text), n.fix && h("p", { class: "dim" }, `${n.fix}.`)))));
 
 /** Образцом станет итог, который сейчас на экране. @param {Once} o @param {LookDiff} d */
 const diff = (o, d) => h("div", { key: "diff", class: "o-block o-diff" }, h("div", { class: "o-cap" }, h("h2", null, `Сравнение с проверкой ${stamp(d.since, o.done?.ended)}`), !o.busy && h("button", { class: "quiet", onClick: () => ask.order("base", { name: o.host, seen: o.done?.ended ?? "" }) }, "Взять текущий за образец")),
@@ -188,11 +186,18 @@ function waiting(o) {
   return h("div", { key: "wait", class: "o-wait info", role: "status" }, h("i", { class: "dot pulse" }), `Проверяю https://${o.host}/: ${asks.length ? `DNS, осталось ${asks.join(", ")}` : at ? `HTTPS, ${at}` : "начинаю"}${o.done ? ". Ниже прежний итог" : ""}`);
 }
 
-/** @param {Once} o @param {Site | undefined} own @param {Note | null} n */
-function overview(o, own, n) {
-  const l = o.done ?? o.live;
+/** Вкладку открыли с обзора: фокус идет за ней. @param {string} id */
+function jump(id) {
+  pick(id);
+  document.getElementById(`card-${id}`)?.focus();
+}
+
+/** @param {Once} o @param {Site | undefined} own @param {Note | null} n @param {View} v */
+function overview(o, own, n, v) {
+  const news = o.diff?.changes?.length || o.diff?.unsure?.length ? o.diff : undefined;
+  const known = all.draw(o, v, host, jump, () => o.done || o.live ? map(/** @type {SiteLook} */ (o.done ?? o.live)) : null);
   return [
-    l ? [o.done && verdict(o.done, o.diff?.since ?? own?.open?.at), o.diff && diff(o, o.diff), map(l), o.done && notes(o.done)] : !own && !o.busy && h("div", { key: "empty", class: "o-intro dim" }, h("b", null, o.halted ? "Проверка остановлена, итога нет" : "Это имя еще не проверяли"), h("p", null, "Проверка покажет, открывается ли сайт, что мешает и кто держит сайт, почту и DNS. После правки проверь еще раз - увидишь, что изменилось.")),
+    known ? [o.done && verdict(o.done, o.diff?.since ?? own?.open?.at), news && diff(o, news), known, o.diff && !news && diff(o, o.diff)] : !own && !o.busy && h("div", { key: "empty", class: "o-intro dim" }, h("b", null, o.halted ? "Проверка остановлена, итога нет" : "Это имя еще не проверяли"), h("p", null, "Проверка покажет, открывается ли сайт, что мешает и кто держит сайт, почту и DNS. После правки проверь еще раз - увидишь, что изменилось.")),
     o.differs && h("div", { key: "differs", class: "told warn w-differs" }, h("div", null, o.differs), h("button", { "data-act": "sites", "data-args": JSON.stringify([o.host]), disabled: own?.busy }, glyph("refresh"), own?.busy ? "Обновляю..." : "Обновить мониторинг")),
     own && h("div", { key: "own", class: "o-block w-own" }, h("div", { class: "o-cap" }, h("h2", null, `Мониторинг${own.open ? ` ${stamp(own.open.at, o.done?.ended)}` : ""}`), !o.done && h("span", { class: "small dim" }, "Это уже известно. DNS, почту, SEO и скорость проверит кнопка сверху")), h("div", { class: "card" }, sites.monitoring(own, n))),
   ];
@@ -207,7 +212,7 @@ function body(o, own, n, v) {
   return [
     o.busy && sheetless && waiting(o),
     o.done && o.halted && h("div", { key: "halted", class: "dim" }, "Повторная проверка остановлена, это прежний итог"),
-    tab === "" ? overview(o, own, n) : tab === "report" ? report(o) : list ? sheet(list.find((t) => t.id === tab), o.busy ? waiting(o) : !l ? "Мониторинг, разовой проверки еще не было" : l.ended ? `Разовая проверка ${stamp(l.ended)}` : "Разовая проверка идет")
+    tab === "" ? overview(o, own, n, v) : tab === "report" ? report(o) : list ? sheet(list.find((t) => t.id === tab), o.busy ? waiting(o) : !l ? "Мониторинг, разовой проверки еще не было" : l.ended ? `Разовая проверка ${stamp(l.ended)}` : "Разовая проверка идет")
       : h("div", { key: "none", class: "o-intro dim" }, "Еще не проверяли"),
   ];
 }
@@ -219,6 +224,7 @@ export function show(box, back, v, to, told) {
   ask.sync(v, host);
   const o = ask.card(), name = o?.host ?? "", own = v.sites?.find((s) => s.name === name), star = !!own && !!v.stars?.includes(name);
   if (o && name !== shown) {
+    all.wipe();
     if (shown) tab = tab === "report" ? tab : "";
     shown = name;
   }

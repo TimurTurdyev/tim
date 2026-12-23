@@ -1,6 +1,6 @@
 // Вкладка "Домен": имена, адреса и сети домена целиком. Разбор идет отдельной командой tim и сам не начинается.
 import { h } from "./vendor/preact/index.js";
-import { glyph, stamp } from "./ask.js";
+import { depth as chosen, glyph, stamp } from "./ask.js";
 import { span } from "./html.js";
 import * as runs from "./runs.js";
 import * as views from "./views.js";
@@ -13,14 +13,12 @@ const modes = [
   { id: "own", title: "Только свои силы", done: "Разбор своими силами", flag: " --own", about: "Сторонним сервисам домен не уходит: только DNS, реестр зоны, сам сайт и журналы сертификатов. Минута-две" },
   { id: "fast", title: "Быстрый", done: "Быстрый разбор", flag: " --fast", about: "Только свое и коротко: частые имена, архив и сам сайт. Обычно до 20 секунд, находит меньше" },
 ];
-/** Что выбрали для домена; пока не выбирали, показан последний разбор. @type {Record<string, string>} */
-const chosen = {};
 
 /** @param {string} domain @param {string} id */
 const lineOf = (domain, id) => `domain ${domain}${modes.find((m) => m.id === id)?.flag ?? ""}`;
 
 /** Что сейчас на вкладке. Пока разбор идет, выбран он: два разом мешали бы друг другу. @param {string} domain @param {Run[]} list */
-function now(domain, list) {
+export function now(domain, list) {
   const mine = modes.map((m) => ({ id: m.id, run: list.find((r) => r.line === lineOf(domain, m.id)) }));
   const busy = mine.find((m) => m.run?.busy);
   // Разборы идут от свежих к старым.

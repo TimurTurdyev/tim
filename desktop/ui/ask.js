@@ -105,13 +105,18 @@ export function fill(text, sure) {
   enter();
 }
 
-export async function start() {
+/** Как разбирать домен, если выбрали на вкладке: домен и вид разбора. @type {Record<string, string>} */
+export const depth = {};
+
+/** @param {boolean} [all] вместе с разбором домена и безопасностью */
+export async function start(all = false) {
   if (!known) return;
   const now = ++asked, sent = known;
   // От ссылки остается только имя: в пути и параметрах мог быть ключ.
   name = opened = sent;
   trimmed = false;
-  const going = order("start", { name: sent });
+  const picked = Object.entries(depth).find(([domain]) => sent === domain || sent.endsWith(`.${domain}`))?.[1] ?? "full";
+  const going = all ? order("all", { name: sent, mode: picked === "full" ? "" : `--${picked}` }) : order("start", { name: sent });
   host.card();
   const got = await going;
   if (now !== asked) return;
@@ -153,7 +158,8 @@ export function form(home) {
         onInput: (/** @type {Event} */ e) => { if (e.currentTarget instanceof HTMLInputElement) type(e.currentTarget.value); },
         onKeyDown: (/** @type {KeyboardEvent} */ e) => { if (e.key === "Enter") { e.preventDefault(); if (!e.repeat && !busy) start(); } } }),
       h("button", { id: "once-go", class: busy ? "" : "main", disabled: !busy && !known, onKeyDown: (/** @type {KeyboardEvent} */ e) => { if (e.repeat) e.preventDefault(); }, onClick: () => busy ? stop() : start() },
-        glyph(busy ? "stop" : again ? "refresh" : "search"), busy ? "Остановить" : again ? "Проверить еще раз" : "Проверить")),
+        glyph(busy ? "stop" : again ? "refresh" : "search"), busy ? "Остановить" : again ? "Проверить еще раз" : "Проверить"),
+      h("button", { id: "once-all", disabled: busy || !known, title: "Разовая проверка, домен целиком и безопасность", onClick: () => start(true) }, glyph("steps"), "Все о сайте")),
     h("div", { id: "once-about", class: `small ${error ? "bad" : "dim"}`, role: "status" }, error ? error.charAt(0).toUpperCase() + error.slice(1)
-      : `${trimmed ? `Из ссылки взято имя ${label}. ` : ""}${known ? `Проверю https://${label}/` : "Свой сайт или сайт клиента"}: публичный DNS (Cloudflare или Google) и HTTPS к корню, без записи в историю мониторинга`));
+      : `${trimmed ? `Из ссылки взято имя ${label}. ` : ""}${known ? `Проверю https://${label}/` : "Свой сайт или сайт клиента"}: публичный DNS (Cloudflare или Google) и HTTPS к корню, без записи в историю мониторинга${known ? ". \"Все о сайте\" разберет и домен целиком, его имя узнают crt.sh, Shodan и другие сервисы" : ""}`));
 }

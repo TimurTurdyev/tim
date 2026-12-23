@@ -19,7 +19,7 @@ import (
 
 const (
 	runLimit = 15 * time.Minute
-	runsKept = 8
+	runsKept = 12
 	runWord  = "report" // tim-desktop report <команда>: выполнить и отдать итог, окна не открывать
 )
 
@@ -50,7 +50,7 @@ var (
 var readers = []reader{
 	{"domain", "Домен целиком: записи, имена, адреса, сертификаты", "example.com", hostRe, []string{"--fast", "--own", "--fresh", "--no-neighbors", "--twins"}},
 	{"mail", "Почта домена: MX, SPF, DKIM, DMARC", "example.com", hostRe, []string{"--all"}},
-	{"audit", "Аудит сайта снаружи: файлы, заголовки, куки", "example.com", hostRe, nil},
+	{"audit", "Аудит сайта снаружи: файлы, заголовки, куки", "example.com", hostRe, []string{"--gentle"}},
 	{"site", "Что за сайт: IP, регистрация, сертификат, CMS", "example.com", hostRe, nil},
 	{"cert", "TLS-сертификат", "example.com", hostRe, nil},
 	{"dns", "Записи DNS", "example.com", hostRe, nil},

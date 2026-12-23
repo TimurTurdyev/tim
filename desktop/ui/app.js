@@ -2,9 +2,9 @@
 import { age, ago, bytes, count, esc, icon, put, span } from "./html.js";
 import * as album from "./album.js";
 import * as asking from "./ask.js";
-import * as explore from "./explore.js";
 import * as logins from "./logins.js";
 import * as once from "./once.js";
+import * as overview from "./overview.js";
 import * as pulse from "./pulse.js";
 import * as requests from "./requests.js";
 import * as runs from "./runs.js";
@@ -699,7 +699,7 @@ document.addEventListener("dblclick", (e) => {
 });
 setInterval(redraw, 5000);
 setInterval(blink, 9000);
-setInterval(() => { if (at === "servers" && data.pulse?.on || at === "disk" && data.disk.busy || at === "once" && explore.busy(data) || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
+setInterval(() => { if (at === "servers" && data.pulse?.on || at === "disk" && data.disk.busy || at === "once" && overview.busy(data) || data.runs?.some((r) => r.busy && at === `run:${r.line}`)) redraw(); }, 1000);
 
 // Файл, брошенный мимо инструмента, не должен открыться вместо страницы.
 for (const type of ["dragover", "drop"]) document.addEventListener(type, (e) => { if (e instanceof DragEvent && e.dataTransfer?.types.includes("Files")) e.preventDefault(); });

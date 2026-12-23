@@ -57,6 +57,7 @@ check: types
 	python3 check.py --once
 	python3 check.py --web
 	python3 check.py --domain
+	python3 check.py --overview
 	python3 check.py --servers
 	python3 check.py --requests
 

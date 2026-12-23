@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,7 +13,8 @@ import (
 )
 
 // onceView: открытая карточка имени. Domain - чей это поддомен, его и разбирают целиком; Scans - tim сам проверит
-// порты его серверов. Saved - разовая проверка, Known и Differs - что говорит мониторинг о своем сайте.
+// порты его серверов. Audit - какой командой спросить безопасность: чужой сайт осторожно. Saved - разовая проверка, Known и
+// Differs - что говорит мониторинг о своем сайте.
 type onceView struct {
 	oneoff.Saved
 	Known   []oneoff.Tab `json:"known,omitempty"`
@@ -20,6 +22,8 @@ type onceView struct {
 	File    string       `json:"file,omitempty"` // как назвать сохраненный отчет
 	Domain  string       `json:"domain"`
 	Scans   bool         `json:"scans,omitempty"`
+	Audit   string       `json:"audit"`
+	Tiles   []sites.Tile `json:"tiles,omitempty"`
 }
 
 // liveOnce: разовые проверки живут только в памяти окна. Команды страницы упорядочены так же, как у наблюдения.
@@ -130,7 +134,7 @@ func (a *desk) onceAPI(mux *http.ServeMux) {
 			done = a.once.leave(at)
 		case "clear":
 			done = a.once.obey(at, a.once.shelf.Clear)
-		case "name", "open", "start", "base", "forget", "star":
+		case "name", "open", "start", "all", "base", "forget", "star":
 			host, trimmed, err := sites.OneName(q.Get("name"))
 			if err != nil {
 				out.Error = err.Error()
@@ -142,6 +146,10 @@ func (a *desk) onceAPI(mux *http.ServeMux) {
 				done = a.once.show(at, host)
 			case "start":
 				done = a.once.start(at, host)
+			case "all":
+				if done = a.once.start(at, host); done {
+					a.gather(host, q.Get("mode"))
+				}
 			case "base":
 				// seen - какой итог был на экране: пришедший после него человек еще не видел.
 				if seen, err := time.Parse(time.RFC3339Nano, q.Get("seen")); err == nil {
@@ -174,6 +182,23 @@ func (a *desk) onceAPI(mux *http.ServeMux) {
 		}
 		answer(w, out)
 	})
+}
+
+// auditLine: чужой сайт не спрашивают о секретах и портах баз.
+func auditLine(host string, own bool) string {
+	if own {
+		return "audit " + host
+	}
+	return "audit " + host + " --gentle"
+}
+
+// gather: к разовой проверке - домен целиком и безопасность. Итоги страница найдет среди разборов.
+func (a *desk) gather(host, mode string) {
+	domain := inspect.Registrable(host)
+	hosts, _ := a.shownSites()
+	for _, line := range []string{strings.TrimSpace("domain " + domain + " " + mode), auditLine(host, sites.OwnDomain(hosts, domain))} {
+		go a.runHere(line)
+	}
 }
 
 // shownSites: свои сайты на экране; known - список уже прочитан, пусть и пустой.
@@ -209,6 +234,7 @@ func (a *desk) showOnce() {
 			card = &onceView{Saved: *saved, Domain: inspect.Registrable(saved.Host)}
 			hosts, _ := a.shownSites()
 			card.Scans = sites.OwnDomain(hosts, card.Domain)
+			card.Audit, card.Tiles = auditLine(saved.Host, card.Scans), sites.LookTiles(saved.Done)
 			if last, own := a.seenBy(saved.Host); own {
 				card.Known, card.Differs = sites.KnownTabs(saved.Host, last), sites.Differs(saved.Host, last, saved.Done)
 			}
