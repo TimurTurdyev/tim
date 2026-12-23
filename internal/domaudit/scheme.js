@@ -144,8 +144,8 @@ export function scheme(rep) {
         for (const n of new Set(s.ips.flatMap(ip => nameByIP.get(ip) || []))) link(n.node, node);
       }
     }
-    svg.setAttribute("width", width + 4);
-    svg.setAttribute("height", bottom + 8);
+    svg.style.width = width + 4 + "px";
+    svg.style.height = bottom + 8 + "px";
     svg.setAttribute("viewBox", "-2 -4 " + (width + 4) + " " + (bottom + 8));
 
     const layer = svgEl("g", {});

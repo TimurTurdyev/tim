@@ -24,7 +24,8 @@ const (
 	whatWidth  = 100
 )
 
-// domainAbout: регистрация и почта домена; nil - не узнали.
+const scanHint = " (проверить самим: --scan)"
+
 // registration: quiet - без посредника rdap.org.
 func registration(domain string, quiet bool) (*inspect.Domain, error) {
 	if quiet {
@@ -33,6 +34,7 @@ func registration(domain string, quiet bool) (*inspect.Domain, error) {
 	return health.Registration(inspect.Registrable(domain))
 }
 
+// domainAbout: регистрация и почта домена; nil - не узнали.
 type domainAbout struct {
 	reg    *inspect.Domain
 	regErr error
@@ -376,7 +378,7 @@ func portsNote(rep *domaudit.Report) string {
 		parts = append(parts, "порты проверены сейчас, по ответу сервиса")
 	}
 	if shodan {
-		parts = append(parts, "порты и версии - по данным Shodan, до недели назад (проверить самим: --scan)")
+		parts = append(parts, "порты и версии - по данным Shodan, до недели назад"+scanHint)
 	}
 	if cve {
 		parts = append(parts, "CVE подобраны по номеру версии: Debian и Ubuntu чинят, не меняя номер")

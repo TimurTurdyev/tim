@@ -32,6 +32,8 @@ type Result struct {
 	Asked time.Time `json:"asked,omitzero"`
 	// Files: что к отчету можно сохранить.
 	Files []sites.File `json:"files,omitempty"`
+	// Overview: части отчета для страницы сайта, где собраны все проверки.
+	Overview *sites.Overview `json:"overview,omitempty"`
 }
 
 // ExecuteFor выполняет команду tim без терминала и вопросов и пишет Result в out.
@@ -45,7 +47,7 @@ func ExecuteFor(args []string, out io.Writer) error {
 	root.SetErr(ui.Writer())
 	var err error
 	text, rep := view.Capture(func() { err = root.Execute() })
-	res := Result{Text: strings.TrimRight(ui.StripANSI(text), "\n "), Answers: sites.Answers(rep, err), Asked: servers.Printed()}
+	res := Result{Text: strings.TrimRight(ui.StripANSI(text), "\n "), Answers: sites.Answers(rep, err), Asked: servers.Printed(), Overview: sites.OverviewOf(rep)}
 	if s, ok := errors.AsType[servers.Silent](err); ok {
 		res.Silent, res.Login = s.Why, s.Login
 	}

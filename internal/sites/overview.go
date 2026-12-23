@@ -11,6 +11,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/domaudit"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
+	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/ui"
 	"github.com/TimurTurdyev/tim/report"
 )
@@ -62,14 +63,23 @@ type HostRow struct {
 	Note    string       `json:"note,omitempty"`
 }
 
+// MovedRow: где имена стояли раньше.
+type MovedRow struct {
+	IP      string   `json:"ip"`
+	Names   []string `json:"names"`
+	Owner   string   `json:"owner,omitempty"`
+	Country string   `json:"country,omitempty"`
+	PTR     string   `json:"ptr,omitempty"`
+}
+
 // Overview: что отчет дает странице "Все о сайте". Scheme - данные схемы, те же, что у карты в браузере.
 type Overview struct {
 	Tiles   []Tile           `json:"tiles"`
 	Fixes   []report.Finding `json:"fixes,omitempty"`
-	Servers []HostRow      `json:"servers,omitempty"`
+	Servers []HostRow        `json:"servers,omitempty"`
 	Events  []Event          `json:"events,omitempty"`
 	Since   time.Time        `json:"since,omitzero"` // с какого дня идет история
-	Moved   []domaudit.Moved `json:"moved,omitempty"`
+	Moved   []MovedRow       `json:"moved,omitempty"`
 	Scheme  any              `json:"scheme,omitempty"`
 	Notes   []string         `json:"notes,omitempty"` // откуда порты и чего данные не значат
 }
@@ -105,7 +115,10 @@ func auditOverview(r *audit.Report) *Overview {
 
 func domainOverview(d domainData) *Overview {
 	rep := d.Report
-	out := &Overview{Fixes: slices.Concat(domainFindings(rep), mailTodo(rep, d.about.mail)), Events: d.History, Since: d.since, Moved: rep.Moved}
+	out := &Overview{Fixes: slices.Concat(domainFindings(rep), mailTodo(rep, d.about.mail)), Events: d.History, Since: d.since}
+	for _, m := range rep.Moved {
+		out.Moved = append(out.Moved, MovedRow{m.IP, m.Names, m.AS.Owner(), m.Country, m.PTR})
+	}
 	if len(rep.Hosts) == 0 {
 		out.Tiles = []Tile{registrationTile(d.about)}
 		return out
@@ -116,7 +129,7 @@ func domainOverview(d domainData) *Overview {
 	}
 	slices.SortStableFunc(out.Servers, func(a, b HostRow) int { return cmp.Compare(serverRank(a), serverRank(b)) })
 	if s := portsNote(rep); s != "" {
-		out.Notes = append(out.Notes, s)
+		out.Notes = append(out.Notes, strings.Replace(s, scanHint, "", 1))
 	}
 	out.Scheme = domaudit.SchemeData(rep)
 	return out
@@ -377,18 +390,18 @@ func mailTodo(rep *domaudit.Report, m *inspect.Mail) []report.Finding {
 		return nil
 	}
 	for _, f := range mailFixes(rep.Domain, m) {
-		out = append(out, report.Finding{Area: "почта", Level: f.Level, Text: f.Part + ": " + f.Do, Fix: f.Record})
+		out = append(out, report.Finding{Area: oneoff.AreaMail, Level: f.Level, Text: f.Part + ": " + f.Do, Fix: f.Record})
 	}
 	for _, a := range rep.Addrs {
 		if len(a.MX) == 0 {
 			continue
 		}
 		if a.Back == domaudit.No {
-			out = append(out, report.Finding{Area: "почта", Level: level.Warn, Subject: a.IP, Text: "обратное имя почтового сервера " + a.IP + " не ведет обратно",
+			out = append(out, report.Finding{Area: oneoff.AreaMail, Level: level.Warn, Subject: a.IP, Text: "обратное имя почтового сервера " + a.IP + " не ведет обратно",
 				Why: "Gmail и Яндекс чаще отклоняют письма с таких адресов", Fix: "у хозяина адреса поставить PTR " + a.MX[0]})
 		}
 		if in, _ := a.Listed(); len(in) > 0 {
-			out = append(out, report.Finding{Area: "почта", Level: level.Bad, Subject: a.IP, Text: a.IP + " в черных списках: " + strings.Join(in, ", "),
+			out = append(out, report.Finding{Area: oneoff.AreaMail, Level: level.Bad, Subject: a.IP, Text: a.IP + " в черных списках: " + strings.Join(in, ", "),
 				Why: "письма с этого адреса отклоняют", Fix: "найти, кто слал спам, и подать на исключение на сайте списка"})
 		}
 	}

@@ -31,6 +31,9 @@ const (
 	allLimit = 35 * time.Second
 )
 
+// AreaMail: замечания о почте; то же слово у tim domain, чтобы не повторять их дважды.
+const AreaMail = "почта"
+
 // Kinds: о чем спрашиваем DNS, по порядку на экране.
 var Kinds = []string{"A", "AAAA", "CNAME", "MX", "NS", "TXT", "CAA"}
 
@@ -118,6 +121,7 @@ func (l *Look) Status() int {
 }
 
 type Finding struct {
+	Area  string       `json:"area,omitempty"`
 	Level report.Level `json:"level"`
 	Text  string       `json:"text"`
 	Fix   string       `json:"fix,omitempty"`

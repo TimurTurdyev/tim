@@ -16,7 +16,7 @@ import (
 // slowFirst: дольше первый байт ждут уже заметно; то же число в tim audit.
 const slowFirst = 800
 
-// LookTiles: плитки разовой проверки - сайт, сертификат, скорость и SEO.
+// LookTiles: плитки разовой проверки. Почту и DNS она знает коротко: разбор домена скажет о них больше.
 func LookTiles(l *oneoff.Look) []Tile {
 	if l == nil {
 		return nil
@@ -25,7 +25,19 @@ func LookTiles(l *oneoff.Look) []Tile {
 	if code := l.Status(); code > 0 {
 		site.Value = "отвечает, " + strconv.Itoa(code)
 	}
-	return []Tile{site, certTile(l), speedTile(l), seoTile(l)}
+	out := []Tile{site, certTile(l), speedTile(l), seoTile(l)}
+	for _, p := range l.Parts {
+		t := Tile{TileMail, "Почта", p.Level, p.Title, strings.Join(p.Lines, ", ")}
+		if p.ID == "dns" {
+			t.ID, t.Title = TileDNS, "DNS"
+		}
+		if p.ID != "site" {
+			out = append(out, t)
+		} else if l.Verdict.Level == level.OK { // вердикт уже стоит над плитками
+			out[0].Note = p.Title
+		}
+	}
+	return out
 }
 
 func certTile(l *oneoff.Look) Tile {
