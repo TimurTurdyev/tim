@@ -22,7 +22,7 @@ func marks(rep *domaudit.Report, m *inspect.Mail) []Mark {
 	var out []Mark
 	if z := rep.Zone; z != nil {
 		out = append(out, Mark{"CAA", z.CAA.State, "кому можно выпускать сертификаты"}, Mark{"DNSSEC", z.DNSSEC.State, "подпись ответов DNS"},
-			Mark{"IPv6", sixth(rep).State, "адрес сайта в новой сети"}, Mark{"HTTPS-запись", z.HTTPS.State, "браузер сразу знает про HTTP/3"})
+			Mark{"IPv6", z.IPv6.State, "адрес сайта в новой сети"}, Mark{"HTTPS-запись", z.HTTPS.State, "браузер сразу знает про HTTP/3"})
 	}
 	if m != nil && !m.NoAnswer {
 		state := func(name, value string) string {

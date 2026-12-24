@@ -209,7 +209,10 @@ func serverText(s domaudit.Server, addrs map[string]domaudit.Addr) string {
 	if s.Pref > 0 {
 		parts[0] += " " + strconv.Itoa(s.Pref)
 	}
-	if len(s.IPs) == 0 {
+	switch {
+	case s.Unanswered:
+		return parts[0] + " · адрес не узнали, DNS не ответил"
+	case len(s.IPs) == 0:
 		return parts[0] + " · адреса нет"
 	}
 	parts = append(parts, moreText(s.IPs))
@@ -334,7 +337,7 @@ func portsTable(rep *domaudit.Report) report.Table {
 	t := report.Table{Columns: []report.Column{{Title: "АДРЕС", Style: report.Key}, {Title: "ЗАЧЕМ"}, {Title: "ПОРТЫ"}, {Title: "ЧТО ОТВЕЧАЕТ", Style: report.Muted}, {Title: "CVE", Kind: report.Number}}}
 	for _, a := range rep.Addrs {
 		s := serverRow(rep, a)
-		if len(s.Ports) == 0 && !a.Own { // у своего сервера важно и то, что портов не видно
+		if len(s.Ports) == 0 && !a.Own && len(a.MX)+len(a.NS) == 0 { // у своих, почты и DNS важно и то, что портов не видно
 			continue
 		}
 		t.Rows = append(t.Rows, []any{a.IP, s.Role, cmp.Or(ui.Clip(portList(s.Ports), 40), s.Blank), ui.Clip(strings.Join(s.Runs, ", "), whatWidth), s.CVE})

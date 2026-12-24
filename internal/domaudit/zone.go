@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,6 +44,7 @@ type Setting struct {
 type Zone struct {
 	CAA    Setting `json:"caa"`
 	DNSSEC Setting `json:"dnssec"`
+	IPv6   Setting `json:"ipv6"`
 	HTTPS  Setting `json:"https"`
 	MTASTS Setting `json:"mta_sts"`
 	TLSRPT Setting `json:"tls_rpt"`
@@ -94,6 +96,14 @@ func zoneFacts(ctx context.Context, domain string) *Zone {
 					return ""
 				}
 				return "HTTPS"
+			})
+		},
+		func() {
+			z.IPv6 = setting(ctx, domain, dnsmessage.TypeAAAA, func(r dnsmessage.Resource) string {
+				if a, ok := r.Body.(*dnsmessage.AAAAResource); ok {
+					return netip.AddrFrom16(a.AAAA).String()
+				}
+				return ""
 			})
 		},
 		func() { z.MTASTS = text("_mta-sts."+domain, "v=stsv1") },
@@ -183,7 +193,10 @@ func (c *collector) mailAddrs() func() {
 
 // backs: ведет ли обратное имя адреса на него же.
 func backs(a *Addr) string {
-	if a.PTR == "" {
+	switch {
+	case a.mute:
+		return Unsure
+	case a.PTR == "":
 		return No
 	}
 	ips, err := resolveName(a.PTR)

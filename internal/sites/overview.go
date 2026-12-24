@@ -224,27 +224,36 @@ func dnsTile(rep *domaudit.Report) Tile {
 		}
 		return t
 	}
-	nets := nsNets(rep)
+	nets, sure := nsNets(rep)
 	t.Value = ui.Count(len(rep.NS), "сервер", "сервера", "серверов")
-	if nets > 0 {
+	switch {
+	case sure:
 		t.Value += " в " + ui.Count(nets, "сети", "сетях", "сетях")
+	case nets > 1:
+		t.Value += " минимум в " + ui.Count(nets, "сети", "сетях", "сетях")
 	}
-	if len(rep.NS) == 1 || nets == 1 && !nsEdge(rep) {
+	if len(rep.NS) == 1 || sure && nets == 1 && !nsEdge(rep) {
 		t.Level = level.Warn
 	}
 	t.Note = strings.Join(zoneWords(rep), ", ")
 	return t
 }
 
-// nsNets: в скольких сетях стоят серверы имен. Провайдер упал вместе с сетью - упал и домен.
-func nsNets(rep *domaudit.Report) int {
+// nsNets: в скольких сетях стоят серверы имен. Провайдер упал вместе с сетью - упал и домен. sure - сеть известна у
+// каждого адреса, иначе их может быть и больше.
+func nsNets(rep *domaudit.Report) (nets int, sure bool) {
 	seen := map[string]bool{}
+	sure = !slices.ContainsFunc(rep.NS, func(s domaudit.Server) bool { return s.Unanswered })
 	for _, a := range rep.Addrs {
-		if len(a.NS) > 0 {
-			seen[cmp.Or(a.AS.Prefix, a.IP)] = true
+		switch {
+		case len(a.NS) == 0:
+		case a.AS.Prefix == "":
+			sure = false
+		default:
+			seen[a.AS.Prefix] = true
 		}
 	}
-	return len(seen)
+	return len(seen), sure && len(seen) > 0
 }
 
 // nsEdge: серверы имен у сети раздачи: один ее адрес живет во многих местах сразу.
@@ -265,37 +274,27 @@ func zoneWords(rep *domaudit.Report) []string {
 	}{{"CAA", z.CAA}, {"DNSSEC", z.DNSSEC}} {
 		out = append(out, s.name+" "+settingWord(s.got))
 	}
-	return append(out, "IPv6 "+settingWord(sixth(rep)))
+	return append(out, "IPv6 "+settingWord(z.IPv6))
 }
 
 func settingWord(s domaudit.Setting) string {
 	return map[string]string{domaudit.Yes: "есть", domaudit.No: "нет", domaudit.Unsure: "не узнали"}[s.State]
 }
 
-// sixth: отвечает ли сам домен по IPv6.
-func sixth(rep *domaudit.Report) domaudit.Setting {
-	for _, h := range rep.Hosts {
-		if h.Name == rep.Domain {
-			if slices.ContainsFunc(h.IPs, func(ip string) bool { return strings.Contains(ip, ":") }) {
-				return domaudit.Setting{State: domaudit.Yes}
-			}
-			return domaudit.Setting{State: domaudit.No}
-		}
-	}
-	return domaudit.Setting{State: domaudit.No}
-}
-
 // portsTile: только серверы самого домена. Чужие почта и DNS - в таблице.
 func portsTile(rep *domaudit.Report) Tile {
 	t := Tile{ID: TilePorts, Title: "Порты", Level: level.Skip, Value: "не спрашивали"}
 	var open []int
-	known, own, cve := false, 0, 0
+	known, own, checked, cve := false, 0, 0, 0
 	for _, a := range rep.Addrs {
 		if !a.Own {
 			continue
 		}
 		own++
 		known = known || a.Checked || a.Scanned
+		if a.Checked {
+			checked++
+		}
 		open = append(open, a.Ports()...)
 		if a.Services != nil {
 			cve += len(a.Services.CVE)
@@ -309,6 +308,10 @@ func portsTile(rep *domaudit.Report) Tile {
 	case len(risky) > 0:
 		t.Level, t.Value, t.Note = level.Bad, "открыто лишнее", risky[0].Text
 	case !known:
+	case len(open) == 0 && checked == own:
+		t.Level, t.Value, t.Note = level.OK, "открытых не нашлось", "tim проверил сам"
+	case len(open) == 0 && checked > 0:
+		t.Level, t.Value, t.Note = level.Info, "открытых не нашлось", "проверено адресов: "+strconv.Itoa(checked)+" из "+strconv.Itoa(own)
 	case len(open) == 0:
 		t.Value, t.Note = "данных нет", "сканеры Shodan этих адресов не видели"
 	default:

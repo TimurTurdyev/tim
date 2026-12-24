@@ -60,7 +60,7 @@ func (c *collector) dnsNames() {
 	if mname, mbox, ok := zoneOwner(c.domain); ok {
 		c.learnAll([]string{mname, mbox}, fromNS)
 	}
-	for _, name := range par.Map(c.mailIPs, dnsWidth, ptr) {
+	for _, name := range par.Map(c.mailIPs, dnsWidth, func(ip string) string { name, _ := ptr(ip); return name }) {
 		c.learn(name, fromPTR)
 	}
 }

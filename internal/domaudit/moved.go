@@ -46,7 +46,8 @@ func (c *collector) moved(seen map[string]string) []Moved {
 	}
 	var out []Moved
 	for _, m := range par.Map(ips, maxMoved, func(ip string) Moved {
-		m := Moved{IP: ip, Names: names[ip], Source: sourceHackertarget, AS: owners[ip], PTR: ptr(ip)}
+		m := Moved{IP: ip, Names: names[ip], Source: sourceHackertarget, AS: owners[ip]}
+		m.PTR, _ = ptr(ip)
 		if where, ok := asn.Where(ip); ok {
 			m.Country = where
 		}

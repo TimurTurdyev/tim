@@ -80,6 +80,7 @@ type Addr struct {
 	met    bool     // соседей уже спросили
 	tried  bool     // порты уже проверяли сами
 	shaken bool     // сертификат без имени уже спрашивали
+	mute   bool     // об обратном имени DNS не ответил
 	place  asn.Place
 }
 
@@ -96,6 +97,8 @@ type Server struct {
 	Name string   `json:"name"`
 	Pref int      `json:"pref,omitempty"`
 	IPs  []string `json:"ips,omitempty"`
+	// Unanswered: адресов нет, потому что DNS о них не ответил.
+	Unanswered bool `json:"unanswered,omitempty"`
 }
 
 // Moved: где имена домена стояли раньше, по базе стороннего сервиса; сейчас они отвечают с других адресов.

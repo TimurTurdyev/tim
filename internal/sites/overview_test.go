@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/asn"
+	"github.com/TimurTurdyev/tim/internal/domaudit"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/report"
@@ -67,5 +69,37 @@ func TestTogether(t *testing.T) {
 	}
 	if got := texts(together(look("shop.example.com"), deep, guard)); !slices.Contains(got, "нет SPF") {
 		t.Errorf("SPF поддомена - не SPF домена: %q", got)
+	}
+}
+
+// Чего не знаем, то не считаем: ни сеть без префикса, ни порты, о которых молчат сканеры.
+func TestOverviewUnknown(t *testing.T) {
+	ns := func(ip, prefix string) domaudit.Addr {
+		return domaudit.Addr{IP: ip, NS: []string{"ns"}, AS: asn.ASInfo{Prefix: prefix}}
+	}
+	two := []domaudit.Server{{Name: "ns1.example.com"}, {Name: "ns2.example.com"}}
+	for _, c := range []struct {
+		value string
+		level report.Level
+		addrs []domaudit.Addr
+	}{
+		{"2 сервера", level.OK, []domaudit.Addr{ns("192.0.2.10", ""), ns("192.0.2.11", "")}},
+		{"2 сервера", level.OK, []domaudit.Addr{ns("192.0.2.10", "192.0.2.0/24"), ns("198.51.100.1", "")}},
+		{"2 сервера в 1 сети", level.Warn, []domaudit.Addr{ns("192.0.2.10", "192.0.2.0/24"), ns("192.0.2.11", "192.0.2.0/24")}},
+		{"2 сервера в 2 сетях", level.OK, []domaudit.Addr{ns("192.0.2.10", "192.0.2.0/24"), ns("198.51.100.1", "198.51.100.0/24")}},
+	} {
+		if got := dnsTile(&domaudit.Report{NS: two, Addrs: c.addrs}); got.Value != c.value || got.Level != c.level {
+			t.Errorf("%+v, ждали %q", got, c.value)
+		}
+	}
+	for want, addrs := range map[string][]domaudit.Addr{
+		"открытых не нашлось": {{IP: "192.0.2.10", Own: true, Checked: true}, {IP: "192.0.2.11", Own: true}},
+		"данных нет":          {{IP: "192.0.2.10", Own: true, Scanned: true}},
+		"не спрашивали":       {{IP: "192.0.2.10", Own: true}},
+		"за CDN":              {{IP: "192.0.2.10", CDN: true}},
+	} {
+		if got := portsTile(&domaudit.Report{Addrs: addrs}); got.Value != want {
+			t.Errorf("%+v, ждали %q", got, want)
+		}
 	}
 }

@@ -91,8 +91,9 @@ func texts(ctx context.Context, domain string) ([]string, error) {
 }
 
 func withAddrs(list []Server) []Server {
-	for i, ips := range par.Map(list, dnsWidth, func(s Server) []string { return lookup(s.Name) }) {
-		list[i].IPs = ips
-	}
-	return list
+	return par.Map(list, dnsWidth, func(s Server) Server {
+		ips, err := resolveName(s.Name)
+		s.IPs, s.Unanswered = ips, err != nil
+		return s
+	})
 }

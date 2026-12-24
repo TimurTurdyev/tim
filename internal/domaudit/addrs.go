@@ -169,7 +169,8 @@ func (c *collector) enrich(touched map[string]*Addr) {
 		}
 		group.Go(func() {
 			if !a.named {
-				a.named, a.AS, a.PTR = true, owners[a.IP], ptr(a.IP)
+				a.named, a.AS = true, owners[a.IP]
+				a.PTR, a.mute = ptr(a.IP)
 			}
 			a.CDN = asn.IsEdge(a.AS.Name, a.PTR, a.cnames...)
 			a.Own = a.direct && !a.CDN
@@ -309,12 +310,13 @@ func resolveName(name string) ([]string, error) {
 	return nil, last
 }
 
-func ptr(ip string) string {
+// ptr: обратное имя адреса; mute - DNS не ответил, есть ли оно, неизвестно.
+func ptr(ip string) (name string, mute bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), dnsTimeout)
 	defer cancel()
 	names, err := dnsq.Resolver().LookupAddr(ctx, ip)
-	if err != nil || len(names) == 0 {
-		return ""
+	if len(names) == 0 {
+		return "", !asked(err)
 	}
-	return strings.TrimSuffix(names[0], ".")
+	return strings.TrimSuffix(names[0], "."), false
 }
