@@ -9,7 +9,8 @@ import * as runs from "./runs.js";
 import { scheme } from "./scheme.js";
 
 /** @import { Finding, Once, OverviewEvent, Result, Run, ServerRow, SiteLook, Tile, View } from "./types.js" */
-/** @typedef {{ line: string, run?: Run, result?: Result, busy: boolean, error: string }} Part */
+/** Часть обзора: line - чей это итог, again - чем спросить снова.
+ * @typedef {{ line: string, again: string, run?: Run, result?: Result, busy: boolean, error: string }} Part */
 /** @typedef {{ domain: Part, guard: Part }} Parts */
 
 const fixesShown = 6, serversShown = 10, eventsShown = 6, valuesShown = 3;
@@ -34,9 +35,9 @@ const guardOf = (list, host) => list.find((r) => r.line === `audit ${host}` || r
 /** @param {Once} o @param {View} v @param {() => void} redraw @returns {Parts} */
 function gather(o, v, redraw) {
   const list = v.runs ?? [], dom = explore.now(o.domain, list), run = dom.run ?? dom.other?.run, guard = guardOf(list, o.host);
-  /** @param {string} line @param {Run | undefined} r @returns {Part} */
-  const part = (line, r) => ({ line, run: r, result: runs.result(line, r, redraw), busy: !!r?.busy, error: r && !r.busy ? r.error ?? "" : "" });
-  return { domain: part(run?.line ?? dom.line, run), guard: part(guard?.line ?? o.audit, guard) };
+  /** @param {string} line @param {Run | undefined} r @param {string} [again] @returns {Part} */
+  const part = (line, r, again = line) => ({ line, again, run: r, result: runs.result(line, r, redraw), busy: !!r?.busy, error: r && !r.busy ? r.error ?? "" : "" });
+  return { domain: part(run?.line ?? dom.line, run), guard: part(guard?.line ?? o.audit, guard, o.audit) }; // сайт мог стать чужим или своим
 }
 
 /** Идет хоть одна часть: секунды на экране должны идти. @param {View} v */
@@ -56,7 +57,7 @@ function progress(o, p, host) {
   return h("div", { key: "rest", class: "o-cap ov-rest" }, h("div", null,
     h("div", null, failed.length ? failed.map(([name, x]) => `Не собрано: ${name}. ${x.error}`).join("; ") : `Еще не собрано: ${rest.map(([name]) => name).join(" и ")}`),
     h("div", { class: "small dim" }, rest.some(([, x]) => x === p.domain) ? "Схема, серверы с портами, черные списки и история. Имя домена узнают crt.sh, Shodan и другие сервисы, займет около минуты" : "Заголовки, куки и забытые файлы. Займет до минуты")),
-    h("button", { id: "once-rest", onClick: () => { for (const [, x] of rest) host.act("run-here", x.line); } }, glyph("search"), "Собрать остальное"));
+    h("button", { id: "once-rest", onClick: () => { for (const [, x] of rest) host.act("run-here", x.again); } }, glyph("search"), "Собрать остальное"));
 }
 
 /** Разбор знает о почте и DNS больше, но только если узнал. @param {Once} o @param {Parts} p @param {string} id @returns {Tile | undefined} */
