@@ -20,17 +20,34 @@ var page string
 var SchemeJS string
 
 // WriteMap сохраняет страницу Map в файл.
-func WriteMap(rep *Report, path string) error {
-	data, err := Map(rep)
+func WriteMap(rep *Report, path string, extra ...Extra) error {
+	data, err := Map(rep, extra...)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)
 }
 
+// Extra: таблица к странице о том, чего в самом отчете нет: выводы и история.
+type Extra struct {
+	Title string     `json:"title"`
+	Rows  []ExtraRow `json:"rows"`
+}
+
+// ExtraRow: о чем, коротко и подробно. Tone - good, warn, bad или none, пусто - без значка.
+type ExtraRow struct {
+	Name string `json:"name"`
+	Tone string `json:"tone,omitempty"`
+	Word string `json:"word,omitempty"`
+	Text string `json:"text,omitempty"`
+}
+
 // Map собирает самодостаточную HTML-страницу: сводка, карта и таблицы.
-func Map(rep *Report) ([]byte, error) {
-	data, err := json.Marshal(SchemeData(rep))
+func Map(rep *Report, extra ...Extra) ([]byte, error) {
+	data, err := json.Marshal(struct {
+		Scheme
+		Extra []Extra `json:"extra,omitempty"`
+	}{SchemeData(rep), extra})
 	if err != nil {
 		return nil, err
 	}

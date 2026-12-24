@@ -71,12 +71,12 @@ func (l *domainLoad) get(fresh bool) (*domaudit.Report, []health.Check) {
 	return l.rep, l.checks
 }
 
-// short: сводка по тому же сбору.
-func (l *domainLoad) short(fresh bool) *Overview {
+// data: весь сбор вместе с историей - для сводки и страницы в браузере.
+func (l *domainLoad) data(fresh bool) domainData {
 	l.get(fresh)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return domainOverview(domainData{Report: l.rep, History: l.past, about: l.about, since: l.since})
+	return domainData{Report: l.rep, History: l.past, about: l.about, since: l.since}
 }
 
 // own: адрес - сервер домена; зовётся при каждой отрисовке, поэтому мимо замка сбора.
@@ -134,9 +134,9 @@ func cardOptions(env *app.Env, domain string) domaudit.Options {
 func domainScreen(env *app.Env, domain string, opt domaudit.Options, keep bool) tui.Screen {
 	load := &domainLoad{domain: domain, opt: opt, keep: keep, started: time.Now()}
 	mapAction := tui.BoardAction{Key: "w", Label: "браузер", Doing: "рисую карту домена", Free: true, Run: func(*tui.BoardRow) (string, error) {
-		rep, _ := load.get(false)
-		path := filepath.Join(os.TempDir(), "tim-domain-"+rep.Domain+".html")
-		if err := domaudit.WriteMap(rep, path); err != nil {
+		d := load.data(false)
+		path := filepath.Join(os.TempDir(), "tim-domain-"+d.Domain+".html")
+		if err := domaudit.WriteMap(d.Report, path, pageExtra(d)...); err != nil {
 			return "", err
 		}
 		return domain + ": карта открыта в браузере", runner.OpenBrowser(path)

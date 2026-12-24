@@ -51,10 +51,11 @@ func domain(env *app.Env, arg string, o domainOptions) error {
 	var rep *domaudit.Report
 	var about domainAbout
 	par.All(func() { rep = collectDomain(name, opt) }, func() { about = aboutDomain(name, opt.Quiet) })
-	if err := view.Show(remembered(rep, about), false); err != nil {
+	past, since := recordPast(rep, about, time.Now())
+	if err := view.Show(domainReport(rep, about, past, since), false); err != nil {
 		return err
 	}
-	return saveDomain(rep, o)
+	return saveDomain(domainData{Report: rep, History: past, about: about, since: since}, o)
 }
 
 // remembered: отчет вместе с историей, которую этот разбор дополнил.
@@ -108,16 +109,16 @@ func collectDomain(name string, opt domaudit.Options) *domaudit.Report {
 }
 
 // saveDomain: --out по расширению - .xlsx таблицей, остальное страницей; --map открывает страницу в браузере.
-func saveDomain(rep *domaudit.Report, o domainOptions) error {
+func saveDomain(d domainData, o domainOptions) error {
 	if strings.EqualFold(filepath.Ext(o.mapOut), ".xlsx") {
-		if err := domaudit.WriteXLSX(rep, o.mapOut); err != nil {
+		if err := domaudit.WriteXLSX(d.Report, o.mapOut); err != nil {
 			return ui.Errorf("таблица не записана: %v", err)
 		}
 		ui.Println(ui.Label("таблица ") + o.mapOut)
 		o.mapOut = ""
 	}
 	if o.openMap || o.mapOut != "" {
-		return writeMap(rep, o.mapOut, o.openMap)
+		return writeMap(d, o.mapOut, o.openMap)
 	}
 	return nil
 }
@@ -144,7 +145,7 @@ func Files(r *report.Report) ([]File, error) {
 	if !ok || len(d.Hosts) == 0 {
 		return nil, nil
 	}
-	page, err := domaudit.Map(d.Report)
+	page, err := domaudit.Map(d.Report, pageExtra(d)...)
 	if err != nil {
 		return nil, err
 	}
@@ -174,11 +175,11 @@ func DomainOf(env *app.Env, arg string) (string, error) {
 	return t.Value, nil
 }
 
-func writeMap(rep *domaudit.Report, path string, open bool) error {
+func writeMap(d domainData, path string, open bool) error {
 	if path == "" {
-		path = filepath.Join(os.TempDir(), "tim-domain-"+rep.Domain+".html")
+		path = filepath.Join(os.TempDir(), "tim-domain-"+d.Domain+".html")
 	}
-	if err := domaudit.WriteMap(rep, path); err != nil {
+	if err := domaudit.WriteMap(d.Report, path, pageExtra(d)...); err != nil {
 		return err
 	}
 	ui.Println(ui.Label("карта ") + path)

@@ -15,7 +15,7 @@ const shortCol = 16
 func shortTab(domain string, load *domainLoad, command func(*tui.BoardRow) string, actions ...tui.BoardAction) tui.Tab {
 	return tui.NewBoard(tui.BoardOpts{
 		Crumbs: []string{"Веб", domain}, Tab: "Сводка", Command: command, Wait: load.wait, Actions: actions,
-		Load: func(fresh bool) tui.BoardData { return shortData(load.short(fresh)) },
+		Load: func(fresh bool) tui.BoardData { return shortData(domainOverview(load.data(fresh))) },
 	}).(tui.Tab)
 }
 

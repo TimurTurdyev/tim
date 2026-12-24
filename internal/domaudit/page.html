@@ -188,6 +188,11 @@ function table(title, columns, data) {
 }
 const first = s => addrByIP.get(list(s.ips)[0]) || {};
 const order = { bad: 0, warn: 1, none: 2, good: 3 };
+for (const x of list(rep.extra)) table(x.title, [
+  { title: "Что", cls: "name", get: r => r.name },
+  ...x.rows.some(r => r.word) ? [{ title: "Ответ", cls: "short", get: r => [r.tone, r.word] }] : [],
+  { title: "Подробно", cls: "long", get: r => r.text },
+], x.rows);
 table("Имена", [
   { title: "Имя", cls: "name", get: h => h.name },
   { title: "Ответ", cls: "short", get: state },
