@@ -49,9 +49,21 @@ func brokenLinks(s *site) []Finding {
 	for _, l := range s.page.Links {
 		add(l, "главная")
 	}
+	var enough atomic.Bool
+	ask := func(u string) response {
+		if enough.Load() {
+			return response{status: notAsked}
+		}
+		r := s.get(u, true)
+		if r.status == http.StatusTooManyRequests {
+			enough.Store(true)
+			r.status = notAsked
+		}
+		return r
+	}
 	// Шаг глубже: ссылки первых страниц главной.
 	pages := par.Map(s.page.Links[:min(deepPages, len(s.page.Links))], 4, func(u string) []string {
-		r := s.get(u, true)
+		r := ask(u)
 		if r.status != 200 || !strings.Contains(strings.ToLower(r.header.Get("Content-Type")), "html") {
 			return nil
 		}
@@ -66,7 +78,7 @@ func brokenLinks(s *site) []Finding {
 			add(l, pathOf(s.page.Links[i]))
 		}
 	}
-	if sm := s.get(s.base+"/sitemap.xml", true); sm.status == 200 {
+	if sm := ask(s.base + "/sitemap.xml"); sm.status == 200 {
 		locs := ParseSitemap(sm.body)
 		for _, l := range locs[:min(sitemapMax, len(locs))] {
 			if !strings.HasSuffix(l, ".xml") {
@@ -77,18 +89,7 @@ func brokenLinks(s *site) []Finding {
 	if len(order) == 0 {
 		return nil
 	}
-	var enough atomic.Bool
-	return linkFindings(order, from, par.Map(order, 8, func(u string) int {
-		if enough.Load() {
-			return notAsked
-		}
-		status := s.get(u, true).status
-		if status == http.StatusTooManyRequests {
-			enough.Store(true)
-			return notAsked
-		}
-		return status
-	}))
+	return linkFindings(order, from, par.Map(order, 8, func(u string) int { return ask(u).status }))
 }
 
 // linkFindings: битые ссылки по ответам; from - где стоит ссылка.

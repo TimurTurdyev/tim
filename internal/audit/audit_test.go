@@ -3,9 +3,11 @@ package audit
 import (
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/TimurTurdyev/tim/internal/level"
@@ -220,5 +222,20 @@ func TestLinkFindings(t *testing.T) {
 	}
 	if got := linkFindings(order, from, []int{200, 200, 200, 200}); len(got) != 0 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// Первый же 429 кончает обход: ни sitemap, ни повтора тех же страниц.
+func TestLinksStop(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	defer srv.Close()
+	got := brokenLinks(&site{base: srv.URL, home: response{url: srv.URL + "/"}, page: Page{Links: []string{srv.URL + "/a"}}})
+	if hits.Load() != 1 || len(got) != 1 || got[0].Level != level.Info || !strings.Contains(got[0].Text, "0 из 1") {
+		t.Errorf("запросов %d: %+v", hits.Load(), got)
 	}
 }
