@@ -63,7 +63,7 @@ type Addr struct {
 	Shared   []string   `json:"shared,omitempty"` // чужие сайты, которые и сейчас на адресе
 	// SharedSeen: сколько имён видели на адресе за всё время - чужих и своих.
 	SharedSeen int `json:"shared_seen,omitempty"`
-	// Back: ведёт ли обратное имя на тот же адрес, для почтовых серверов; Lists - ответы чёрных списков.
+	// Back: ведет ли обратное имя на тот же адрес, для почтовых серверов; Lists - ответы черных списков.
 	Back  string         `json:"ptr_back,omitempty"`
 	Lists []dnsbl.Result `json:"lists,omitempty"`
 	// Services: что сканеры видели на адресе; nil - не спрашивали или данных нет. Scanned - спросили и ответ был.
@@ -121,7 +121,7 @@ type Report struct {
 	Related  []string  `json:"related,omitempty"`
 	Trackers []Tracker `json:"trackers,omitempty"`
 	Errors   []string  `json:"errors,omitempty"`
-	// Unanswered: о каких записях DNS не ответил; их отсутствие в отчёте ничего не значит.
+	// Unanswered: о каких записях DNS не ответил; их отсутствие в отчете ничего не значит.
 	Unanswered []string `json:"unanswered,omitempty"`
 	// DNSError: имен нет, потому что DNS не ответил; пусто - ответил, что адреса у домена нет.
 	DNSError string `json:"dns_error,omitempty"`

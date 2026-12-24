@@ -148,7 +148,7 @@ func domainFacts(rep *domaudit.Report, about domainAbout) report.Facts {
 		add("письма", "MTA-STS "+settingWord(z.MTASTS)+" · TLS-RPT "+settingWord(z.TLSRPT)+" · BIMI "+settingWord(z.BIMI), level.Skip)
 	}
 	if t := listsTile(rep); t.Level > level.Skip {
-		add("чёрные списки", strings.TrimSuffix(t.Value+", "+ui.Clip(t.Note, 60), ", "), t.Level)
+		add("черные списки", strings.TrimSuffix(t.Value+", "+ui.Clip(t.Note, 60), ", "), t.Level)
 	}
 	if len(rep.Unanswered) > 0 {
 		add("не узнали", strings.Join(rep.Unanswered, ", ")+": DNS не ответил", level.Warn)

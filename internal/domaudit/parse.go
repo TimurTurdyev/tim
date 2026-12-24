@@ -110,7 +110,7 @@ func ParseNeighbors(out string, self string) []string {
 	return list
 }
 
-// ParseHostSearch разбирает CSV "имя,адрес" построчно; seen - адреса имён по базе сервиса, rows - сколько строк пришло.
+// ParseHostSearch разбирает CSV "имя,адрес" построчно; seen - адреса имен по базе сервиса, rows - сколько строк пришло.
 func ParseHostSearch(out, domain string) (subs []string, seen map[string]string, rows int, err error) {
 	if strings.Contains(out, "API count exceeded") || strings.Contains(out, "error ") {
 		return nil, nil, 0, errors.New(ui.Plain(strings.TrimSpace(firstLine(out))))

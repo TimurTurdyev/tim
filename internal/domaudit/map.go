@@ -41,7 +41,7 @@ func Map(rep *Report) ([]byte, error) {
 	return []byte(out), nil
 }
 
-// Scheme: отчёт и своды к нему - всё, что нужно странице и схеме.
+// Scheme: отчет и своды к нему - все, что нужно странице и схеме.
 type Scheme struct {
 	*Report
 	Networks  []Network       `json:"networks"`
