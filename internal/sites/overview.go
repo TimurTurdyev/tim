@@ -11,6 +11,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/domaudit"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
+	"github.com/TimurTurdyev/tim/internal/netinfo"
 	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/ui"
 	"github.com/TimurTurdyev/tim/report"
@@ -240,13 +241,15 @@ func dnsTile(rep *domaudit.Report) Tile {
 }
 
 // nsNets: в скольких сетях стоят серверы имен. Провайдер упал вместе с сетью - упал и домен. sure - сеть известна у
-// каждого адреса, иначе их может быть и больше.
+// каждого адреса, иначе их может быть и больше. IPv4 и IPv6 одного сервера - одно место, поэтому IPv6 считается, только
+// если другого нет.
 func nsNets(rep *domaudit.Report) (nets int, sure bool) {
 	seen := map[string]bool{}
 	sure = !slices.ContainsFunc(rep.NS, func(s domaudit.Server) bool { return s.Unanswered })
+	four := slices.ContainsFunc(rep.Addrs, func(a domaudit.Addr) bool { return len(a.NS) > 0 && netinfo.IsIPv4(a.IP) })
 	for _, a := range rep.Addrs {
 		switch {
-		case len(a.NS) == 0:
+		case len(a.NS) == 0 || four && !netinfo.IsIPv4(a.IP):
 		case a.AS.Prefix == "":
 			sure = false
 		default:

@@ -86,6 +86,7 @@ func TestOverviewUnknown(t *testing.T) {
 		{"2 сервера", level.OK, []domaudit.Addr{ns("192.0.2.10", ""), ns("192.0.2.11", "")}},
 		{"2 сервера", level.OK, []domaudit.Addr{ns("192.0.2.10", "192.0.2.0/24"), ns("198.51.100.1", "")}},
 		{"2 сервера в 1 сети", level.Warn, []domaudit.Addr{ns("192.0.2.10", "192.0.2.0/24"), ns("192.0.2.11", "192.0.2.0/24")}},
+		{"2 сервера в 1 сети", level.Warn, []domaudit.Addr{ns("192.0.2.10", "192.0.2.0/24"), ns("192.0.2.11", "192.0.2.0/24"), ns("2001:db8::1", "2001:db8::/32")}},
 		{"2 сервера в 2 сетях", level.OK, []domaudit.Addr{ns("192.0.2.10", "192.0.2.0/24"), ns("198.51.100.1", "198.51.100.0/24")}},
 	} {
 		if got := dnsTile(&domaudit.Report{NS: two, Addrs: c.addrs}); got.Value != c.value || got.Level != c.level {
