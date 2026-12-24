@@ -93,9 +93,8 @@ const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Одно и то же могли заметить две проверки: о почте и портах разбор домена знает больше. @param {Once} o @param {Parts} p @param {ask.Host} host */
 function fixes(o, p, host) {
-  const deep = p.domain.result?.overview, ports = deep?.fixes?.some((f) => f.area === "порты");
-  const mail = o.host === o.domain && deep?.tiles?.some((t) => t.id === "mail" && t.level !== "skip");
-  const rest = [...o.done?.notes ?? [], ...p.guard.result?.overview?.fixes ?? []].filter((f) => !(mail && f.area === "почта" || ports && f.area === "порты"));
+  const deep = p.domain.result?.overview, owns = (deep?.owns ?? []).filter((area) => area !== "почта" || o.host === o.domain);
+  const rest = [...o.done?.notes ?? [], ...p.guard.result?.overview?.fixes ?? []].filter((f) => !owns.includes(f.area ?? ""));
   /** @type {Map<string, Finding>} */
   const seen = new Map();
   for (const f of [...deep?.fixes ?? [], ...rest]) {

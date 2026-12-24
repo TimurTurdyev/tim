@@ -28,7 +28,7 @@ def run(c, home):
         return {"tiles": [tile("domain", "warn", "до 10.01.2027", "осталось 16 дней"), tile("mail", "ok", "настроена верно", "mx1.post.invalid"), tile("dns", "ok", "2 сервера в 2 сетях", "CAA нет, DNSSEC нет"),
                           tile("ports", "bad", "открыто лишнее", "MySQL виден всем"), tile("lists", "ok", "чисто"), tile("tech", "info", "nginx"), tile("names", "info", f"{names} имен", "3 адреса, 3 сети")],
                 "fixes": [{"area": "порты", "level": "bad", "subject": "192.0.2.17", "text": "MySQL на 192.0.2.17 виден всем", "why": "базу подбирают", "fix": "закрыть порт 3306"}] + [{"area": "dns", "level": "warn", "text": f"мелочь {i}", "fix": "поправить"} for i in range(8)],
-                "servers": servers, "since": "2026-10-01T10:00:00Z", "notes": ["порты - по данным Shodan"],
+                "servers": servers, "owns": ["почта", "порты"], "since": "2026-10-01T10:00:00Z", "notes": ["порты - по данным Shodan"],
                 "events": [{"after": "2026-11-01T10:00:00Z", "at": "2026-11-20T10:00:00Z", "what": "адрес сайта", "was": ["192.0.2.99"], "now": ["192.0.2.17"]}],
                 "moved": [{"ip": "192.0.2.98", "names": ["old.client.invalid"], "owner": "Old Host", "country": "FI"}],
                 "scheme": {"domain": "client.invalid", "hosts": hosts, "addrs": addrs, "seen": seen, "mx": [{"name": "mx1.post.invalid", "pref": 10, "ips": ["198.51.100.5"]}], "ns": [{"name": "ns1.names.invalid", "ips": ["203.0.113.53"]}],
