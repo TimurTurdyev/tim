@@ -61,7 +61,7 @@ export interface ServerRow {
 }
 export interface OverviewEvent { after: string; at: string; what: string; was?: string[]; now?: string[] }
 export interface Overview {
-  tiles: Tile[] | null; fixes?: Finding[]; servers?: ServerRow[]; events?: OverviewEvent[]; since?: string; scheme?: object; notes?: string[]; owns?: string[];
+  tiles: Tile[] | null; fixes?: Finding[]; servers?: ServerRow[]; events?: OverviewEvent[]; since?: string; scheme?: object; notes?: string[]; owns?: string[]; marks?: { name: string; state: "ok" | "none" | "fail"; about: string }[];
   moved?: { ip: string; names: string[] | null; owner?: string; country?: string; ptr?: string }[];
 }
 export interface Command { name: string; hint: string; arg?: string }

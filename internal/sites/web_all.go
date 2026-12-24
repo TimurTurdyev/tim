@@ -122,6 +122,9 @@ func everyReport(all webEvery, rep *domaudit.Report) report.Report {
 	if len(all.Fixes) > 0 {
 		r.Blocks = append(r.Blocks, report.Heading("Что исправить"), report.Findings(all.Fixes))
 	}
+	if f := marksFacts(all.Marks); len(f) > 0 {
+		r.Blocks = append(r.Blocks, report.Heading("Защита домена и писем"), f)
+	}
 	if t := portsTable(rep); len(t.Rows) > 0 {
 		r.Blocks = append(r.Blocks, report.Heading("Серверы и порты"), t)
 	}

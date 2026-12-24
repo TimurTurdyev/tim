@@ -82,6 +82,7 @@ type MovedRow struct {
 type Overview struct {
 	Tiles   []Tile           `json:"tiles"`
 	Fixes   []report.Finding `json:"fixes,omitempty"`
+	Marks   []Mark           `json:"marks,omitempty"`
 	Servers []HostRow        `json:"servers,omitempty"`
 	Events  []Event          `json:"events,omitempty"`
 	Since   time.Time        `json:"since,omitzero"` // с какого дня идет история
@@ -131,6 +132,7 @@ func domainOverview(d domainData) *Overview {
 		return out
 	}
 	out.Tiles = []Tile{registrationTile(d.about), mailTile(rep, d.about.mail), dnsTile(rep), portsTile(rep), listsTile(rep), techTile(rep), namesTile(rep)}
+	out.Marks = marks(rep, d.about.mail)
 	if out.Tiles[1].Level != level.Skip {
 		out.Owns = append(out.Owns, oneoff.AreaMail)
 	}

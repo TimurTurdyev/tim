@@ -38,6 +38,9 @@ func shortData(o *Overview) tui.BoardData {
 	for i, f := range o.Fixes {
 		add("ЧТО ИСПРАВИТЬ \u00b7 "+strconv.Itoa(len(o.Fixes)), "fix "+strconv.Itoa(i), f.Area, level.Lamp(f.Level, f.Text), f.Fix)
 	}
+	for _, f := range marksFacts(o.Marks) {
+		add("ЗАЩИТА ДОМЕНА И ПИСЕМ", "mark "+f.Key, f.Key, f.Value, "")
+	}
 	if n := len(o.Events) + len(o.Moved); n > 0 {
 		group := "ИСТОРИЯ \u00b7 " + strconv.Itoa(n)
 		for i, e := range o.Events {

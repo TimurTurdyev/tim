@@ -109,6 +109,11 @@ function fixes(o, p, host) {
     unfold("fixes", list.length, fixesShown, host));
 }
 
+/** @param {NonNullable<NonNullable<Result["overview"]>["marks"]>} list */
+const marks = (list) => h("div", { key: "marks", class: "o-block" }, h("div", { class: "o-cap" }, h("h2", null, "Защита домена и писем"), h("span", { class: "small dim" }, `есть ${list.filter((m) => m.state === "ok").length} из ${list.length}`)),
+  h("div", { class: "ov-marks" }, list.map((m) => h("div", { key: m.name, class: `ov-mark ${m.state}`, "data-mark": m.name }, h("i", { class: `dot ${m.state === "ok" ? "ok" : "skip"}` }),
+    h("div", null, h("b", null, m.name), h("span", { class: "dim" }, m.state === "ok" ? " есть" : m.state === "none" ? " нет" : " не узнали"), h("div", { class: "small dim" }, m.about))))));
+
 /** Нарисованная схема: перерисовывается, когда пришли другие данные или сменилась ширина. @type {{ box: HTMLElement | null, data: object | null, room: number, view: ReturnType<typeof scheme> | null }} */
 const drawn = { box: null, data: null, room: 0, view: null };
 const eye = new ResizeObserver(paint);
@@ -197,6 +202,6 @@ export function draw(o, v, host, pick, small) {
     progress(o, p, host), board(o, p, pick), times(o, p), fixes(o, p, host),
     deep?.scheme ? map(deep.scheme) : l && small(),
     deep?.servers?.length ? servers(deep.servers, deep.notes ?? [], host) : null,
-    l?.records?.length ? records(l, pick) : null, deep && past(deep, host), !o.busy && further(o, pick),
+    deep?.marks?.length ? marks(deep.marks) : null, l?.records?.length ? records(l, pick) : null, deep && past(deep, host), !o.busy && further(o, pick),
   ];
 }
