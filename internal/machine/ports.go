@@ -2,6 +2,7 @@ package machine
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,8 +39,8 @@ type PortRow struct {
 }
 
 type portsOptions struct {
-	all, old, kill, force, json bool
-	older                       time.Duration
+	all, old, kill, force, foreign, json bool
+	older                                time.Duration
 }
 
 // portJSON: строка порта для --json - то, что видно в таблице и карточке, без внутренних полей.
@@ -49,6 +50,7 @@ type portJSON struct {
 	Folder    string             `json:"folder,omitempty"`
 	Dir       string             `json:"dir,omitempty"`
 	Agent     *procs.Agent       `json:"agent,omitempty"`
+	Mine      *bool              `json:"mine,omitempty"` // есть, когда tim позвал агент: процесс поднял он сам
 	Forgotten bool               `json:"forgotten"`
 	PID       int                `json:"pid,omitempty"`
 	Uptime    int64              `json:"uptime_seconds,omitempty"`
@@ -241,8 +243,7 @@ func printForgotten(cfg *config.Config, o portsOptions) error {
 		r.Blocks = []report.Block{report.Note("забытых процессов нет: ни сессий агентов, которые закрылись, ни запущенного старше " + ui.Short(o.older))}
 	case o.kill:
 		view.Print(r)
-		killRows(rows, o.force)
-		return nil
+		return killRows(rows, o)
 	default:
 		r.Blocks = append(r.Blocks, report.Next{{Text: "остановить", Command: "tim ports --old --kill"}})
 	}
@@ -267,25 +268,34 @@ func portOwner(cfg *config.Config, args []string, o portsOptions) error {
 		return view.Show(report.Report{Data: portsData(nil), Blocks: []report.Block{report.Note("порт " + port + " свободен")}}, o.json)
 	case kill:
 		view.Print(tableReport(found))
-		killRows(found, o.force)
-		return nil
+		return killRows(found, o)
 	}
 	return view.Show(cardsReport(found), o.json)
 }
 
 // killRows: процессу - сигнал; порту контейнера - docker stop, иначе лёг бы весь движок Docker.
 // Если сервер тут же поднялся заново, его перезапускает родитель (php artisan serve следит за своим
-// php -S) - тогда останавливается и родитель.
-func killRows(rows []PortRow, force bool) {
+// php -S) - тогда останавливается и родитель. Чужое агенту не отдается: см. spare.
+func killRows(rows []PortRow, o portsOptions) error {
 	sig := "-TERM"
-	if force {
+	if o.force {
 		sig = "-KILL"
 	}
+	var refused error
 	for _, r := range rows {
 		pids := holders(r.Listener)
 		if r.Container == nil && len(pids) == 0 {
 			ui.Println(ui.Bad("порт " + r.Port + " держит процесс чужого пользователя: sudo lsof -nP -iTCP:" + r.Port + " -sTCP:LISTEN"))
 			continue
+		}
+		if r.Container == nil {
+			var left *spared
+			if pids, left = spare(pids, o.foreign); left != nil {
+				refused = errors.Join(refused, left.err("порт "+r.Port))
+			}
+			if len(pids) == 0 {
+				continue
+			}
 		}
 		if !runner.Confirm(fmt.Sprintf("остановить %s (%s)?", ui.Dash(r.Kind), pidsText(pids))) {
 			continue
@@ -309,10 +319,15 @@ func killRows(rows []PortRow, force bool) {
 			ui.Println(ui.Warn("порт " + r.Port + " поднят заново: " + shortCommand(again) + " (pid " + again.PID + ") - служба, её перезапускает " + cmp.Or(shortCommand(parent), "система") + "; остановите саму службу"))
 			continue
 		}
+		if _, left := spare([]string{again.PPID}, o.foreign); left != nil {
+			refused = errors.Join(refused, left.err("порт "+r.Port+" поднят заново"))
+			continue
+		}
 		ui.Println(ui.Warn("порт " + r.Port + " поднят заново: " + shortCommand(parent) + " (pid " + again.PPID + ") перезапускает сервер, останавливаю и его"))
 		_ = runner.Run("kill", sig, again.PPID)
 		_ = runner.Run("kill", append([]string{sig}, fresh...)...)
 	}
+	return refused
 }
 
 // holders: кому слать сигнал ради порта - всем, кто держит сокет, кроме init и самого tim.
@@ -349,10 +364,17 @@ func respawned(port string, old []string, wait time.Duration) ([]string, procs.P
 // portsData: строки портов для скриптов и агентов - форма --json.
 func portsData(rows []PortRow) []portJSON {
 	out := make([]portJSON, 0, len(rows))
+	var mine map[string]bool
+	if view.AsJSON {
+		mine = mineOf(rows)
+	}
 	for _, r := range rows {
 		j := portJSON{Kind: r.Kind, Folder: r.Folder, Dir: r.Dir, Agent: r.Agent, Forgotten: r.Forgotten(ForgottenAfter),
 			Uptime: int64(r.Uptime.Seconds()), Memory: r.RSS, Command: cmp.Or(r.Args, r.Proc.Command), Cwd: r.Cwd, Container: r.Container}
 		j.PID, _ = strconv.Atoi(r.Listener.PID)
+		if own, ok := mine[r.Listener.PID]; ok {
+			j.Mine = &own
+		}
 		for _, p := range r.Ports {
 			j.Ports = append(j.Ports, portNum(p))
 		}

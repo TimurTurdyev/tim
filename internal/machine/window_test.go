@@ -33,3 +33,22 @@ func TestStrangersOnPort(t *testing.T) {
 		}
 	}
 }
+
+func TestSift(t *testing.T) {
+	claims := map[string]procs.Claim{"mine": procs.Mine, "their": procs.Theirs, "old": procs.Closed, "who": procs.Unknown, "self": procs.Self}
+	for _, c := range []struct {
+		pids    []string
+		foreign bool
+		stop    []string
+	}{
+		{[]string{"mine", "their", "who"}, false, []string{"mine"}},
+		{[]string{"their", "who", "old"}, false, []string{"who", "old"}},
+		{[]string{"their"}, false, nil},
+		{[]string{"mine", "their", "self"}, true, []string{"mine", "their"}},
+	} {
+		stop, left := sift(c.pids, claims, c.foreign)
+		if !slices.Equal(stop, c.stop) || len(stop)+len(left) != len(c.pids) {
+			t.Errorf("%v, foreign %v: остановить %v, оставить %v", c.pids, c.foreign, stop, left)
+		}
+	}
+}

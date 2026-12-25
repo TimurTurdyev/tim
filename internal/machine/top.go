@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -23,7 +24,7 @@ type topOptions struct {
 	cpu, json bool
 }
 
-type killOptions struct{ force bool }
+type killOptions struct{ force, foreign bool }
 
 func printTop(cfg *config.Config, o topOptions) error {
 	full, err := procs.All()
@@ -107,8 +108,16 @@ func kill(query string, o killOptions) error {
 	if err != nil {
 		return err
 	}
+	target, left := keepOwn(target, o.foreign)
+	if left != nil && !left.some {
+		return left.err(target.Name)
+	}
 	printApp(target, 5)
-	return killApp(target, o)
+	err = killApp(target, o)
+	if left != nil {
+		err = errors.Join(err, left.err(target.Name))
+	}
+	return err
 }
 
 func killTarget(list []procs.Full, query string) (procs.App, error) {

@@ -10,6 +10,9 @@ import (
 	"github.com/TimurTurdyev/tim/internal/view"
 )
 
+// foreignHelp: запрет касается только агентов, человека tim слушается всегда.
+const foreignHelp = "для агентов: остановить и то, что подняла другая работающая сессия"
+
 // Commands: команды раздела.
 func Commands(env *app.Env) []*cobra.Command {
 	return []*cobra.Command{
@@ -100,6 +103,7 @@ func killCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error { return kill(args[0], o) },
 	}
 	c.Flags().BoolVar(&o.force, "force", false, "сразу принудительно (SIGKILL)")
+	c.Flags().BoolVar(&o.foreign, "foreign", false, foreignHelp)
 	return c
 }
 
@@ -127,6 +131,7 @@ func portsCommand(env *app.Env) *cobra.Command {
 	_ = c.Flags().MarkHidden("hours")
 	c.Flags().BoolVar(&o.kill, "kill", false, "с --old: предложить остановить каждый")
 	c.Flags().BoolVar(&o.force, "force", false, "SIGKILL вместо SIGTERM")
+	c.Flags().BoolVar(&o.foreign, "foreign", false, foreignHelp)
 	return app.WithJSON(c)
 }
 
@@ -144,6 +149,7 @@ func portCommand(env *app.Env) *cobra.Command {
 		},
 	}
 	c.Flags().BoolVar(&o.force, "force", false, "SIGKILL вместо SIGTERM")
+	c.Flags().BoolVar(&o.foreign, "foreign", false, foreignHelp)
 	c.AddCommand(app.WithJSON(&cobra.Command{
 		Use:   "check <host:port...>",
 		Short: "Открыт ли TCP-порт и за сколько",

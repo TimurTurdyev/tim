@@ -19,9 +19,9 @@ import (
 
 // Агент оставляет метки в окружении процесса, который запустил: AI_AGENT - кто он и какой версии, номер
 // сессии и pid самого агента - открыта ли ещё сессия. По журналу сессии видно, как она называется и когда
-// последний раз что-то делала.
+// последний раз что-то делала. Codex метит только сессией: работает она или нет, видно лишь по журналу.
 
-var envRe = regexp.MustCompile(`\b(AI_AGENT|CLAUDECODE|CLAUDE_CODE_SESSION_ID|CLAUDE_PID|CLAUDE_CONFIG_DIR)=(\S+)`)
+var envRe = regexp.MustCompile(`(?:^|\s)(AI_AGENT|CLAUDECODE|CLAUDE_CODE_SESSION_ID|CLAUDE_PID|CLAUDE_CONFIG_DIR|CODEX_SESSION_ID|CODEX_THREAD_ID|CODEX_HOME)=(\S+)`)
 
 var (
 	commandRe = regexp.MustCompile(`<command-name>/?([^<\s]+)\s*</command-name>`)
@@ -46,21 +46,46 @@ func Agents(pids []string) map[string]Agent {
 	envs := par.Map(pids, 8, environ)
 	out := map[string]Agent{}
 	for i, env := range envs {
-		m := map[string]string{}
-		for _, kv := range envRe.FindAllStringSubmatch(env, -1) {
-			m[kv[1]] = kv[2]
+		if a, ok := agentOf(marksIn(env)); ok {
+			out[pids[i]] = a
 		}
-		if m["AI_AGENT"] == "" && m["CLAUDECODE"] != "1" {
-			continue
-		}
-		name, _, _ := strings.Cut(m["AI_AGENT"], "_")
-		// Без pid агента не понять, закрыта ли сессия: такой процесс забыт только по времени работы.
-		pid := m["CLAUDE_PID"]
-		a := Agent{Name: cmp.Or(name, "агент"), Session: m["CLAUDE_CODE_SESSION_ID"], Alive: pid == "" || alive(pid)}
-		a.Title, a.Active = session(m["CLAUDE_CONFIG_DIR"], a.Session)
-		out[pids[i]] = a
 	}
 	return out
+}
+
+func marksIn(env string) map[string]string {
+	m := map[string]string{}
+	for _, kv := range envRe.FindAllStringSubmatch(env, -1) {
+		m[kv[1]] = kv[2]
+	}
+	return m
+}
+
+func agentOf(m map[string]string) (Agent, bool) {
+	// Когда один агент позвал другого, метки есть от обоих. Обычно вложенный - codex.
+	if id := codexSession(m); id != "" {
+		a := Agent{Name: "codex", Session: id, Alive: true}
+		a.Title, a.Active = lookSession(filepath.Join(cmp.Or(m["CODEX_HOME"], filepath.Join(paths.Home(), ".codex")), "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
+		return a, true
+	}
+	if !marked(m) {
+		return Agent{}, false
+	}
+	name, _, _ := strings.Cut(m["AI_AGENT"], "_")
+	// Без pid агента не понять, закрыта ли сессия: такой процесс забыт только по времени работы.
+	pid := m["CLAUDE_PID"]
+	a := Agent{Name: cmp.Or(name, "агент"), Session: m["CLAUDE_CODE_SESSION_ID"], Alive: pid == "" || alive(pid)}
+	a.Title, a.Active = session(m["CLAUDE_CONFIG_DIR"], a.Session)
+	return a, true
+}
+
+func marked(m map[string]string) bool {
+	return m["AI_AGENT"] != "" || m["CLAUDECODE"] == "1" || codexSession(m) != ""
+}
+
+// codexSession: у помощников codex свой поток, а сессия общая с тем, кто их позвал.
+func codexSession(m map[string]string) string {
+	return cmp.Or(m["CODEX_SESSION_ID"], m["CODEX_THREAD_ID"])
 }
 
 // environ: окружение своего процесса. На macOS его отдаёт ps -E после команды, на Linux - /proc.
@@ -91,6 +116,10 @@ func session(configDir, id string) (string, time.Time) {
 	if configDir == "" {
 		pattern = filepath.Join(paths.Home(), ".*", "projects", "*", id+".jsonl")
 	}
+	return lookSession(pattern)
+}
+
+func lookSession(pattern string) (string, time.Time) {
 	files, _ := filepath.Glob(pattern)
 	if len(files) == 0 {
 		return "", time.Time{}
@@ -118,12 +147,22 @@ func firstPrompt(file string) string {
 			Message struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
+			Payload struct { // у Codex сообщение лежит здесь
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"payload"`
 		}
-		// isMeta - вставки самого агента: текст скилла, пометки о локальных командах.
-		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Type != "user" || rec.IsMeta {
+		if json.Unmarshal(sc.Bytes(), &rec) != nil {
 			continue
 		}
-		if text := promptText(rec.Message.Content); text != "" {
+		said := rec.Message.Content
+		switch {
+		case rec.Type == "response_item" && rec.Payload.Role == "user":
+			said = rec.Payload.Content
+		case rec.Type != "user" || rec.IsMeta: // isMeta - вставки самого агента: текст скилла, пометки о локальных командах
+			continue
+		}
+		if text := promptText(said); text != "" {
 			return text
 		}
 	}
@@ -143,7 +182,7 @@ func promptText(raw json.RawMessage) string {
 			return ""
 		}
 		for _, p := range parts {
-			if p.Type != "text" {
+			if p.Type != "text" && p.Type != "input_text" || strings.HasPrefix(p.Text, "# AGENTS.md") {
 				continue
 			}
 			if s == "" {
