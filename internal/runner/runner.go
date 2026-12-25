@@ -37,7 +37,7 @@ var ConfirmFunc func(question string, def bool) (yes, asked bool)
 // captures: общий срок этих команд.
 var captures, StopCaptures = context.WithCancel(context.Background())
 
-// parseEnv: окружение утилит, чей вывод разбирается: числа с точкой, даты и сообщения по-английски.
+// parseEnv: окружение утилит, чей вывод разбирается: без цвета, числа с точкой, даты и сообщения по-английски.
 // Кодировка остаётся пользовательской, иначе ps и lsof экранируют кириллицу в именах.
 var parseEnv = sync.OnceValue(func() []string {
 	env := make([]string, 0, len(os.Environ())+4)
@@ -47,7 +47,7 @@ var parseEnv = sync.OnceValue(func() []string {
 		switch k {
 		case "LC_ALL":
 			ctype = v
-		case "LC_NUMERIC", "LC_TIME", "LC_MESSAGES":
+		case "LC_NUMERIC", "LC_TIME", "LC_MESSAGES", "FORCE_COLOR", "CLICOLOR_FORCE":
 		default:
 			env = append(env, e)
 		}

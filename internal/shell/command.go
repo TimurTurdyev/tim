@@ -91,7 +91,7 @@ func selfUpdateCommand(env *app.Env) *cobra.Command {
 	var check bool
 	c := &cobra.Command{
 		Use:   "self-update [--check]",
-		Short: "Обновить tim до последнего релиза на GitHub",
+		Short: "Обновить tim и окно до последнего релиза на GitHub",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, args []string) error { return selfUpdate(env.Version, check) },
 	}

@@ -1,4 +1,4 @@
-// Package release: последний релиз tim на GitHub, выбор архива, проверка суммы, распаковка.
+// Package release: последний релиз tim на GitHub, выбор архива, суммы, распаковка.
 package release
 
 import (
@@ -7,18 +7,38 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+)
+
+const (
+	windowPrefix = "tim_window_"
+	// unpackLimit: больше этого в архиве быть не может, дальше - не наш файл.
+	unpackLimit = 400 << 20
 )
 
 type Asset struct {
 	Name string `json:"name"`
 	URL  string `json:"browser_download_url"`
+	Size int64  `json:"size"`
 }
 
 type Release struct {
 	Tag    string  `json:"tag_name"`
+	Page   string  `json:"html_url"`
 	Assets []Asset `json:"assets"`
+}
+
+// WindowAsset: архив окна для Mac. Слова darwin в его имени нет: иначе прежние tim взяли бы его вместо своего.
+func WindowAsset(assets []Asset) (Asset, bool) {
+	for _, a := range assets {
+		if strings.HasPrefix(a.Name, windowPrefix) && strings.HasSuffix(a.Name, "_mac.tar.gz") {
+			return a, true
+		}
+	}
+	return Asset{}, false
 }
 
 // PickAsset: архив под систему; universal-сборка для darwin подходит любой архитектуре.
@@ -27,7 +47,7 @@ func PickAsset(assets []Asset, goos, goarch string) (Asset, bool) {
 	found := false
 	for _, a := range assets {
 		n := strings.ToLower(a.Name)
-		if !strings.HasSuffix(n, ".tar.gz") || !strings.Contains(n, goos) {
+		if !strings.HasSuffix(n, ".tar.gz") || !strings.Contains(n, goos) || strings.HasPrefix(n, windowPrefix) {
 			continue
 		}
 		if strings.Contains(n, "_"+goarch+".") || strings.Contains(n, "_"+goarch+"_") {
@@ -53,7 +73,7 @@ func ParseChecksums(r io.Reader) map[string]string {
 	return m
 }
 
-// Newer: тег latest новее current; dev и пустая версия считаются старее любой.
+// Newer: тег latest новее current; dev, пустая версия и сборка по коммиту считаются старее любой.
 func Newer(latest, current string) bool {
 	l, c := nums(latest), nums(current)
 	if len(c) == 0 {
@@ -77,6 +97,9 @@ func Newer(latest, current string) bool {
 func nums(v string) []int {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
 	v, _, _ = strings.Cut(v, "-")
+	if !strings.Contains(v, ".") {
+		return nil // коммит вида 1234567 - не номер версии
+	}
 	var out []int
 	for _, p := range strings.Split(v, ".") {
 		n, err := strconv.Atoi(p)
@@ -88,24 +111,55 @@ func nums(v string) []int {
 	return out
 }
 
-// ExtractTar достаёт файл name из tar.gz.
-func ExtractTar(r io.Reader, name string) ([]byte, error) {
+// Extract раскладывает tar.gz в папку dir. Пишет только обычные файлы и папки и только внутри dir.
+func Extract(r io.Reader, dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = gz.Close() }()
-	tr := tar.NewReader(gz)
+	tr, left := tar.NewReader(gz), int64(unpackLimit)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil, errors.New("в архиве нет " + name)
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if h.Typeflag == tar.TypeReg && (h.Name == name || strings.HasSuffix(h.Name, "/"+name)) {
-			return io.ReadAll(io.LimitReader(tr, 200<<20))
+		if left -= h.Size; left < 0 {
+			return errors.New("в архиве слишком много данных")
+		}
+		name := filepath.Clean(filepath.FromSlash(h.Name))
+		switch {
+		case !filepath.IsLocal(name):
+			return errors.New("в архиве путь наружу: " + h.Name)
+		case h.Typeflag == tar.TypeDir:
+			err = root.MkdirAll(name, 0o755)
+		case h.Typeflag == tar.TypeReg:
+			err = extractFile(root, name, tr, 0o644|os.FileMode(h.Mode)&0o111)
+		default:
+			return errors.New("в архиве не файл и не папка: " + h.Name)
+		}
+		if err != nil {
+			return err
 		}
 	}
+}
+
+func extractFile(root *os.Root, name string, r io.Reader, mode os.FileMode) error {
+	if err := root.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
+	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, r)
+	return errors.Join(err, f.Close())
 }

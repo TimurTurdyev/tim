@@ -2,71 +2,42 @@ package release
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
-	"time"
 
-	"github.com/TimurTurdyev/tim/internal/ui"
+	"github.com/TimurTurdyev/tim/internal/fetch"
 )
 
-const latestAPI = "https://api.github.com/repos/TimurTurdyev/tim/releases/latest"
+const sumsFile = "checksums.txt"
 
-var client = &http.Client{Timeout: 60 * time.Second}
+// LatestURL: где спрашивать последний релиз; проверки подставляют свой адрес.
+var LatestURL = "https://api.github.com/repos/TimurTurdyev/tim/releases/latest"
 
 // Latest: последний релиз на GitHub.
-func Latest() (Release, error) {
+func Latest(ctx context.Context) (Release, error) {
 	var rel Release
-	data, err := get(latestAPI, 1<<20)
+	data, _, err := fetch.Bytes(ctx, LatestURL, 1<<20, http.Header{"Accept": {"application/vnd.github+json"}})
 	if err != nil {
 		return rel, err
 	}
-	return rel, json.Unmarshal(data, &rel)
+	if err := json.Unmarshal(data, &rel); err != nil {
+		return rel, err
+	}
+	if rel.Tag == "" {
+		return rel, errors.New("в ответе GitHub нет версии")
+	}
+	return rel, nil
 }
 
-// Checksum: сумма архива из checksums.txt релиза; пусто - суммы нет, и ставить такое нельзя.
-func Checksum(rel Release, asset string) (string, error) {
+// Sums: суммы архивов релиза из checksums.txt; ставить архив, которого в них нет, нельзя.
+func Sums(ctx context.Context, rel Release) (map[string]string, error) {
 	for _, a := range rel.Assets {
-		if a.Name != "checksums.txt" {
-			continue
+		if a.Name == sumsFile {
+			body, _, err := fetch.Bytes(ctx, a.URL, 1<<20, nil)
+			return ParseChecksums(bytes.NewReader(body)), err
 		}
-		body, err := get(a.URL, 1<<20)
-		if err != nil {
-			return "", err
-		}
-		return ParseChecksums(bytes.NewReader(body))[asset], nil
 	}
-	return "", nil
-}
-
-// Binary скачивает архив, сверяет его с суммой и достаёт из него tim.
-func Binary(asset Asset, sum string) ([]byte, error) {
-	archive, err := get(asset.URL, 200<<20)
-	if err != nil {
-		return nil, err
-	}
-	got := sha256.Sum256(archive)
-	if hex.EncodeToString(got[:]) != sum {
-		return nil, ui.Errorf("сумма %s не совпала с checksums.txt, обновление отменено", asset.Name)
-	}
-	return ExtractTar(bytes.NewReader(archive), "tim")
-}
-
-func get(url string, limit int64) ([]byte, error) {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, ui.Errorf("%s: %s", url, resp.Status)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, limit))
+	return nil, errors.New("в релизе нет " + sumsFile)
 }
