@@ -12,6 +12,7 @@ import check_results
 import check_servers
 import check_sites
 import check_tools
+import check_update
 import check_web
 import base64, contextlib, datetime, json, os, pathlib, socket, subprocess, sys, tempfile, time, urllib.request
 
@@ -530,6 +531,10 @@ def scenario(home, probe, twin, mark):
         wait("!!$('nav')")
         js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
         return check_overview.run(sys.modules[__name__], home)
+    if "--update" in sys.argv:
+        wait("!!$('nav')")
+        js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
+        return check_update.run(sys.modules[__name__], home)
     if "--requests" in sys.argv:
         wait("!!$('nav')")
         js("(document.head.insertAdjacentHTML('beforeend', '<style>* { animation: none !important; transition: none !important }</style>'), 1)")
@@ -687,7 +692,8 @@ def main():
                     break
                 except OSError:
                     pass
-            scenario(home, probe, twin, mark)
+            if scenario(home, probe, twin, mark) is True:  # окно уже вышло само
+                return finish()
             hang = home / ".config/tim/commands/tim-hang"
             os.utime(hang)
             running = lambda: subprocess.run(["pgrep", "-f", str(hang)], capture_output=True).returncode == 0
@@ -708,6 +714,10 @@ def main():
                         p.wait(10)
                     except subprocess.TimeoutExpired:
                         p.kill()
+    finish()
+
+
+def finish():
     print(f"\nне прошло: {', '.join(failed)}" if failed else "\nвсе прошло")
     sys.exit(bool(failed))
 

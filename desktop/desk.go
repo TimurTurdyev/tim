@@ -64,6 +64,8 @@ type view struct {
 	Runs         []*run         `json:"runs"`
 	Disk         diskView       `json:"disk"`
 	Commands     []reader       `json:"commands"`
+	Update       updateView     `json:"update"`
+	Theme        string         `json:"theme,omitempty"`
 
 	domainNews []report.Finding
 	started    int64
@@ -110,6 +112,7 @@ type desk struct {
 	album     *album
 	quick     *application.WebviewWindow // только на Mac
 	key       *quickKey
+	updates   *updates
 	active    atomic.Bool // tim - активная программа
 	leaving   atomic.Bool // человек подтвердил выход с незаконченным
 }
@@ -225,6 +228,7 @@ func (a *desk) start() {
 	go a.loadDaily()
 	go a.showPulse()
 	go a.showOnce()
+	go a.watchUpdates()
 	go func() {
 		for {
 			a.loadMac()
@@ -392,6 +396,19 @@ func (a *desk) do(what string, args []string) {
 		}
 	case "mods":
 		a.failed(a.app.Env.OpenFileManager(ensureModsDir(), false))
+	case "update-look":
+		a.lookUpdate(true)
+	case "update":
+		a.runUpdate()
+	case "update-page":
+		a.failed(a.app.Browser.OpenURL(releasesPage))
+	case "update-restart":
+		a.updates.reopenAt.Store(now())
+		if a.mayQuit() {
+			a.app.Quit()
+		}
+	case "theme":
+		a.setTheme(arg)
 	case "zoom":
 		a.win.ToggleMaximise()
 	case "fit":

@@ -30,7 +30,7 @@ const inMenu = location.search === "?menu";
 let data = { mac: false, ports: null, portsAt: 0, portsError: "", servers: null, serversKnown: false, pulseGate: { era: 0, turn: 0 }, onceGate: { era: 0, turn: 0 }, recent: null, stars: null, logins: null, loginsKnown: false, loginsError: "", mods: null,
   sites: null, sitesKnown: false, sitesError: "", sitesLog: 0, troubles: null, summary: { mood: "asleep", text: "Собираю данные", note: "", slash: "", blink: "" }, runs: null, commands: null,
   disk: { known: false, at: 0, took: 0, size: 0, free: 0, system: 0, groups: null, places: null, notes: null, without: null, busy: false, started: 0, step: { where: "", done: 0, total: 0 } },
-  machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 } };
+  machine: { at: 0, disk: 0, diskFree: 0, memFree: 0 }, update: { version: "", own: false, share: 0 } };
 const sections = [{ id: "now", title: "Сейчас", icon: "pulse" }, { id: "ports", title: "Порты", icon: "plug" },
   { id: "sites", title: "Веб", icon: "globe" }, { id: "servers", title: "Серверы", icon: "server" }, { id: "disk", title: "Диск", icon: "disk" }, { id: "tools", title: "Инструменты", icon: "tools" }, { id: "requests", title: "Запросы", icon: "send" }];
 /** Места внутри раздела: в меню слева их нет, выделен сам раздел. */
@@ -640,6 +640,7 @@ async function pull() {
   if (turn < shown) return;
   shown = turn;
   data = fresh;
+  root.style.colorScheme = data.theme ?? "";
   root.classList.toggle("mac", data.mac && !inMenu);
   redraw();
 }

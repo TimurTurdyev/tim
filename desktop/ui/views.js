@@ -1,7 +1,7 @@
 // Разделы окна: данные на входе, разметка на выходе. Состояния здесь нет.
 import { ago, bytes, count, esc, icon, span } from "./html.js";
 
-/** @import { Block, Cell, Column, Disk, Finding, Login, Mod, Place, Port, Result, Run, Server, Site, Trouble, View } from "./types.js" */
+/** @import { Block, Cell, Column, Disk, Finding, Login, Mod, Place, Port, Result, Run, Server, Site, Trouble, Update, View } from "./types.js" */
 /** @import { Ghost, Note } from "./told.js" */
 
 export const portGroups = ["Забытые", "Проекты и программы", "Контейнеры", "Службы системы"];
@@ -67,7 +67,23 @@ export function nav(v, at, key) {
     link("servers", "Серверы", "server", badge(troubled(v).length, "bad")) + link("disk", "Диск", "disk", v.disk.busy ? '<i class="dot info pulse"></i>' : "") + link("tools", "Инструменты", "tools", "") + link("requests", "Запросы", "send", "") +
     ((v.runs ?? []).length ? `<p>Разборы</p>${(v.runs ?? []).slice(0, 5).map((r) => link(`run:${r.line}`, r.line.replace(/ --(fast|gentle)/, ""), lineIcon(r.line), r.busy ? '<i class="dot info pulse"></i>' : r.error ? '<i class="dot warn"></i>' : "")).join("")}` : "") +
     `<p>Моды</p>${(v.mods ?? []).map((m) => link(`mod:${m.name}`, m.title, m.icon, lamp(m))).join("")}` +
-    `<a role="button" tabindex="0" class="end" data-act="mods" data-args="[]">${icon("folder")}<span>Папка модов</span></a>`;
+    `<a role="button" tabindex="0" class="end" data-act="mods" data-args="[]">${icon("folder")}<span>Папка модов</span></a>` + themes(v.theme ?? "") + version(v.update);
+}
+
+/** @param {string} now */
+const themes = (now) => `<div class="theme" role="group" aria-label="Тема">${[["", "auto", "Как в системе"], ["light", "sun", "Светлая тема"], ["dark", "moon", "Темная тема"]].map(([id = "", ic = "", title = ""]) =>
+  `<a role="button" tabindex="0" data-act="theme" data-args="${esc(JSON.stringify([id]))}" aria-pressed="${id === now}" aria-label="${title}" title="${title}">${icon(ic)}</a>`).join("")}</div>`;
+
+/** Версия внизу меню: по ней проверяют, нет ли новой, а вышедшую ставят. @param {Update} u */
+function version(u) {
+  /** @param {string} what @param {string} text @param {string} title */
+  const link = (what, text, title, cls = "ver") => `<a role="button" tabindex="0" class="${cls}" data-act="${what}" data-args="[]" title="${esc(title)}">${icon("refresh")}<span class="cut">${esc(text)}</span></a>`;
+  if (!u.version) return "";
+  if (u.state === "load") return `<a class="ver wait" role="status">${icon("refresh")}<span class="cut">${u.share < 100 ? `Скачиваю ${u.share}%` : "Проверяю и ставлю..."}</span></a>`;
+  if (u.state === "done") return link("update-restart", "Перезапустить tim", `Версия ${u.latest} стоит, откроется после перезапуска`, "ver new");
+  if (u.latest && u.own) return link("update", `Обновить до ${u.latest}`, `Сейчас ${u.version}. Обновятся окно и tim в терминале`, "ver new");
+  if (u.latest) return link("update-page", `Вышла ${u.latest}`, `Сейчас ${u.version}. Открыть страницу релиза`, "ver new");
+  return link("update-look", u.state === "look" ? "Проверяю..." : `tim, ${u.version}`, "Проверить, нет ли новой версии");
 }
 
 /** @param {{ group: number }[]} list */

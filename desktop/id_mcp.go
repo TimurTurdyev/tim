@@ -14,6 +14,7 @@ import (
 	"github.com/TimurTurdyev/tim/cmd"
 	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/paths"
+	"github.com/TimurTurdyev/tim/internal/release"
 	"github.com/TimurTurdyev/tim/internal/servers"
 	"github.com/TimurTurdyev/tim/internal/webnet"
 	"github.com/TimurTurdyev/tim/internal/webnet/fakenet"
@@ -93,6 +94,34 @@ func (a *desk) newQuickKey() *quickKey {
 			return nil
 		},
 		bind: func(letter string) error { return note("+", letter) }, free: func(letter string) error { return note("-", letter) }}
+}
+
+// newUpdates: релиз - файл release.json, без него его нет. Загрузка стоит, пока лежит release-hold, и не удается
+// с текстом из release-fail; перезапуск только отмечается.
+func (a *desk) newUpdates() *updates {
+	path := func(name string) string { return paths.Home() + "/" + name }
+	return &updates{version: "v1.0.0", bundle: path("Applications/tim.app"),
+		latest: func(context.Context) (rel release.Release, err error) {
+			data, err := os.ReadFile(path("release.json"))
+			if err != nil {
+				return rel, errors.New("сервер ответил 404 Not Found")
+			}
+			return rel, json.Unmarshal(data, &rel)
+		},
+		install: func(_ context.Context, rel release.Release, progress func(done, total int64)) (string, error) {
+			progress(45, 100)
+			for {
+				if _, err := os.Stat(path("release-hold")); err != nil {
+					break
+				}
+				time.Sleep(30 * time.Millisecond)
+			}
+			if text, err := os.ReadFile(path("release-fail")); err == nil {
+				return "", errors.New(string(text))
+			}
+			return "", os.WriteFile(path("installed"), []byte(rel.Tag), 0o600)
+		},
+		reopen: func(bundle string) error { return os.WriteFile(path("reopened"), []byte(bundle), 0o600) }}
 }
 
 // Ответ команды лежит в answers/<команда>.json: сам Result и, если надо, fail - ошибка запуска. Пока рядом файл

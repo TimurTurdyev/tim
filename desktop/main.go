@@ -72,6 +72,9 @@ func main() {
 	a.album.api(mux)
 	a.key = a.newQuickKey()
 	a.key.api(mux)
+	a.updates = a.newUpdates()
+	a.view.Update = a.updates.first()
+	a.view.Theme = loadTheme()
 
 	a.app = application.New(application.Options{
 		Name:        "tim",
@@ -85,11 +88,13 @@ func main() {
 			a.once.clear()
 			a.pulse.end()
 			runner.StopCaptures()
+			a.updates.leave()
 		},
 		ShouldQuit:     a.mayQuit,
 		Linux:          application.LinuxOptions{DisableQuitOnLastWindowClosed: true, ProgramName: "tim-desktop"},
 		SingleInstance: &application.SingleInstanceOptions{UniqueID: appID, OnSecondInstanceLaunch: func(application.SecondInstanceData) { a.show("") }},
 	})
+	paintApp(a.view.Theme)
 	a.windows()
 	a.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) { a.start() })
 	if err := a.app.Run(); err != nil {

@@ -30,7 +30,8 @@ input { width: 160px; height: 28px; padding: 0 8px; border-radius: 6px; border: 
 nav { background: var(--side); border-right: 1px solid var(--line); padding: 12px 8px 8px; display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; }
 nav a { display: flex; align-items: center; gap: 8px; height: 28px; flex: none; padding: 0 8px; border-radius: 6px; } nav a svg { color: var(--dim); } nav a span { flex: 1; } nav a:hover { background: var(--soft); } nav a:active { background: var(--press); }
 nav a.on { background: var(--on); font-weight: 600; } nav a.on svg { color: var(--accent); } nav b { font-size: 11px; font-variant-numeric: tabular-nums; }
-nav .find { background: var(--soft); color: var(--dim); margin-bottom: 8px; } nav small { font-size: 11px; } nav p { font-size: 11px; font-weight: 600; color: var(--dim); padding: 16px 8px 4px; } nav .end { margin-top: auto; color: var(--dim); }
+nav .find { background: var(--soft); color: var(--dim); margin-bottom: 8px; } nav small { font-size: 11px; } nav p { font-size: 11px; font-weight: 600; color: var(--dim); padding: 16px 8px 4px; } nav .end { margin-top: auto; color: var(--dim); } nav .theme { display: flex; gap: 2px; flex: none; } nav .theme a { flex: 1; justify-content: center; } nav .theme [aria-pressed=true] { background: var(--soft); } nav .theme [aria-pressed=true] svg { color: var(--text); }
+nav .ver { color: var(--dim); font-size: 12px; } nav .ver.wait { pointer-events: none; } nav .ver.new { background: var(--on); font-weight: 600; } nav .ver.new, nav .ver.new svg { color: var(--accent); }
 
 main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(304px, 27vw, 400px); height: 100vh; } main.mod-view { grid-template-columns: minmax(0, 1fr); }
 section { display: flex; flex-direction: column; min-width: 0; height: 100vh; }

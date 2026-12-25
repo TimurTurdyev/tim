@@ -97,7 +97,13 @@ export interface View {
   runs: Run[] | null; commands: Command[] | null;
   disk: Disk;
   machine: { at: number; disk: number; diskFree: number; memFree: number };
+  update: Update;
+  /** Нет - как в системе. */
+  theme?: "light" | "dark";
 }
+
+/** latest - вышла новее этой, own - окно умеет поставить ее само. */
+export interface Update { version: string; latest?: string; own: boolean; state?: "look" | "load" | "done"; share: number }
 
 /** Ответ инструмента, как его собирает kit. */
 export interface ToolSpan { t: string; on?: boolean }

@@ -7,7 +7,9 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/TimurTurdyev/tim/cmd"
 	"github.com/TimurTurdyev/tim/internal/cache"
+	"github.com/TimurTurdyev/tim/internal/release"
 )
 
 const appID = "dev.tim.desktop"
@@ -28,6 +30,11 @@ func (a *desk) newQuickKey() *quickKey {
 		bind: func(letter string) error { return a.app.GlobalShortcut.Register(accelerator(letter), a.showQuick) },
 		free: func(letter string) error { return a.app.GlobalShortcut.Unregister(accelerator(letter)) },
 		save: func(s quickSetting) error { return cache.Store(quickPath(), s, 0o600) }}
+}
+
+func (a *desk) newUpdates() *updates {
+	bundle := ownBundle()
+	return &updates{version: cmd.Version(), bundle: bundle, latest: release.Latest, install: installFor(bundle), reopen: reopen}
 }
 
 // browse открывает сохраненную страницу в браузере.
