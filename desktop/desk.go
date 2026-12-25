@@ -402,6 +402,10 @@ func (a *desk) do(what string, args []string) {
 		a.runUpdate()
 	case "update-page":
 		a.failed(a.app.Browser.OpenURL(releasesPage))
+	case "keep-one":
+		a.keepOne()
+	case "copy-show":
+		a.showCopy(arg)
 	case "update-restart":
 		a.updates.reopenAt.Store(now())
 		if a.mayQuit() {

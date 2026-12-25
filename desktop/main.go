@@ -76,6 +76,9 @@ func main() {
 	a.view.Update = a.updates.first()
 	a.view.Theme = loadTheme()
 
+	if isMac && !hidden {
+		takeOver()
+	}
 	a.app = application.New(application.Options{
 		Name:        "tim",
 		Description: "Что не так на Mac, сайтах и серверах",

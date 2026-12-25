@@ -127,6 +127,9 @@ func (a *desk) runLine(line string, sure bool) {
 	case line == "disk":
 		a.call("open", "disk")
 		return
+	case strings.HasPrefix(line, "self-update") && strings.Contains(line, "--copies"): // закрыла бы окно, из которого запущена
+		a.say("Лишние копии окна видны в разделе \"Сейчас\", кнопка там же")
+		return
 	case how == runTerminal:
 		text := "Этой команде нужен терминал, она скопирована: tim "
 		if a.tools.copy("tim "+line) != nil {

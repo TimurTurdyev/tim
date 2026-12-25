@@ -46,6 +46,7 @@ type trouble struct {
 	Why     string       `json:"why,omitempty"`
 	Fix     string       `json:"fix,omitempty"`
 	Command string       `json:"command,omitempty"`
+	Copies  []copyView   `json:"copies,omitempty"`
 
 	sign string // что именно не так, без чисел: сменилось - скрытая беда возвращается
 }
@@ -85,6 +86,9 @@ func (a *desk) loadMac() {
 	}
 	defer a.macBusy.Store(false)
 	m := macOf(motd.Troubles(a.env.Cfg), machine.HogFindings())
+	if t, ok := copiesTrouble(a.updates.copies()); ok {
+		m.Troubles = append(m.Troubles, t)
+	}
 	a.change(func(v *view) { v.Machine = m })
 }
 
@@ -103,7 +107,11 @@ func collectTroubles(v *view, muted map[string]string) []trouble {
 		out = append(out, t)
 	}
 	for _, t := range v.Machine.Troubles {
-		add(t, troubleNow)
+		if t.Copies != nil {
+			add(t, troubleNote)
+		} else {
+			add(t, troubleNow)
+		}
 	}
 	for _, s := range v.Sites {
 		t := trouble{ID: "site:" + s.Name, From: fromSite, Ref: s.Name, Title: s.Name}

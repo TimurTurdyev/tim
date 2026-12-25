@@ -8,10 +8,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/TimurTurdyev/tim/cmd"
 	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/paths"
@@ -52,6 +54,9 @@ type updates struct {
 	bundle   string // папка tim.app; пусто - окно собрано иначе и само себя не меняет
 	latest   func(ctx context.Context) (release.Release, error)
 	install  func(ctx context.Context, rel release.Release, progress func(done, total int64)) (left string, err error)
+	copies   func() []update.Copy
+	tidy     func(update.Tidy) error
+	turn     sync.Mutex // обновление и уборка копий меняют одни и те же папки
 	reopen   func(bundle string) error
 	reopenAt atomic.Int64
 	job      atomic.Pointer[updateJob]
@@ -151,6 +156,10 @@ func (a *desk) runUpdate() {
 	a.mu.Lock()
 	rel := a.updates.found
 	a.mu.Unlock()
+	if !a.updates.turn.TryLock() {
+		return
+	}
+	defer a.updates.turn.Unlock()
 	if rel.Tag == "" || a.updates.bundle == "" || !a.updateTurn(updateLoad, true) {
 		return
 	}
@@ -188,7 +197,14 @@ func ownBundle() string {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return ""
 	}
-	return update.Bundle(exe)
+	return update.Origin(update.Bundle(exe))
+}
+
+// takeOver просит старое окно выйти: пока оно работает, вместо открытой новой версии показывалось бы оно.
+func takeOver() {
+	for _, pid := range update.Outdated(cmd.Version(), ownBundle()) {
+		update.CloseWindow(pid)
+	}
 }
 
 // installFor: вместе с окном меняется и tim, который стоит в PATH, если он старее. left - где он остался прежним,

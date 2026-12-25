@@ -21,6 +21,7 @@ import (
 const (
 	archiveLimit = 200 << 20
 	stageName    = ".tim-update-"
+	translocated = "/AppTranslocation/"
 	stageOld     = time.Hour
 )
 
@@ -94,7 +95,7 @@ func Install(ctx context.Context, rel release.Release, list []Program, progress 
 
 // prepare: место под новое в той же папке - переименование между дисками не сработало бы.
 func prepare(p Program) (*ready, error) {
-	if strings.Contains(p.Path, "/AppTranslocation/") {
+	if strings.Contains(p.Path, translocated) {
 		return nil, errors.New("macOS запустила окно из временной копии: перенеси tim.app в Программы и открой оттуда")
 	}
 	at := filepath.Dir(p.Path)

@@ -16,6 +16,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/paths"
 	"github.com/TimurTurdyev/tim/internal/release"
 	"github.com/TimurTurdyev/tim/internal/servers"
+	"github.com/TimurTurdyev/tim/internal/update"
 	"github.com/TimurTurdyev/tim/internal/webnet"
 	"github.com/TimurTurdyev/tim/internal/webnet/fakenet"
 )
@@ -97,7 +98,8 @@ func (a *desk) newQuickKey() *quickKey {
 }
 
 // newUpdates: релиз - файл release.json, без него его нет. Загрузка стоит, пока лежит release-hold, и не удается
-// с текстом из release-fail; перезапуск только отмечается.
+// с текстом из release-fail; перезапуск только отмечается. Копии окна - файл copies.json, уборка оставляет в нем одну и
+// уносит папки ненужных, не удается с текстом из tidy-fail.
 func (a *desk) newUpdates() *updates {
 	path := func(name string) string { return paths.Home() + "/" + name }
 	return &updates{version: "v1.0.0", bundle: path("Applications/tim.app"),
@@ -121,7 +123,24 @@ func (a *desk) newUpdates() *updates {
 			}
 			return "", os.WriteFile(path("installed"), []byte(rel.Tag), 0o600)
 		},
-		reopen: func(bundle string) error { return os.WriteFile(path("reopened"), []byte(bundle), 0o600) }}
+		reopen: func(bundle string) error { return os.WriteFile(path("reopened"), []byte(bundle), 0o600) },
+		copies: func() (list []update.Copy) {
+			data, _ := os.ReadFile(path("copies.json"))
+			_ = json.Unmarshal(data, &list)
+			return list
+		},
+		tidy: func(t update.Tidy) error {
+			if text, err := os.ReadFile(path("tidy-fail")); err == nil {
+				return errors.New(string(text))
+			}
+			for _, c := range t.Drop {
+				_ = os.RemoveAll(c.Path)
+			}
+			_ = os.Rename(t.Keep.Path, t.To)
+			t.Keep.Path = t.To
+			data, _ := json.Marshal([]update.Copy{t.Keep})
+			return os.WriteFile(path("copies.json"), data, 0o600)
+		}}
 }
 
 // Ответ команды лежит в answers/<команда>.json: сам Result и, если надо, fail - ошибка запуска. Пока рядом файл

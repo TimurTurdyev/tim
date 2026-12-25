@@ -164,6 +164,10 @@ export function troubleCard(v, t, n) {
   if (t.from === "ports" && port) return portCard(port, hide);
   if (t.from === "sites" && site) return siteCard(site, hide, n);
   if (t.from === "servers" && server) return serverCard(server, v.logins, hide, n);
+  if (t.copies) return card({ title: "tim", sub: "эта программа", cause: causes([{ level: t.level, text: t.text[0]?.toUpperCase() + t.text.slice(1), why: t.why, fix: t.fix }]),
+    main: button(t.copies.length > 1 ? "Оставить одну" : "Перенести в Программы", "check", "keep-one", [], "main"), more: [hide],
+    tail: `<div class="copies">${t.copies.map((c) => `<div><b>${esc(c.version || "версия неизвестна")}</b> ${esc(c.place)}${c.note ? `<div class="dim">${esc(c.note)}</div>` : ""}<div class="mono sel">${esc(c.show)}</div>${
+      button("Показать в Finder", "folder", "copy-show", [c.path], "quiet")}</div>`).join("")}</div>` });
   const line = t.command?.replace(/^tim /, "") ?? "";
   const main = t.from === "mod" ? `<button class="main" data-go="mod:${esc(t.ref)}">${icon("mod")}Открыть отчет</button>` : line && runButton("Разобрать", line, "main");
   return card({ title: t.title, sub: t.from === "mac" ? "эта машина" : t.from === "mod" ? "мод" : t.from === "domain" ? "домен" : "", cause: causes([{ level: t.level, text: t.text, why: t.why, fix: t.fix }]) + seen(t.from === "mac" ? v.machine.at : t.from === "mod" ? v.mods?.find((m) => m.name === t.ref)?.at ?? 0 : 0),

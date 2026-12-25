@@ -1,4 +1,4 @@
-# Окно tim. На Mac - приложение в ~/Applications, на Linux - программа в ~/.local/bin с ярлыком в меню.
+# Окно tim. На Mac - приложение в Программах, на Linux - программа в ~/.local/bin с ярлыком в меню.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # По номеру сборки macOS понимает, что значок пора перечитать.
 BUILD   := $(shell git rev-list --count HEAD 2>/dev/null || echo 1)
@@ -8,6 +8,8 @@ APP     := build/app.noindex/tim.app
 LDFLAGS := -s -w -X github.com/TimurTurdyev/tim/cmd.version=$(VERSION)
 # Архив окна для релиза. Слова darwin в имени нет: прежние tim приняли бы его за свой.
 PACK    := build/release/tim_window_$(VERSION:v%=%)_mac.tar.gz
+# Стоящее в общих Программах обновляется там, иначе - в своих.
+APPS    := $(if $(wildcard /Applications/tim.app),/Applications,$(HOME)/Applications)
 SYSTEM  := $(shell uname -s)
 
 ifeq ($(SYSTEM),Darwin)
@@ -38,11 +40,11 @@ endif
 # Запущенную программу не трогает: новая версия откроется после выхода из старой.
 install: build
 ifeq ($(SYSTEM),Darwin)
-	mkdir -p $(HOME)/Applications
-	ditto $(APP) $(HOME)/Applications/tim.app
+	mkdir -p $(APPS)
+	ditto $(APP) $(APPS)/tim.app
 # По дате папки система замечает новый значок.
-	touch $(HOME)/Applications/tim.app
-	@echo "окно: $(HOME)/Applications/tim.app"
+	touch $(APPS)/tim.app
+	@echo "окно: $(APPS)/tim.app"
 else
 	install -D build/tim-desktop $(HOME)/.local/bin/tim-desktop
 	install -D -m 644 icon/app.png $(HOME)/.local/share/icons/hicolor/1024x1024/apps/tim-desktop.png

@@ -40,6 +40,8 @@ export interface SiteEvent { kind: "check" | "steps" | "watch"; from: "app" | "c
 export interface Trouble {
   id: string; group: number; level: Level; from: "mac" | "ports" | "sites" | "domain" | "servers" | "mod"; ref?: string;
   title: string; text: string; why?: string; fix?: string; command?: string;
+  /** Окна tim на этом Mac, когда их больше одного. */
+  copies?: { path: string; show: string; version: string; place: string; note?: string }[];
 }
 export type Cell = string | number | null | { text: string; level?: Level };
 export interface Column { title: string; kind?: "text" | "number" | "bytes" | "duration"; style?: "plain" | "key" | "muted" }

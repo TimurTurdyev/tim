@@ -11,13 +11,18 @@
 curl -fsSL https://raw.githubusercontent.com/TimurTurdyev/tim/main/install.sh | sh
 ```
 
+Архив окна из браузера не качай: tim не подписан в Apple, macOS его не запустит. Уже скачал - выполни ту же
+команду.
+
+Несколько копий tim на Mac: `tim self-update --copies`. Одна останется, прочие уедут в Корзину.
+
 Слева внизу номер версии. Выйдет новая - там будет "Обновить до v1.2.0", заодно обновится и `tim`.
 Над ним три кнопки темы: как в системе, светлая, темная.
 
 Собрать из клона (на Linux только так):
 
 ```sh
-make app      # Mac: ~/Applications/tim.app, Linux: ~/.local/bin/tim-desktop и ярлык в меню
+make app      # Mac: tim.app в Программах, Linux: ~/.local/bin/tim-desktop и ярлык в меню
 ```
 
 Нужен Go, на Mac - Xcode Command Line Tools, на Ubuntu 24.04 - `libgtk-4-dev libwebkitgtk-6.0-dev`.

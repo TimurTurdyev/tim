@@ -23,8 +23,15 @@ cli_dir() {
   if [ -n "$old" ] && [ -w "$(dirname "$old")" ] && FORCE_COLOR='' CLICOLOR_FORCE='' "$old" version 2>/dev/null | grep -q '^tim .*(go'; then dirname "$old"; else echo "$HOME/.local/bin"; fi
 }
 
+# Диск Mac не различает регистр, поэтому на месте tim.app может стоять чужая TIM.app.
+ours() { grep -qs '<string>dev.tim.desktop</string>' "$1/tim.app/Contents/Info.plist"; }
+
+# Стоящее окно обновляется на месте, новое ставится в общие Программы: их и показывает Finder.
 window_dir() {
-  if [ -d /Applications/tim.app ] && [ -w /Applications ] && [ ! -d "$HOME/Applications/tim.app" ]; then echo /Applications; else echo "$HOME/Applications"; fi
+  for dir in /Applications "$HOME/Applications"; do
+    if ours "$dir" && [ -w "$dir" ] && [ -w "$dir/tim.app" ]; then echo "$dir"; return; fi
+  done
+  if [ -w /Applications ] && [ ! -e /Applications/tim.app ]; then echo /Applications; else echo "$HOME/Applications"; fi
 }
 
 # Вопрос задается терминалу: сам скрипт приходит из трубы.
@@ -91,6 +98,7 @@ main() {
 
   if [ "$system" = darwin_all ]; then
     apps=$(window_dir)
+    if [ -e "$apps/tim.app" ] && ! ours "$apps"; then die "в $apps стоит другая программа tim.app, окно не поставлено"; fi
     mkdir -p "$apps"
     rm -rf "$apps/.tim.new" "$apps/.tim.old"
     cp -R "$tmp/window/tim.app" "$apps/.tim.new"
@@ -99,12 +107,18 @@ main() {
       if [ -d "$apps/.tim.old" ]; then mv "$apps/.tim.old" "$apps/tim.app"; fi
       die "окно не поставить в $apps"
     fi
-    rm -rf "$apps/.tim.old"
+    rm -rf "$apps/.tim.old" || true
     echo "окно: $apps/tim.app"
-    if pgrep -f "$apps/tim.app/Contents/MacOS/tim-desktop" >/dev/null; then echo "Окно открыто: новая версия будет после Cmd+Q и нового запуска"; fi
+    if pgrep -f "$apps/tim.app/Contents/MacOS/tim-desktop" >/dev/null; then
+      echo "Окно открыто: новая версия будет после перезапуска. Значок tim в строке меню, \"Выйти\", и открыть снова"
+    fi
   fi
 
   add_path "$bin"
+  # Лишние окна от прежних установок. Отказ или ошибка здесь установку неудачной не делают.
+  if [ "$system" = darwin_all ] && { : </dev/tty; } 2>/dev/null && "$bin/tim" self-update --help | grep -q -- --copies; then
+    "$bin/tim" self-update --copies </dev/tty || true
+  fi
   echo "Дальше: tim init - дополнение по Tab, tim - главный экран, обновить - tim self-update"
 }
 

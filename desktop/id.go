@@ -10,6 +10,7 @@ import (
 	"github.com/TimurTurdyev/tim/cmd"
 	"github.com/TimurTurdyev/tim/internal/cache"
 	"github.com/TimurTurdyev/tim/internal/release"
+	"github.com/TimurTurdyev/tim/internal/update"
 )
 
 const appID = "dev.tim.desktop"
@@ -34,7 +35,8 @@ func (a *desk) newQuickKey() *quickKey {
 
 func (a *desk) newUpdates() *updates {
 	bundle := ownBundle()
-	return &updates{version: cmd.Version(), bundle: bundle, latest: release.Latest, install: installFor(bundle), reopen: reopen}
+	return &updates{version: cmd.Version(), bundle: bundle, latest: release.Latest, install: installFor(bundle), reopen: reopen,
+		copies: update.Copies, tidy: update.Tidy.Do}
 }
 
 // browse открывает сохраненную страницу в браузере.

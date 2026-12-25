@@ -88,13 +88,20 @@ func doctorCommand(env *app.Env) *cobra.Command {
 }
 
 func selfUpdateCommand(env *app.Env) *cobra.Command {
-	var check bool
+	var check, copies bool
 	c := &cobra.Command{
-		Use:   "self-update [--check]",
+		Use:   "self-update [--check|--copies]",
 		Short: "Обновить tim и окно до последнего релиза на GitHub",
 		Args:  cobra.NoArgs,
-		RunE:  func(cmd *cobra.Command, args []string) error { return selfUpdate(env.Version, check) },
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if copies {
+				return tidyWindows()
+			}
+			return selfUpdate(env.Version, check)
+		},
 	}
 	c.Flags().BoolVar(&check, "check", false, "только проверить, есть ли новая версия")
+	c.Flags().BoolVar(&copies, "copies", false, "оставить на Mac одно окно tim, лишние копии - в Корзину")
+	c.MarkFlagsMutuallyExclusive("check", "copies")
 	return c
 }

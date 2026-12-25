@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/app"
 	"github.com/TimurTurdyev/tim/internal/bypass"
 	"github.com/TimurTurdyev/tim/internal/paths"
 	"github.com/TimurTurdyev/tim/internal/release"
@@ -18,7 +20,7 @@ import (
 )
 
 // selfUpdate ставит последний релиз вместо себя и окна; check - только сказать, есть ли он.
-func selfUpdate(current string, check bool) error {
+func selfUpdate(current string, check bool) (err error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -31,6 +33,17 @@ func selfUpdate(current string, check bool) error {
 	rel, err := release.Latest(ctx)
 	if err != nil {
 		return ui.Errorf("последний релиз не получен: %v", err)
+	}
+	if list := update.Copies(); !check {
+		if t, ok := update.Plan(list); ok && (runner.Yes || !app.Interactive()) {
+			ui.Println(ui.Warn("окно tim стоит не в одном месте") + ui.Dim("  оставить одно: tim self-update --copies"))
+		} else if ok {
+			open, fail := tidy(list, t)
+			if fail != nil {
+				return errors.Join(fail, open())
+			}
+			defer func() { err = errors.Join(err, open()) }()
+		}
 	}
 	self := update.Program{Path: exe, Version: current}
 	all := append([]update.Program{self}, update.Windows()...)
@@ -62,7 +75,7 @@ func selfUpdate(current string, check bool) error {
 	}
 	ui.Println(ui.Label("обновлено до ") + rel.Tag)
 	if slices.ContainsFunc(open, func(p update.Program) bool { return p.Window }) {
-		ui.Println(ui.Dim("открытое окно перейдет на новую версию после перезапуска: Cmd+Q и открыть снова"))
+		ui.Println(ui.Dim(`открытое окно перейдет на новую версию после перезапуска: значок tim в строке меню, "Выйти", и открыть снова`))
 	}
 	if slices.Contains(open, self) {
 		bypass.GuardAfterUpdate(updated)

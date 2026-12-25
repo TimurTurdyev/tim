@@ -14,7 +14,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/TimurTurdyev/tim/internal/paths"
 	"github.com/TimurTurdyev/tim/internal/release"
 	"github.com/TimurTurdyev/tim/internal/runner"
 )
@@ -67,16 +66,17 @@ func Window(bundle string) (Program, bool) {
 	return Program{Path: bundle, Version: about["CFBundleShortVersionString"], Window: true}, about["CFBundleIdentifier"] == windowID
 }
 
-// Windows: окна, стоящие на этом Mac.
+// Windows: окна в Программах. То, что macOS не откроет, старее любого релиза: его надо поставить заново.
 func Windows() []Program {
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
 	var out []Program
-	for _, dir := range []string{paths.Home() + "/Applications", "/Applications"} {
-		if p, ok := Window(filepath.Join(dir, "tim.app")); ok {
-			out = append(out, p)
+	for _, c := range installed() {
+		if c.Blocked {
+			c.Version = "не открывается"
 		}
+		out = append(out, c.Program)
 	}
 	return out
 }
