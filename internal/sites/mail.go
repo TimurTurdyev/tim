@@ -190,7 +190,7 @@ func printMailSummary(cfg *config.Config) error {
 	t := report.Table{Columns: []report.Column{{Title: "ДОМЕН", Style: report.Key}, {Title: "ИТОГ"}}}
 	bad := 0
 	for _, r := range rows {
-		data = append(data, mailRow{r.Domain, r.Level, r.Missing, r.check})
+		data = append(data, mailRow(r))
 		missing := strings.Join(r.Missing, ", ")
 		verdict := report.Mark{Text: "проблемы: " + missing, Level: report.Bad}
 		switch r.Level {

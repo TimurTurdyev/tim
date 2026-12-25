@@ -101,7 +101,7 @@ func markdown(ctx context.Context, q Request) (r Result, err error) {
 		if e == nil {
 			return
 		}
-		r, err = Result{}, errors.New("Markdown не разобрать")
+		r, err = Result{}, errors.New("не вышло разобрать Markdown")
 		if own, ok := e.(brakeError); ok {
 			err = own.error
 		}
@@ -114,10 +114,10 @@ func markdown(ctx context.Context, q Request) (r Result, err error) {
 	stop := goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(&brake{ctx: ctx}, 1)))
 	safe := goldmark.New(kinds, stop, goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(quiet{}, 1))))
 	if err := safe.Convert([]byte(q.Text), &page); err != nil {
-		return Result{}, errors.New("Markdown не разобрать")
+		return Result{}, errors.New("не вышло разобрать Markdown")
 	}
 	if err := goldmark.New(kinds, stop).Convert([]byte(q.Text), &plain); err != nil {
-		return Result{}, errors.New("Markdown не разобрать")
+		return Result{}, errors.New("не вышло разобрать Markdown")
 	}
 	if page.Len()+plain.Len() > maxOut {
 		return Result{}, errLarge

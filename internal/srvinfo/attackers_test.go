@@ -11,8 +11,7 @@ func TestSplit(t *testing.T) {
 	}
 	list := ByIP(a)
 	for i := range list {
-		switch list[i].IP {
-		case "185.220.101.4":
+		if list[i].IP == "185.220.101.4" {
 			list[i].Lists = []string{"Tor"}
 		}
 	}

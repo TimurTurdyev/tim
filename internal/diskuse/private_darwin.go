@@ -9,8 +9,9 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/TimurTurdyev/tim/internal/par"
 	"golang.org/x/sys/unix"
+
+	"github.com/TimurTurdyev/tim/internal/par"
 )
 
 // Атрибуты getattrlist; в x/sys нет ни обёртки вызова, ни расширенных атрибутов APFS.
@@ -35,7 +36,7 @@ func getattr(path string, al unix.Attrlist, buf []byte) bool {
 	if err != nil {
 		return false
 	}
-	_, _, e := unix.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&al)),
+	_, _, e := unix.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&al)), //nolint:staticcheck // своей обертки у x/sys нет
 		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), uintptr(unix.FSOPT_NOFOLLOW|unix.FSOPT_ATTR_CMN_EXTENDED), 0)
 	return e == 0 && int(*(*uint32)(unsafe.Pointer(&buf[0]))) >= len(buf)
 }

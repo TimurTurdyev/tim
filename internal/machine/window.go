@@ -27,12 +27,12 @@ func (r PortRow) Engine() bool {
 
 // Neighbours: чужие процессы на том же порту - слушают его на другом адресе. Остановка строки их не трогает.
 func (r PortRow) Neighbours() []procs.Proc {
-	if len(r.Listener.PIDs) < 2 {
+	if len(r.PIDs) < 2 {
 		return nil
 	}
-	info := procs.Info(r.Listener.PIDs)
+	info := procs.Info(r.PIDs)
 	var out []procs.Proc
-	for _, pid := range strangers(r.Listener.PID, r.Listener.PIDs, info) {
+	for _, pid := range strangers(r.Listener.PID, r.PIDs, info) {
 		out = append(out, info[pid])
 	}
 	return out
@@ -72,8 +72,8 @@ func Stop(r PortRow) (string, error) {
 		return "", ui.Errorf("это движок контейнеров, его остановка погасила бы их все")
 	}
 	r = now[i]
-	alien := strangers(r.Listener.PID, r.Listener.PIDs, procs.Info(r.Listener.PIDs))
-	r.Listener.PIDs = slices.DeleteFunc(slices.Clone(r.Listener.PIDs), func(pid string) bool { return slices.Contains(alien, pid) })
+	alien := strangers(r.Listener.PID, r.PIDs, procs.Info(r.PIDs))
+	r.PIDs = slices.DeleteFunc(slices.Clone(r.PIDs), func(pid string) bool { return slices.Contains(alien, pid) })
 	pids := holders(r.Listener)
 	done, err := closeRow(r, false)
 	if err != nil || r.Container != nil {

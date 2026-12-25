@@ -154,9 +154,10 @@ func formatSQL(_ context.Context, q Request) (Result, error) {
 	}
 	deep := 0
 	for _, t := range list {
-		if t.text == "(" {
+		switch t.text {
+		case "(":
 			deep++
-		} else if t.text == ")" {
+		case ")":
 			deep--
 		}
 		if deep > maxDepth {
@@ -226,7 +227,7 @@ func layoutSQL(list []lexeme, indent, words string) string {
 			case sqlClauses[w] || (w == "group" || w == "order") && low(i+1) == "by" || w == "on" && (low(i+1) == "conflict" || low(i+1) == "duplicate"):
 				line(top.level)
 				top.clause = w
-			case sqlJoins[w] && !sqlJoins[prev] && prev != "outer" && !(i+1 < len(list) && list[i+1].text == "("):
+			case sqlJoins[w] && !sqlJoins[prev] && prev != "outer" && (i+1 >= len(list) || list[i+1].text != "("):
 				line(top.level)
 				top.clause = "from"
 			case w == "and" && between > 0:

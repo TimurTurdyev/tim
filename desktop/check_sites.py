@@ -93,7 +93,7 @@ def run(c, home):
     quiet = net_log()
     click("header [data-site=add]")
     ok("окошко ставит курсор в поле", wait("document.activeElement?.id === 'site-name'"))
-    for bad, why in (("http://a.invalid", "по https"), ("a.invalid/admin", "путь и параметры"), ("192.0.2.1", "Впиши доменное имя сайта"), ("SHOP.invalid", "уже есть")):
+    for bad, why in (("http://a.invalid", "по https"), ("a.invalid/admin", "путь и параметры"), ("192.0.2.1", "впиши доменное имя сайта"), ("SHOP.invalid", "уже есть")):
         fill("#site-name", bad)
         ok(f"не принято: {bad}", wait(f"text('.site-box .bad').includes('{why}') && $('#site-yes').disabled"), js("text('.site-box')"))
     fill("#site-name", "wiki.invalid")

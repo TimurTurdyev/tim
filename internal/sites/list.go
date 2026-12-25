@@ -78,7 +78,7 @@ func CleanSite(in string) (string, error) {
 	}
 	host, err := names.ToASCII(strings.TrimSuffix(u.Hostname(), "."))
 	if _, ip := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); ip == nil {
-		return "", errors.New("Впиши доменное имя сайта")
+		return "", errors.New("впиши доменное имя сайта")
 	}
 	zone := host[strings.LastIndex(host, ".")+1:]
 	switch {

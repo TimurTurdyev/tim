@@ -58,7 +58,7 @@ func decode64(s string) ([]byte, error) {
 		return b, nil
 	}
 	for i, r := range s {
-		if !(r < 0x80 && (isWord(byte(r)) || strings.ContainsRune("+/=- \t\r\n", r))) {
+		if r >= 0x80 || !isWord(byte(r)) && !strings.ContainsRune("+/=- \t\r\n", r) {
 			return nil, at(s, i, "такого символа в Base64 не бывает")
 		}
 	}
