@@ -69,14 +69,22 @@ func (a *desk) keepOne() {
 	}
 	err := u.tidy(t)
 	// Встало ли оставшееся, решает его версия: убрать прежнее могло и не выйти.
-	if p, ok := update.Window(t.To); leaves && ok && p.Version == t.Keep.Version {
+	p, ok := update.Window(t.To)
+	leaves = leaves && ok && p.Version == t.Keep.Version
+	if leaves {
 		u.bundle = t.To
+	}
+	switch {
+	case err != nil && leaves:
+		a.change(func(v *view) { v.Update.Latest, v.Update.State = t.Keep.Version, updateDone })
+		a.result("Не все копии убраны", err.Error()+"\n\nТеперь перезапусти tim: кнопка слева внизу.")
+		return
+	case err != nil:
+		a.result("Не все копии убраны", err.Error())
+		return
+	case leaves:
 		u.reopenAt.Store(now())
 		a.app.Quit()
-		return
-	}
-	if err != nil {
-		a.result("Не все копии убраны", err.Error())
 		return
 	}
 	a.say("Осталось одно окно tim")

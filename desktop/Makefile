@@ -9,7 +9,7 @@ LDFLAGS := -s -w -X github.com/TimurTurdyev/tim/cmd.version=$(VERSION)
 # Архив окна для релиза. Слова darwin в имени нет: прежние tim приняли бы его за свой.
 PACK    := build/release/tim_window_$(VERSION:v%=%)_mac.tar.gz
 # Стоящее в общих Программах обновляется там, иначе - в своих.
-APPS    := $(if $(wildcard /Applications/tim.app),/Applications,$(HOME)/Applications)
+APPS    := $(shell grep -qs dev.tim.desktop /Applications/tim.app/Contents/Info.plist && echo /Applications || echo $(HOME)/Applications)
 SYSTEM  := $(shell uname -s)
 
 ifeq ($(SYSTEM),Darwin)
@@ -80,6 +80,7 @@ check: types
 	python3 check.py --servers
 	python3 check.py --requests
 	python3 check.py --update
+	python3 check.py --copies
 
 types:
 	$(TSC) -p ui/jsconfig.json

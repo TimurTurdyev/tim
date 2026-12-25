@@ -45,6 +45,7 @@ type Copy struct {
 	Locked  bool // поставил другой пользователь: ни обновить, ни убрать
 	Blocked bool // скачано из интернета и не разрешено: macOS вместо запуска предложит удалить
 	PID     int  // запущено; 0 - нет
+	Old     bool // запущено раньше, чем обновлено: работает еще прежняя версия
 }
 
 // Note: чем копия отличается от прочих.
@@ -101,12 +102,12 @@ func Copies() []Copy {
 	list := installed()
 	found, _ := runner.OutputWithin(findWithin, "mdfind", "-attr", "kMDItemVersion", "kMDItemCFBundleIdentifier == '"+windowID+"'")
 	for _, c := range outside(found, paths.Home()) {
-		if exists(c.Path) { // Spotlight узнает об уборке не сразу
+		if exists(c.Path) && find(list, c.Path) < 0 { // Spotlight узнает об уборке не сразу
 			list = append(list, c)
 		}
 	}
 	for path, pid := range running() {
-		i := slices.IndexFunc(list, func(c Copy) bool { return c.Path == path })
+		i := find(list, path)
 		if i < 0 {
 			p, ok := Window(path)
 			if !ok {
@@ -115,17 +116,41 @@ func Copies() []Copy {
 			list = append(list, Copy{Program: p})
 			i = len(list) - 1
 		}
-		list[i].PID, list[i].Blocked = pid, false
+		list[i].PID, list[i].Blocked, list[i].Old = pid, false, replaced(pid, path+windowProgram)
 	}
 	return list
 }
 
-// installed: окна в обеих папках Программ под любым именем.
+// replaced: процесс выполняет не тот файл, что лежит сейчас на месте exe. По времени не понять: Finder сохраняет дату
+// сборки.
+func replaced(pid int, exe string) bool {
+	out, err := runner.Output("lsof", "-nP", "-a", "-p", strconv.Itoa(pid), "-d", "txt", "-Fi")
+	var now unix.Stat_t
+	if err != nil || unix.Stat(exe, &now) != nil {
+		return false
+	}
+	return !slices.Contains(strings.Fields(out), "i"+strconv.FormatUint(now.Ino, 10))
+}
+
+// find: та же папка могла прийти другим путем - через ссылку вместо ~/Applications.
+func find(list []Copy, path string) int {
+	it, err := os.Stat(path)
+	return slices.IndexFunc(list, func(c Copy) bool {
+		have, fail := os.Stat(c.Path)
+		return c.Path == path || err == nil && fail == nil && os.SameFile(it, have)
+	})
+}
+
+// installed: окна в обеих папках Программ под любым именем. Ссылка на окно - не копия.
 func installed() []Copy {
 	var list []Copy
 	for _, dir := range []string{shared, ownHome()} {
 		programs, _ := filepath.Glob(filepath.Join(dir, "*.app"+windowProgram))
 		for _, exe := range programs {
+			at, err := os.Lstat(Bundle(exe))
+			if err != nil || at.Mode()&os.ModeSymlink != 0 || find(list, Bundle(exe)) >= 0 {
+				continue
+			}
 			if p, ok := Window(Bundle(exe)); ok {
 				_, locked := Allowed([]Program{p})
 				list = append(list, Copy{Program: p, Home: true, Locked: len(locked) > 0, Blocked: quarantined(p.Path)})
@@ -223,9 +248,10 @@ func first(x, y bool) int {
 	return 1
 }
 
-// Moves: это запущенное окно надо открыть заново: его папка исчезнет или на ее место встанет другая копия.
+// Moves: это запущенное окно надо открыть заново: его папка исчезнет, на ее место встанет другая копия или оно работает
+// с прежней версией.
 func (t Tidy) Moves(c Copy) bool {
-	return c.PID > 0 && !c.Locked && (c.Path != t.To || t.Keep.Path != t.To)
+	return c.PID > 0 && !c.Locked && (c.Old || c.Path != t.To || t.Keep.Path != t.To)
 }
 
 // Outdated: запущенные окна старее версии version, кроме own. Чья папка уже исчезла, тоже старое.

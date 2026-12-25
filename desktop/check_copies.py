@@ -24,7 +24,7 @@ def run(c, home):
     ok("три копии - беда в замечаниях", wait(has, 10, view) and view("v.troubles.find(t => t.id === 'mac:copies').group") == 1)
     click(row)
     ok("сказано, что останется и что уйдет", wait("text('aside').includes('Останется tim v1.0.0 в Программах') && text('aside').includes('в Корзину: 2 копии')"), card())
-    ok("копии названы местом, версией и бедой", all(x in card() for x in ("Загрузки/tim-mac", "macOS его не откроет", "открыто сейчас", "v0.9.0", "~/Applications/tim 2.app")), card())
+    ok("копии названы местом, версией и бедой", all(x in card() for x in ("Загрузки/tim-mac", "macOS может его не открыть", "открыто сейчас", "v0.9.0", "~/Applications/tim 2.app")), card())
     ok("своя остается - перезапуска не обещает", "заново" not in card())
     c.shot("copies")
     c.shot("copies-light", light=True)

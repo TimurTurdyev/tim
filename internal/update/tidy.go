@@ -55,7 +55,14 @@ func (t Tidy) Do() error {
 	return errors.Join(fails...)
 }
 
+// discard уносит в Корзину только окно tim: с тех пор, как его нашли, на том же месте могло встать другое.
 func discard(path string) error {
+	if !exists(path) {
+		return nil
+	}
+	if _, ok := Window(path); !ok {
+		return fmt.Errorf("%s - уже не tim, не трогаю", paths.Show(path))
+	}
 	if err := trash.Move(path); err != nil {
 		return fmt.Errorf("%s не убрать, сделай это в Finder: %w", paths.Show(path), err)
 	}

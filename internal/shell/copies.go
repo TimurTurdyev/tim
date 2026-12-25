@@ -22,6 +22,8 @@ func tidyWindows() error {
 		return errors.Join(err, open())
 	case len(list) == 0:
 		ui.Println("Окна tim на этой машине нет")
+	case slices.ContainsFunc(list, func(c update.Copy) bool { return c.Old }):
+		return reopenOld(list)
 	default:
 		showCopies(list)
 		if slices.ContainsFunc(list, func(c update.Copy) bool { return c.Blocked }) {
@@ -59,14 +61,10 @@ func tidy(list []update.Copy, t update.Tidy) (open func() error, err error) {
 			return open, ui.Errorf("окно tim не закрылось, похоже, спрашивает о несохраненном. Закрой его сам и повтори, ничего не тронуто")
 		}
 		open = func() error {
-			at := t.To
-			if _, ok := update.Window(at); !ok {
-				at = t.Keep.Path
+			if _, ok := update.Window(t.To); ok {
+				return openWindow(t.To)
 			}
-			if _, err := runner.Output("open", at); err != nil {
-				return ui.Errorf("окно не открыть, открой сам: %s", paths.Show(at))
-			}
-			return nil
+			return openWindow(t.Keep.Path)
 		}
 	}
 	if err := t.Do(); err != nil {
@@ -74,6 +72,27 @@ func tidy(list []update.Copy, t update.Tidy) (open func() error, err error) {
 	}
 	ui.Println(ui.Label("осталось одно окно ") + t.Keep.Version + ui.Dim("  "+paths.Show(t.To)))
 	return open, nil
+}
+
+// reopenOld предлагает перезапустить окно, которое работает еще с прежней версией.
+func reopenOld(list []update.Copy) error {
+	for _, c := range list {
+		if !c.Old || !runner.Confirm("Окно tim обновлено, но открыто еще прежнее. Перезапустить?") || runner.DryRun {
+			continue
+		}
+		if !update.CloseWindow(c.PID) {
+			return ui.Errorf("окно не закрылось, похоже, спрашивает о несохраненном. Закрой его сам и открой снова")
+		}
+		return openWindow(c.Path)
+	}
+	return nil
+}
+
+func openWindow(path string) error {
+	if _, err := runner.Output("open", path); err != nil {
+		return ui.Errorf("окно не открыть, открой сам: %s", paths.Show(path))
+	}
+	return nil
 }
 
 func showCopies(list []update.Copy) {

@@ -23,15 +23,17 @@ cli_dir() {
   if [ -n "$old" ] && [ -w "$(dirname "$old")" ] && FORCE_COLOR='' CLICOLOR_FORCE='' "$old" version 2>/dev/null | grep -q '^tim .*(go'; then dirname "$old"; else echo "$HOME/.local/bin"; fi
 }
 
+# Стоящее окно обновляется на месте, как бы его ни назвали. Новое ставится в общие Программы: их и показывает Finder.
 # Диск Mac не различает регистр, поэтому на месте tim.app может стоять чужая TIM.app.
-ours() { grep -qs '<string>dev.tim.desktop</string>' "$1/tim.app/Contents/Info.plist"; }
-
-# Стоящее окно обновляется на месте, новое ставится в общие Программы: их и показывает Finder.
-window_dir() {
-  for dir in /Applications "$HOME/Applications"; do
-    if ours "$dir" && [ -w "$dir" ] && [ -w "$dir/tim.app" ]; then echo "$dir"; return; fi
+window_path() {
+  for app in /Applications/tim.app "$HOME/Applications/tim.app" /Applications/*.app "$HOME/Applications"/*.app; do
+    if [ ! -L "$app" ] && grep -qs '<string>dev.tim.desktop</string>' "$app/Contents/Info.plist" && [ -w "$(dirname "$app")" ] && [ -w "$app" ]; then
+      echo "$app"; return
+    fi
   done
-  if [ -w /Applications ] && [ ! -e /Applications/tim.app ]; then echo /Applications; else echo "$HOME/Applications"; fi
+  for app in /Applications/tim.app "$HOME/Applications/tim.app"; do
+    if [ ! -e "$app" ] && [ ! -L "$app" ] && { [ -w /Applications ] || [ "$app" != /Applications/tim.app ]; }; then echo "$app"; return; fi
+  done
 }
 
 # Вопрос задается терминалу: сам скрипт приходит из трубы.
@@ -97,27 +99,27 @@ main() {
   echo "tim: $bin/tim"
 
   if [ "$system" = darwin_all ]; then
-    apps=$(window_dir)
-    if [ -e "$apps/tim.app" ] && ! ours "$apps"; then die "в $apps стоит другая программа tim.app, окно не поставлено"; fi
+    app=$(window_path)
+    [ -n "$app" ] || die "место tim.app в Программах занято другой программой или нет прав, окно не поставлено"
+    apps=$(dirname "$app")
     mkdir -p "$apps"
     rm -rf "$apps/.tim.new" "$apps/.tim.old"
     cp -R "$tmp/window/tim.app" "$apps/.tim.new"
-    if [ -d "$apps/tim.app" ]; then mv "$apps/tim.app" "$apps/.tim.old"; fi
-    if ! mv "$apps/.tim.new" "$apps/tim.app"; then
-      if [ -d "$apps/.tim.old" ]; then mv "$apps/.tim.old" "$apps/tim.app"; fi
+    if [ -d "$app" ]; then mv "$app" "$apps/.tim.old"; fi
+    if ! mv "$apps/.tim.new" "$app"; then
+      if [ -d "$apps/.tim.old" ]; then mv "$apps/.tim.old" "$app"; fi
       die "окно не поставить в $apps"
     fi
     rm -rf "$apps/.tim.old" || true
-    echo "окно: $apps/tim.app"
-    if pgrep -f "$apps/tim.app/Contents/MacOS/tim-desktop" >/dev/null; then
-      echo "Окно открыто: новая версия будет после перезапуска. Значок tim в строке меню, \"Выйти\", и открыть снова"
-    fi
+    echo "окно: $app"
   fi
 
   add_path "$bin"
-  # Лишние окна от прежних установок. Отказ или ошибка здесь установку неудачной не делают.
+  # Лишние окна от прежних установок и открытое старое. Отказ или ошибка здесь установку неудачной не делают.
   if [ "$system" = darwin_all ] && { : </dev/tty; } 2>/dev/null && "$bin/tim" self-update --help | grep -q -- --copies; then
     "$bin/tim" self-update --copies </dev/tty || true
+  elif pgrep -f "/tim-desktop$" >/dev/null; then
+    echo "Окно открыто: новая версия будет после перезапуска. Значок tim в строке меню, \"Выйти\", и открыть снова"
   fi
   echo "Дальше: tim init - дополнение по Tab, tim - главный экран, обновить - tim self-update"
 }

@@ -74,11 +74,8 @@ func selfUpdate(current string, check bool) (err error) {
 		return ui.Errorf("обновление не удалось: %v", err)
 	}
 	ui.Println(ui.Label("обновлено до ") + rel.Tag)
-	if slices.ContainsFunc(open, func(p update.Program) bool { return p.Window }) {
-		ui.Println(ui.Dim(`открытое окно перейдет на новую версию после перезапуска: значок tim в строке меню, "Выйти", и открыть снова`))
-	}
 	if slices.Contains(open, self) {
 		bypass.GuardAfterUpdate(updated)
 	}
-	return nil
+	return reopenOld(update.Copies())
 }
