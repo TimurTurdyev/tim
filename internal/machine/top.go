@@ -124,8 +124,10 @@ func killTarget(list []procs.Full, query string) (procs.App, error) {
 	if _, err := strconv.Atoi(query); err == nil {
 		for _, p := range list {
 			if p.PID == query {
+				// Cmd+Q - только главному процессу: python из комплекта Xcode закрыл бы весь Xcode.
+				_, inside, _ := strings.Cut(p.Comm, ".app/")
 				return procs.App{Name: procs.Name(p.Comm, p.Args), Procs: []procs.Full{p}, Main: p, RSS: p.RSS, CPU: p.CPU,
-					IsApp: strings.Contains(p.Comm, ".app/")}, nil
+					IsApp: strings.HasPrefix(inside, "Contents/MacOS/")}, nil
 			}
 		}
 		return procs.App{}, ui.Errorf("процесса %s нет", query)

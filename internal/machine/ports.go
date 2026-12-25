@@ -281,53 +281,68 @@ func killRows(rows []PortRow, o portsOptions) error {
 	if o.force {
 		sig = "-KILL"
 	}
-	var refused error
+	var failed error
+	fail := func(err error) { failed = errors.Join(failed, err) }
 	for _, r := range rows {
 		pids := holders(r.Listener)
 		if r.Container == nil && len(pids) == 0 {
-			ui.Println(ui.Bad("порт " + r.Port + " держит процесс чужого пользователя: sudo lsof -nP -iTCP:" + r.Port + " -sTCP:LISTEN"))
+			fail(ui.Errorf("порт %s держит процесс чужого пользователя: sudo lsof -nP -iTCP:%s -sTCP:LISTEN", r.Port, r.Port))
 			continue
 		}
 		if r.Container == nil {
 			var left *spared
 			if pids, left = spare(pids, o.foreign); left != nil {
-				refused = errors.Join(refused, left.err("порт "+r.Port))
+				fail(left.err("порт " + r.Port))
 			}
 			if len(pids) == 0 {
 				continue
 			}
 		}
 		if !runner.Confirm(fmt.Sprintf("остановить %s (%s)?", ui.Dash(r.Kind), pidsText(pids))) {
+			fail(ui.Errorf("порт %s: отменено", r.Port))
 			continue
 		}
 		if r.Container != nil {
 			if err := runner.Run("docker", "stop", r.Container.Name); err != nil {
-				ui.Println(ui.Bad("не вышло: " + err.Error()))
+				fail(ui.Errorf("порт %s: не вышло: %v", r.Port, err))
 			}
 			continue
 		}
 		if err := runner.Run("kill", append([]string{sig}, pids...)...); err != nil {
-			ui.Println(ui.Bad("не вышло: " + err.Error()))
+			fail(ui.Errorf("порт %s: не вышло: %v", r.Port, err))
 			continue
 		}
-		fresh, again, ok := respawned(r.Port, pids, 2*time.Second)
+		if runner.DryRun {
+			continue
+		}
+		fresh, again, ok := respawned(r.Port, r.PIDs, 2*time.Second)
 		if !ok {
+			if left := stillHeld(r.Port, pids); len(left) > 0 {
+				fail(ui.Errorf("порт %s: %s еще работает; подожди или останови принудительно: tim port %s kill --force", r.Port, pidsText(left), r.Port))
+			}
 			continue
 		}
 		parent := procs.Info([]string{again.PPID})[again.PPID]
 		if !signalable(again.PPID) {
-			ui.Println(ui.Warn("порт " + r.Port + " поднят заново: " + shortCommand(again) + " (pid " + again.PID + ") - служба, её перезапускает " + cmp.Or(shortCommand(parent), "система") + "; остановите саму службу"))
+			fail(ui.Errorf("порт %s поднят заново: %s (pid %s) - служба, ее перезапускает %s; останови саму службу", r.Port, shortCommand(again), again.PID,
+				cmp.Or(shortCommand(parent), "система")))
 			continue
 		}
-		if _, left := spare([]string{again.PPID}, o.foreign); left != nil {
-			refused = errors.Join(refused, left.err("порт "+r.Port+" поднят заново"))
+		if _, left := spare(append([]string{again.PPID}, fresh...), o.foreign); left != nil {
+			fail(left.err("порт " + r.Port + " поднят заново"))
 			continue
 		}
 		ui.Println(ui.Warn("порт " + r.Port + " поднят заново: " + shortCommand(parent) + " (pid " + again.PPID + ") перезапускает сервер, останавливаю и его"))
 		_ = runner.Run("kill", sig, again.PPID)
 		_ = runner.Run("kill", append([]string{sig}, fresh...)...)
 	}
-	return refused
+	return failed
+}
+
+// stillHeld: кто из pids так и держит порт.
+func stillHeld(port string, pids []string) []string {
+	l, _ := netinfo.PortBusy(port)
+	return slices.DeleteFunc(slices.Clone(pids), func(pid string) bool { return !slices.Contains(l.PIDs, pid) })
 }
 
 // holders: кому слать сигнал ради порта - всем, кто держит сокет, кроме init и самого tim.

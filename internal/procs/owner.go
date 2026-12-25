@@ -14,11 +14,10 @@ import (
 	"github.com/TimurTurdyev/tim/internal/runner"
 )
 
-// silentAfter: без pid агента сессия считается закрытой, если столько ничего не писала в журнал.
-const silentAfter = 8 * time.Hour
+const codexProgram = "codex"
 
 // quietPrograms: агенты, которых не узнать по меткам запущенного ими: без дела они ничего и не запускают.
-var quietPrograms = []string{"codex", "opencode"}
+var quietPrograms = []string{codexProgram, "opencode"}
 
 var envLine = regexp.MustCompile(`(?m)^\s*(\d+)\s(.*)$`)
 
@@ -30,6 +29,7 @@ const (
 	Mine
 	Closed // подняла сессия, которой больше нет
 	Theirs // подняла другая сессия, и она работает
+	Shared // внутри работает другой агент: терминал, tmux
 	Self   // предок самого tim: без него агент погас бы сам
 )
 
@@ -67,6 +67,9 @@ func (c *Caller) Claims(pids []string) (map[string]Claim, map[string]Agent) {
 	for _, pid := range pids {
 		it := c.look.read(pid)
 		claims[pid], agents[pid] = claim(c.own, it, pid), it.agent
+		if claims[pid] == Unknown && c.look.shelters(pid) {
+			claims[pid] = Shared
+		}
 	}
 	return claims, agents
 }
@@ -81,8 +84,7 @@ func claim(me, it marks, pid string) Claim {
 	case marked && len(me.sessions) > 0 && slices.Contains(it.sessions, me.sessions[0]),
 		me.pid != "" && (it.pid == me.pid || slices.Contains(it.line, me.pid)):
 		return Mine
-	case !marked && (it.pid == "" || slices.Contains(me.line, it.pid)), // общий предок-агент ничего не говорит о сессии
-		marked && it.pid == "" && it.agent.Active.IsZero(): // журнала нет: работает ли сессия, не узнать
+	case !marked && (it.pid == "" || slices.Contains(me.line, it.pid)): // общий предок-агент ничего не говорит о сессии
 		return Unknown
 	case it.closed:
 		return Closed
@@ -187,10 +189,27 @@ func (l *lineage) up(pid string) []string {
 	return line
 }
 
-// gone: сессия закрыта. Номер процесса агента мог достаться другому: агент всегда старше того, что запустил.
+// shelters: среди потомков процесса есть агент.
+func (l *lineage) shelters(pid string) bool {
+	for agent, yes := range l.agents {
+		if yes && slices.Contains(l.up(agent), pid) {
+			return true
+		}
+	}
+	return false
+}
+
+// gone: сессия закрыта. Номер процесса агента мог достаться другому: агент всегда старше того, что запустил. Codex
+// своего номера не дает, поэтому закрыта она наверняка, только если старше процесса нет ни одного codex: молчать
+// работающая сессия может и сутки.
 func (l *lineage) gone(pid string, m marks) bool {
 	if m.pid != "" {
 		return l.parent[m.pid] == "" || l.age[m.pid] < l.age[pid]
 	}
-	return time.Since(m.agent.Active) > silentAfter
+	for at, name := range l.name {
+		if name == codexProgram && l.age[at] >= l.age[pid] {
+			return false
+		}
+	}
+	return true
 }

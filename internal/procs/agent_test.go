@@ -46,7 +46,6 @@ func TestFirstPromptCodex(t *testing.T) {
 
 // Чужим считается только явно чужое: ошибка в одну сторону гасит чужую работу, в другую - мешает убирать за собой.
 func TestClaim(t *testing.T) {
-	seen := Agent{Active: time.Now()}
 	one := marks{sessions: []string{"A"}, pid: "100", line: []string{"110", "100", "50"}}
 	codex := marks{sessions: []string{"B", "A"}, line: []string{"220", "200", "100", "50"}} // его позвала сессия A
 	plain := marks{pid: "300", line: []string{"300"}}
@@ -65,9 +64,8 @@ func TestClaim(t *testing.T) {
 		"меток нет нигде":                  {one, marks{line: []string{"60"}}, Unknown},
 		"сам агент":                        {one, marks{pid: "100"}, Self},
 		"помощник не гасит хозяина":        {codex, marks{sessions: []string{"A"}, pid: "100"}, Theirs},
-		"две сессии Codex одного хозяина":  {codex, marks{sessions: []string{"D", "A"}, agent: seen}, Theirs},
-		"Codex молчит давно":               {codex, marks{sessions: []string{"D"}, agent: seen, closed: true}, Closed},
-		"Codex без журнала":                {codex, marks{sessions: []string{"D"}, closed: true}, Unknown},
+		"две сессии Codex одного хозяина":  {codex, marks{sessions: []string{"D", "A"}}, Theirs},
+		"Codex больше не работает":         {codex, marks{sessions: []string{"D"}, closed: true}, Closed},
 		"общий процесс Codex без сессии":   {codex, marks{pid: "200", line: []string{"200"}}, Unknown},
 		"агент без номера сессии, свое":    {plain, marks{pid: "300", line: []string{"310", "300"}}, Mine},
 		"агент без номера сессии, не свое": {plain, marks{sessions: []string{"A"}, pid: "100"}, Theirs},
@@ -99,5 +97,25 @@ func TestAgentPrograms(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, []string{"10", "40"}) {
 		t.Errorf("программы агентов: %v", got)
+	}
+}
+
+// Сессия codex своего процесса не называет: пока старше сервера работает хоть один codex, она может быть жива.
+func TestCodexGone(t *testing.T) {
+	l := &lineage{
+		parent: map[string]string{"10": "5", "20": "1"},
+		name:   map[string]string{"10": "codex", "20": "node"},
+		age:    map[string]time.Duration{"10": 30 * time.Hour, "20": 20 * time.Hour},
+		env:    map[string]map[string]string{"20": {"CODEX_THREAD_ID": "D"}},
+		agents: map[string]bool{"10": true},
+	}
+	if m := l.read("20"); m.closed {
+		t.Error("codex старше сервера работает, а сессия названа закрытой")
+	}
+	if l.age["10"] = time.Hour; !l.read("20").closed {
+		t.Error("codex запущен позже сервера, а сессия названа работающей")
+	}
+	if !l.shelters("5") || l.shelters("20") {
+		t.Error("в 5 работает агент, в 20 - нет")
 	}
 }

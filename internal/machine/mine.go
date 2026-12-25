@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,10 +29,10 @@ func spare(pids []string, foreign bool) ([]string, *spared) {
 	}
 	claims, agents := me.Claims(pids)
 	stop, left := sift(pids, claims, foreign)
+	if unseen := slices.DeleteFunc(slices.Clone(stop), func(pid string) bool { return claims[pid] != procs.Unknown }); len(unseen) > 0 {
+		ui.Println(ui.Warn("кто запустил " + pidsText(unseen) + ", не видно: возможно, человек"))
+	}
 	if len(left) == 0 {
-		if claims[stop[0]] == procs.Unknown {
-			ui.Println(ui.Warn("кто запустил " + pidsText(stop) + ", не видно: возможно, человек"))
-		}
 		return stop, nil
 	}
 	return stop, &spared{what: whose(left[0], claims, agents), some: len(stop) > 0, self: claims[left[0]] == procs.Self}
@@ -46,7 +47,7 @@ func sift(pids []string, claims map[string]procs.Claim, foreign bool) (stop, lef
 	for _, pid := range pids {
 		c := claims[pid]
 		switch {
-		case c == procs.Self, !foreign && (c == procs.Theirs || mine && c != procs.Mine):
+		case c == procs.Self, !foreign && (c == procs.Theirs || c == procs.Shared || mine && c != procs.Mine):
 			left = append(left, pid)
 		default:
 			stop = append(stop, pid)
@@ -61,6 +62,8 @@ func whose(pid string, claims map[string]procs.Claim, agents map[string]procs.Ag
 		return "pid " + pid + " держит эту же сессию"
 	case procs.Theirs:
 		return "pid " + pid + " поднял другой агент, он работает: " + AgentText(agents[pid])
+	case procs.Shared:
+		return "внутри pid " + pid + " работает другой агент"
 	}
 	return "pid " + pid + " не из этой сессии"
 }
