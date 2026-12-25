@@ -9,11 +9,15 @@ BENCHCFG := $(shell mktemp -t tim-bench)
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BIN) .
 
+BINDIR := $(or $(shell go env GOBIN),$(shell go env GOPATH)/bin)
 MANDIR := $(shell go env GOPATH)/share/man/man1
 
 # man ищет страницы рядом с каталогом из PATH: для ~/go/bin это ~/go/share/man.
+# go install не перезаписывает универсальный файл из релиза.
 install: man
-	go install -ldflags "$(LDFLAGS)" .
+	mkdir -p $(BINDIR)
+	go build -ldflags "$(LDFLAGS)" -o $(BINDIR)/.tim.new .
+	mv -f $(BINDIR)/.tim.new $(BINDIR)/tim
 	mkdir -p $(MANDIR)
 	rm -f $(MANDIR)/tim.1 $(MANDIR)/tim-*.1
 	cp man/*.1 $(MANDIR)/

@@ -328,7 +328,7 @@ gs = "git status -sb"
 
 ```sh
 make build      # ./tim с версией из git describe
-make install    # go install плюс man-страницы в $(go env GOPATH)/share/man/man1
+make install    # tim в $(go env GOPATH)/bin и man-страницы в share/man/man1 рядом
 make man        # man-страницы в ./man
 make test vet lint
 make bench      # время старта на пустом конфиге
