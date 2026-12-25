@@ -5,10 +5,12 @@
 ## Поставить
 
 ```sh
-go install github.com/TimurTurdyev/tim@latest
+curl -fsSL https://raw.githubusercontent.com/TimurTurdyev/tim/main/install.sh | sh
 ```
 
-Или из клона репозитория: `make install`. Там же ставятся man-страницы, `man tim` заработает сразу.
+На Mac поставится и [окно](08-window.md). Обновить: `tim self-update`.
+
+Из клона репозитория: `make install`, окно - `make app`.
 
 ## Подключить к shell
 

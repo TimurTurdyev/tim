@@ -5,6 +5,17 @@
 
 ## Поставить
 
+На Mac окно ставится вместе с `tim`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TimurTurdyev/tim/main/install.sh | sh
+```
+
+Слева внизу номер версии. Выйдет новая - там будет "Обновить до v1.2.0", заодно обновится и `tim`.
+Над ним три кнопки темы: как в системе, светлая, темная.
+
+Собрать из клона (на Linux только так):
+
 ```sh
 make app      # Mac: ~/Applications/tim.app, Linux: ~/.local/bin/tim-desktop и ярлык в меню
 ```

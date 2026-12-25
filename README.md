@@ -60,7 +60,7 @@ tim check                   # обойти все сайты одной табл
 ## Установка
 
 ```sh
-brew install --cask TimurTurdyev/tap/tim
+curl -fsSL https://raw.githubusercontent.com/TimurTurdyev/tim/main/install.sh | sh
 # или
 go install github.com/TimurTurdyev/tim@latest
 ```
@@ -92,7 +92,7 @@ motd = true          # сводка при открытии терминала, 
 gs = "git status -sb"
 ```
 
-Обновление: `brew upgrade --cask tim` или `tim self-update` для любого другого способа установки
+Обновление: `tim self-update` или кнопка слева внизу в [окне](docs/guides/08-window.md)
 (берёт последний релиз с GitHub, сверяет sha256 с `checksums.txt`, откатывается, если подмена не удалась).
 
 ## Главный экран
@@ -341,6 +341,5 @@ make snapshot   # локальная сборка релиза в dist/, нич�
 
 ## Релиз
 
-Тег `v*` запускает сборку: goreleaser собирает универсальный бинарник для macOS, публикует релиз
-с `checksums.txt` и обновляет cask в `TimurTurdyev/homebrew-tap` (нужен секрет `HOMEBREW_TAP_TOKEN`
-с правом записи в тот репозиторий). Бинарник не нотаризован, поэтому cask снимает карантин после установки.
+Тег `v*` запускает сборку: goreleaser собирает tim для macOS и Linux, окно для Mac и публикует релиз
+с `checksums.txt`. По именам архивов их находят `install.sh` и `tim self-update`.
