@@ -22,7 +22,8 @@ tim check                   # обойти все сайты одной табл
 [как устроен конфиг](docs/guides/02-config.md), [VPN и маршруты](docs/guides/03-vpn.md),
 [локальная разработка с https](docs/guides/04-local-https.md),
 [быстро посмотреть сайт клиента](docs/guides/05-site-check.md),
-[состояние сервера](docs/guides/06-servers.md), [каждый день](docs/guides/07-daily.md).
+[состояние сервера](docs/guides/06-servers.md), [каждый день](docs/guides/07-daily.md),
+[окно и свои отчеты](docs/guides/08-window.md).
 Пример конфига со всеми разделами: [docs/config.example.toml](docs/config.example.toml).
 
 ## Зачем он нужен
