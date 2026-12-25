@@ -7,6 +7,8 @@ before:
     - go mod tidy
     - go test ./...
     - go run -ldflags "-X github.com/TimurTurdyev/tim/cmd.version={{ .Tag }}" ./tools/genman man
+    # Окно собирается только на Mac: ему нужны cgo и WebKit.
+    - make -C desktop release VERSION={{ .Tag }}
 
 builds:
   - id: darwin
@@ -53,32 +55,17 @@ archives:
 
 checksum:
   name_template: checksums.txt
+  extra_files:
+    - glob: desktop/build/release/*.tar.gz
 
 release:
   github:
     owner: TimurTurdyev
     name: tim
+  extra_files:
+    - glob: desktop/build/release/*.tar.gz
 
 changelog:
   sort: asc
   filters:
     exclude: ["^docs", "^test", "^chore"]
-
-homebrew_casks:
-  - name: tim
-    ids: [darwin]
-    repository:
-      owner: TimurTurdyev
-      name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-    homepage: https://github.com/TimurTurdyev/tim
-    description: Developer control panel for the terminal
-    binaries: [tim]
-    manpages: [man/tim.1]
-    # Бинарник не подписан и не нотаризован: без снятия карантина Gatekeeper его не запустит.
-    hooks:
-      post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/tim"]
-          end
