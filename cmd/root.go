@@ -96,10 +96,8 @@ func init() {
 			return false, false
 		}
 		yes, err := tui.Confirm(q, def)
-		if err != nil && !errors.Is(err, tui.ErrCanceled) {
-			return false, false
-		}
-		return yes, true
+		canceled := errors.Is(err, tui.ErrCanceled)
+		return yes && !canceled, err == nil || canceled
 	}
 }
 
