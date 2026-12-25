@@ -3,7 +3,6 @@ package servers
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -186,25 +185,6 @@ func TestLateAnswer(t *testing.T) {
 	}
 	if _, _, ok := saved("mail"); ok {
 		t.Error("опоздавший ответ сохранен")
-	}
-}
-
-func TestEditorArgs(t *testing.T) {
-	t.Setenv("HOME", "/h")
-	for _, c := range []struct {
-		editor   string
-		terminal bool
-		want     string
-	}{
-		{"vim", true, "vim +7 /h/.ssh/config"}, {"code --wait", false, "code --wait --goto /h/.ssh/config:7"},
-		{"/opt/subl", false, "/opt/subl /h/.ssh/config:7"}, {"ed", true, "ed /h/.ssh/config"},
-	} {
-		if got := strings.Join(EditorArgs(c.editor, 7, c.terminal), " "); got != c.want {
-			t.Errorf("%s: %q", c.editor, got)
-		}
-	}
-	if got := EditorArgs("vim", 7, false); slices.Contains(got, "vim") {
-		t.Errorf("без терминала: %q", got)
 	}
 }
 

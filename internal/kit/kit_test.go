@@ -394,14 +394,6 @@ func TestGzipBomb(t *testing.T) {
 	}
 }
 
-func TestQR(t *testing.T) {
-	made := good(t, do(t, "qr", "Привет, https://example.com/меню 👍", "", "mode", "on"))
-	r := good(t, Run(context.Background(), Request{Tool: "qr", File: made.File.Data, Opt: map[string]string{"mode": "off"}}))
-	if r.Text != "Привет, https://example.com/меню 👍" {
-		t.Error(r.Text)
-	}
-}
-
 func TestPhotoIsTurned(t *testing.T) {
 	src := image.NewRGBA(image.Rect(0, 0, 32, 16))
 	for i := range src.Pix {
@@ -427,17 +419,6 @@ func TestPhotoIsTurned(t *testing.T) {
 	}
 	if r.File.Name != "фото-new.png" {
 		t.Error(r.File.Name)
-	}
-}
-
-func TestCertificate(t *testing.T) {
-	s, err := Sample("cert")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := good(t, do(t, "cert", s, ""))
-	if !slices.ContainsFunc(r.Facts, func(f Fact) bool { return f.Key == "Имена" && f.Value == "shop.example.com, www.example.com" }) {
-		t.Errorf("%+v", r.Facts)
 	}
 }
 

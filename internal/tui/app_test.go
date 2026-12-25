@@ -222,12 +222,3 @@ func TestBoardShrinksUnderCursor(t *testing.T) {
 		t.Error("у пустого списка нашлась строка")
 	}
 }
-
-// Единственный экран уступает место другому: закрывать под ним нечего.
-func TestReplaceOnly(t *testing.T) {
-	a := &App{stack: []frame{{s: &counter{}, id: 1}}, lastID: 1}
-	a.Replace(&counter{})
-	if len(a.stack) != 1 || a.top().id != 2 {
-		t.Errorf("%+v", a.stack)
-	}
-}

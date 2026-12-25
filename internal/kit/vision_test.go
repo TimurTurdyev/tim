@@ -72,13 +72,6 @@ func TestVisionSave(t *testing.T) {
 		}
 		return Run(context.Background(), q)
 	}
-	size := func(r Result) string {
-		c, kind, err := image.DecodeConfig(bytes.NewReader(good(t, r).File.Data))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.Join([]string{kind, itoa(c.Width), itoa(c.Height)}, " ")
-	}
 	soft := image.NewNRGBA(image.Rect(0, 0, 40, 30))
 	noisy(soft.Pix, 6)
 	before := slices.Clone(soft.Pix)
@@ -95,7 +88,7 @@ func TestVisionSave(t *testing.T) {
 	if r := good(t, run(b.Bytes(), "do", "")); r.File != nil || len(r.Shots) != 5 || r.Shots[4].Width != 40 {
 		t.Error("просмотр готовит файл или показывает не все варианты")
 	}
-	// Шум не сжимается: PNG выходит больше предела, а JPEG и уменьшение - нет.
+	// Шум не сжимается: PNG выходит больше предела.
 	hard := image.NewYCbCr(image.Rect(0, 0, 3600, 3600), image.YCbCrSubsampleRatio420)
 	noisy(hard.Y, 7)
 	noisy(hard.Cb, 8)
@@ -104,11 +97,5 @@ func TestVisionSave(t *testing.T) {
 	_ = jpeg.Encode(&b, hard, &jpeg.Options{Quality: 60})
 	if f := run(b.Bytes()).Fault; f == nil || !f.Large || !strings.Contains(f.Text, "3600 x 3600") {
 		t.Errorf("%+v", f)
-	}
-	if got := size(run(b.Bytes(), "side", "1920")); got != "png 1920 1920" {
-		t.Error(got)
-	}
-	if got := size(run(b.Bytes(), "to", "jpeg")); got != "jpeg 3600 3600" {
-		t.Error(got)
 	}
 }

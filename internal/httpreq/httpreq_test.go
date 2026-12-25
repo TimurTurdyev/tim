@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/x509"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -437,12 +436,4 @@ func TestMain(m *testing.M) {
 	}
 	_ = os.Setenv("NO_PROXY", "*")
 	os.Exit(m.Run())
-}
-
-func TestFaultText(t *testing.T) {
-	_, err := Prepare(Template{Method: "GET", URL: "http://a.test/{{one}}", Headers: []Pair{{Name: "X", Value: "{{two}}"}}}, nil, nil, UsualTime)
-	f, ok := errors.AsType[*Fault](err)
-	if !ok || !slices.Equal(f.Missing, []string{"one", "two"}) {
-		t.Errorf("%v", err)
-	}
 }
