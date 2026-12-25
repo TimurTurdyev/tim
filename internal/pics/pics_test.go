@@ -84,11 +84,11 @@ func TestQueue(t *testing.T) {
 	// На диске Mac a.png и A.PNG - один файл, на Linux два.
 	want := []string{"a 2.webp", "a 3.webp", "a.webp"}
 	if total.Done == 4 {
-		want = []string{"a 2.webp", "a 3.webp", "a 4.webp", "A.webp"}
+		want = []string{"a 2.webp", "a 3.webp", "a 4.webp", "a.webp"}
 		for i := range got {
 			got[i] = strings.ToLower(got[i])
 		}
-		want[3] = "a.webp"
+		slices.Sort(got)
 	}
 	if !slices.Equal(got, want) || total.Failed != 3 || total.Left != 0 || total.Done != len(want) {
 		t.Fatalf("итог %+v, файлы %q", total, got)

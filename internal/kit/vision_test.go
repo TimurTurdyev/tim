@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func noisy(b []byte, seed uint64) {
@@ -64,7 +65,8 @@ func TestVisionOnFly(t *testing.T) {
 
 func TestVisionSave(t *testing.T) {
 	run := func(file []byte, opt ...string) Result {
-		q := Request{Tool: "vision", File: file, Opt: map[string]string{"do": "save"}}
+		// Свой срок: с -race на слабой машине обычных 20 секунд не хватает.
+		q := Request{Tool: "vision", File: file, Opt: map[string]string{"do": "save"}, Time: 3 * time.Minute}
 		for i := 0; i < len(opt); i += 2 {
 			q.Opt[opt[i]] = opt[i+1]
 		}
@@ -94,19 +96,19 @@ func TestVisionSave(t *testing.T) {
 		t.Error("просмотр готовит файл или показывает не все варианты")
 	}
 	// Шум не сжимается: PNG выходит больше предела, а JPEG и уменьшение - нет.
-	hard := image.NewYCbCr(image.Rect(0, 0, 4400, 4400), image.YCbCrSubsampleRatio420)
+	hard := image.NewYCbCr(image.Rect(0, 0, 3600, 3600), image.YCbCrSubsampleRatio420)
 	noisy(hard.Y, 7)
 	noisy(hard.Cb, 8)
 	noisy(hard.Cr, 9)
 	b.Reset()
 	_ = jpeg.Encode(&b, hard, &jpeg.Options{Quality: 60})
-	if f := run(b.Bytes()).Fault; f == nil || !f.Large || !strings.Contains(f.Text, "4400 x 4400") {
+	if f := run(b.Bytes()).Fault; f == nil || !f.Large || !strings.Contains(f.Text, "3600 x 3600") {
 		t.Errorf("%+v", f)
 	}
 	if got := size(run(b.Bytes(), "side", "1920")); got != "png 1920 1920" {
 		t.Error(got)
 	}
-	if got := size(run(b.Bytes(), "to", "jpeg")); got != "jpeg 4400 4400" {
+	if got := size(run(b.Bytes(), "to", "jpeg")); got != "jpeg 3600 3600" {
 		t.Error(got)
 	}
 }
