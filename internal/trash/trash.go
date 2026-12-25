@@ -2,11 +2,13 @@
 package trash
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/paths"
@@ -15,11 +17,14 @@ import (
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
+// answerWithin: перенос из Загрузок может ждать, пока человек ответит macOS, пускать ли туда.
+const answerWithin = 5 * time.Minute
+
 // Move: в Корзину, откуда можно вернуть, а не rm.
 func Move(path string) error {
 	switch {
-	case runner.Has("trash") && runtime.GOOS == "darwin":
-		return runner.Run("trash", path)
+	case runtime.GOOS == "darwin":
+		return finder(path)
 	case runner.Has("gio"):
 		return runner.Run("gio", "trash", path)
 	case runner.Has("trash-put"):
@@ -27,7 +32,27 @@ func Move(path string) error {
 	case runtime.GOOS == "linux":
 		return freedesktop(path)
 	}
-	return ui.Errorf("не нашёл, чем класть в Корзину (trash на macOS, gio на Linux); %s не тронут", path)
+	return ui.Errorf("не нашел, чем класть в Корзину; %s не тронут", path)
+}
+
+// finder просит саму систему: программа trash появилась только в macOS 15 и причину отказа называет неразборчиво.
+func finder(path string) error {
+	const move = `function run(a) {
+	ObjC.import("Foundation")
+	const e = $()
+	if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(a[0]), null, e)) throw ObjC.unwrap(e.localizedDescription)
+}`
+	ui.Println(ui.Dim("$ trash " + shellq.Join([]string{path})))
+	if runner.DryRun {
+		return nil
+	}
+	_, err := runner.OutputWithin(answerWithin, "osascript", "-l", "JavaScript", "-e", move, path)
+	if err == nil {
+		return nil
+	}
+	_, why, _ := strings.Cut(err.Error(), "execution error: ")
+	why = strings.TrimSuffix(strings.TrimPrefix(why, "Error: "), " (-2700)")
+	return ui.Errorf("macOS не приняла в Корзину: %s", cmp.Or(why, err.Error()))
 }
 
 // freedesktop: Корзина по спецификации freedesktop - так её видят файловые менеджеры Linux
