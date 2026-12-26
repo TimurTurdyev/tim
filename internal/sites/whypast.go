@@ -29,7 +29,9 @@ func WhyPast(ctx context.Context, host, server string, tell func(string)) (why.D
 		return d, nil
 	}
 	tell("сервер " + home.Alias + ": читаю журналы за сутки")
-	w, reason, err := askHome(ctx, home, v, page, true)
+	ask := question(v, page)
+	ask.Past = true
+	w, reason, err := askHome(ctx, home, ask)
 	if ctx.Err() != nil {
 		return why.Day{}, ctx.Err()
 	}

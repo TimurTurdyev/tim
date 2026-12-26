@@ -71,6 +71,11 @@ func (q *Quiet) Where(ctx context.Context, alias string) (Target, bool) {
 
 // Read выполняет скрипт на проверенной цели. Имя остается ради остальных настроек, но увести в другое место уже не может.
 func (q *Quiet) Read(ctx context.Context, limit time.Duration, script, alias string, to Target) (out, said string, err error) {
-	return runner.Ask(ctx, limit, script, "ssh", "-T", "-F", q.conf, "-l", to.User, "-p", to.Port,
+	return q.ReadHearing(ctx, limit, script, "", nil, alias, to)
+}
+
+// ReadHearing: то же, но heard зовется, как только скрипт напечатал строку mark.
+func (q *Quiet) ReadHearing(ctx context.Context, limit time.Duration, script, mark string, heard func(), alias string, to Target) (out, said string, err error) {
+	return runner.AskHearing(ctx, limit, script, mark, heard, "ssh", "-T", "-F", q.conf, "-l", to.User, "-p", to.Port,
 		"-o", "HostName="+strings.ReplaceAll(to.Host, "%", "%%"), "--", alias, "sh -s")
 }

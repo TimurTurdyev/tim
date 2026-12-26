@@ -88,6 +88,7 @@ type Why struct {
 	Bans        []string
 	Boxes       []WhyBox
 	Lost        WhyLost // только если страница ответила 403, 404 или 410
+	Watch       WhyWatch
 	Unread      []WhyUnread
 }
 
@@ -125,6 +126,17 @@ type WhyLog struct {
 	PageSince         time.Time // с какого времени журнал помнит страницу, если спрашивали о 404
 	PageAsked         int       // сколько раз ее открывали за это время, кроме tim
 	Links             []WhyLink // откуда на нее приходят
+	Timed             bool      // в строках есть время ответа. Дальше - только если спрашивали о медленном или о прошлом
+	OwnTook           time.Duration
+	Slow              []WhyPace // страницы, которые чаще всего собирались долго
+}
+
+// WhyPace: страница, которая бывает медленной: сколько раз ее открывали, сколько из них долго и сколько это заняло всего.
+type WhyPace struct {
+	Page        string
+	Asked, Slow int
+	Took, Worst time.Duration
+	Last        time.Time
 }
 
 // WhyLink: откуда приходят на страницу, которой нет: страница этого же сайта или имя чужого. People - сколько разных адресов.

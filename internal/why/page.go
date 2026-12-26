@@ -25,7 +25,7 @@ func (a Answer) Page() report.Report {
 		return r
 	}
 	var top report.Facts
-	if a.Key != "proxy" && a.Key != "no-net" {
+	if a.Key != "proxy" && a.Key != "no-net" && (a.Slow == nil || a.Who != Nobody) {
 		top = append(top, report.Fact{Key: "у кого", Value: whoWords[a.Who]})
 	}
 	if o := a.Outage; o != nil {
@@ -68,7 +68,11 @@ func (a Answer) Page() report.Report {
 		for _, n := range a.Near {
 			list = append(list, report.Fact{Key: before(n.Seconds), Value: n.Text})
 		}
-		r.Blocks = append(r.Blocks, report.Heading("До первой ошибки"), list)
+		head := "До первой ошибки"
+		if a.Slow != nil {
+			head = "До первого медленного ответа"
+		}
+		r.Blocks = append(r.Blocks, report.Heading(head), list)
 	}
 	if len(a.Facts) > 0 {
 		r.Blocks = append(r.Blocks, report.Heading("Что еще видно"))
@@ -85,6 +89,9 @@ func (a Answer) Page() report.Report {
 func (o Outage) words(now time.Time) string {
 	if o.page {
 		return o.lost(now)
+	}
+	if o.slow {
+		return o.slowly(now)
 	}
 	out := "с " + stamp(o.From, now) + ", уже " + ui.Short(now.Sub(o.From).Round(time.Second))
 	if o.Before.IsZero() {
@@ -104,6 +111,18 @@ func (o Outage) lost(now time.Time) string {
 		return "первый отказ в " + stamp(o.From, now) + bad + ". Хороших ответов в журнале нет, он с " + stamp(o.Since, now)
 	}
 	return "последний раз открылась в " + stamp(o.Before, now) + ", первый отказ в " + stamp(o.From, now) + bad
+}
+
+// slowly: страница бывает и быстрой, тогда важнее, какой она чаще.
+func (o Outage) slowly(now time.Time) string {
+	out := "с " + stamp(o.From, now)
+	if o.Before.IsZero() {
+		out += " или раньше: быстрых ответов до этого в журнале нет"
+	}
+	if !o.Before.IsZero() {
+		out += ", до этого открывалась быстро"
+	}
+	return out + fmt.Sprintf(". Медленных ответов %d из %d", o.Bad, o.Bad+o.Good)
 }
 
 // before: порядок событий одной секунды журналы не скажут.

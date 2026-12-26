@@ -37,6 +37,7 @@ type Day struct {
 	Since  time.Time    `json:"since,omitzero"` // с какого времени помнит журнал запросов
 	Falls  []Fall       `json:"falls"`
 	More   int          `json:"more,omitempty"` // сбоев до первого показанного
+	Slow   []PageTime   `json:"slow,omitempty"` // страницы, которые собирались дольше 2 с
 	Facts  []string     `json:"facts,omitempty"`
 	Todo   []Step       `json:"todo,omitempty"`
 	Unread []string     `json:"unread,omitempty"`
@@ -117,6 +118,9 @@ func Past(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Day {
 		}
 		if past.Stray > 0 {
 			d.Facts = append(d.Facts, "Кроме этого, отдельных ответов с ошибкой: "+strconv.Itoa(past.Stray)+", последний в "+stamp(past.StrayLast, a.Asked))
+		}
+		if d.Slow = slowPages(l.Slow); len(d.Slow) > 0 && !w.Shared {
+			d.Facts = append(d.Facts, paceWords(d.Slow))
 		}
 		if w.Shared && !l.Sorted {
 			d.Facts = append(d.Facts, "Журнал запросов общий с другими сайтами, имени сайта в нем нет: какие ошибки его, не видно")

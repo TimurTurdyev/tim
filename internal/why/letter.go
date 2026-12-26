@@ -62,7 +62,7 @@ func letter(a Answer, k string, words func() (said, todo string)) string {
 	if said == "" {
 		return ""
 	}
-	how := map[string]string{code: "отвечает ошибкой вместо страницы", gone: "отвечает \"страница не найдена\"", badCert: "браузер не считает безопасным"}[k]
+	how := map[string]string{code: "отвечает ошибкой вместо страницы", gone: "отвечает \"страница не найдена\"", badCert: "браузер не считает безопасным", slowly: "открывается медленно"}[k]
 	if how == "" {
 		how = "не открывается"
 	}

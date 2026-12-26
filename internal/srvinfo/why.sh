@@ -5,7 +5,7 @@ S=; if [ "$(id -u)" != 0 ]; then sudo -n true 2>/dev/null && S="sudo -n" || echo
 NOW=$(date +%s); FROM=$((NOW - SINCE)); OFF=$(date +%z); SELF=${SSH_CLIENT%% *}
 if command -v timeout >/dev/null 2>&1; then TO="timeout 4"; else TO=''; fi
 NICE="nice -n 10"
-left() { echo $((25 - $(date +%s) + NOW)); }
+left() { echo $((${LIMIT:-25} - $(date +%s) + NOW)); }
 late() { [ "$(left)" -gt 0 ] && return 1; echo "src|$1|late"; }
 # Журналом бывает файл или journal:<служба>.
 # state <журнал>: можно ли читать. Канал или /dev/stdout читать нельзя: такое чтение не кончится.
@@ -31,7 +31,7 @@ function clean(s){gsub(/[\001-\037\177|]/," ",s); return s}'
 
 # outages <имя>: журнал запросов со входа - в сбои и посетителей
 # FMT: log_format этого журнала, если он свой, "?" - разбирать нельзя; пусто - обычный combined. COMMON: в него пишут и соседи.
-outages() { PAGE="$PAGE" FMT="$FMT" SITE="$SITE" $NICE awk -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" -v COMMON="${COMMON:-0}" -v PAST="${PAST:-0}" -v BOOT="${BOOT:-0}" "$CIV"'
+outages() { PAGE="$PAGE" FMT="$FMT" SITE="$SITE" $NICE awk -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" -v COMMON="${COMMON:-0}" -v PAST="${PAST:-0}" -v BOOT="${BOOT:-0}" -v SLOW="${SLOW:-0}" "$CIV"'
 # loose: сколько в слове переменных, где бывает не ровно одно слово. Их задает посетитель, и считать слова после них нельзя.
 function loose(x,  v,c){ c=0; while(match(x,/\$[{]?[A-Za-z0-9_]+/)){ v=substr(x,RSTART+1,RLENGTH-1); if(!(v in Plain)) c++; x=substr(x,RSTART+RLENGTH) } return c }
 # seek: где в строке стоит переменная: кусок между кавычками, слово в нем и что к ней приклеено.
@@ -50,7 +50,7 @@ BEGIN{ PAGE=ENVIRON["PAGE"]; FMT=ENVIRON["FMT"]; SITE=ENVIRON["SITE"]; way=(FMT=
   gsub(/\$time_local/,"$time_local $zone",FMT); ns=split(FMT,S,"\"")
   if(seek("time","time_iso8601 time_local msec") && seek("ip","remote_addr") && seek("code","status") && ((Rq=whole("$request")) || seek("url","request_uri"))) way="own"
   else if(S[1] ~ /\[\$time_local \$zone\] *$/ && S[2]=="$request" && S[3] ~ /^ \$status( |$)/) way="usual"
-  if(way=="own"){ Rf=whole("$http_referer"); seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host") } }
+  if(way=="own"){ timed=seek("rt","request_time upstream_response_time"); Rf=whole("$http_referer"); seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host") } }
 function local(x,z){ zone=z; if(x!=pk){ pk=x; t=civ(substr(x,8,4),M[substr(x,4,3)],substr(x,1,2))*86400+substr(x,13,2)*3600+substr(x,16,2)*60-tz(z) } }
 # own: строка в своем формате. Посетитель может прислать что угодно, поэтому форма строки сверяется целиком.
 function own(  x,z){ if(index($0,"\\\"")){ gsub(/\\\\/,""); gsub(/\\"/,"") } if(NF!=ns) return 0; cs=0; ip=get("ip"); c=get("code"); x=get("time")
@@ -59,7 +59,7 @@ function own(  x,z){ if(index($0,"\\\"")){ gsub(/\\\\/,""); gsub(/\\"/,"") } if(
   else if(Qv["time"]=="time_local"){ z=substr(wd[Qw["time"]+1],1,5); if(x !~ /^[0-9][0-9]\/[A-Z][a-z][a-z]\/[0-9][0-9][0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ || z !~ /^[+-][0-9][0-9][0-9][0-9]$/) return 0; local(substr(x,1,17),z); s=t+substr(x,19,2) }
   else { if(x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9][+-][0-9][0-9]:[0-9][0-9]$/) return 0; zone=substr(x,20,3) substr(x,24,2)
     if(substr(x,1,16) zone!=pk){ pk=substr(x,1,16) zone; t=civ(substr(x,1,4),substr(x,6,2),substr(x,9,2))*86400+substr(x,12,2)*3600+substr(x,15,2)*60-tz(zone) } s=t+substr(x,18,2) }
-  if(Rq){ split($Rq,rq," "); url=rq[2]; h2=$Rq ~ / HTTP\/2/ } else { url=get("url"); h2=get("proto") ~ /^HTTP\/2/ }
+  rt=timed?get("rt"):""; rt=rt ~ /^[0-9]+[.][0-9]+$/?rt+0:""; if(Rq){ split($Rq,rq," "); url=rq[2]; h2=$Rq ~ / HTTP\/2/ } else { url=get("url"); h2=get("proto") ~ /^HTTP\/2/ }
   ua=Ua?$Ua:""; if(!Ua) short++; if(!byhost) return 1
   host=tolower(get("host")); if(host=="") return 0; sub(/:[0-9]+$/,"",host); sub(/[.]$/,"",host); return 1 }
 # usual: combined, в том числе с именем сайта впереди.
@@ -72,7 +72,7 @@ function flush(j,  c,q,z){ if(!g[j]) return; z=""; for(c in C){ split(c,q,SUBSEP
 # Посетителей помним до предела: при наплыве ботов память сервера дороже точного счета.
 function keep(X,k){ if((k in X) || kept>=30000) return; X[k]; kept++ }
 function saw(j,  q){
-  if(LOST ? c==404 || c==410 : c>=500 || c==CODE){
+  if(LOST ? c==404 || c==410 : SLOW ? rt>=SLOW : c>=500 || c==CODE){
     if(!g[j] || gs[j]>=5 && s-last[j]>120 || gs[j]>0 && s-last[j]>3600){ flush(j); g[j]++; from[j]=s; before[j]=lg[j]; nb[j]=0; gi[j]=0 } else gi[j]+=gs[j]
     if(!run[j]){rs[j]=s; rb[j]=lg[j]}
     run[j]++; if(run[j]<5){Rc[j,run[j]]=c; Ri[j,run[j]]=ip}
@@ -120,6 +120,9 @@ function told(  i,x,q,k,u,z,T,m,a){ for(i=1;i<=ng;i++) if(busy(Ga[i]-1800,Ga[i])
   k=0; for(x in Pb) T[++k]=x; for(i=1;i<=k;i++) again(T[i],0)
   for(k=0;k<5;k++){ u=0; for(i=1;i<=no;i++) if(Pt[i]>(u?Pt[u]:0)) u=i; if(!u) break; print "sole|" Po[u]; Pt[u]=0 }
   print "stray|" stray+0 "|" yf+0 "|" yl+0 "|" (Ne>20?Ne-20:0) }
+# pace: сколько собирались страницы. Страницу называем, только если ее открывали трое: в адресе бывает личное.
+function pace(){ if(!(p in Vn)){ if(kept>=30000) return; kept++ } Vn[p]++; if(rt>=(SLOW?SLOW:2)){ Vs[p]++; Vt[p]+=rt; if(rt>Vm[p]) Vm[p]=rt; Vl[p]=s; if(Vi[p]<3 && !((p SUBSEP ip) in Vp)){ Vp[p SUBSEP ip]; Vi[p]++ } } }
+function paces(  k,x,z){ for(k=0;k<5;k++){ z=""; for(x in Vs) if(Vs[x]>=3 && Vi[x]>=3 && (z=="" || Vt[x]>Vt[z] || Vt[x]==Vt[z] && x<z)) z=x; if(z=="") return; print "pace|" Vn[z] "|" Vs[z] "|" Vt[z] "|" Vm[z] "|" Vl[z] "|" z; delete Vs[z] } }
 function inner(a){ return a ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|f[cd])/ }
 # missed: названная страница, которой нет. Регистр важен. Ссылки на нее: со своего сайта - страница, с чужого - только имя.
 function missed(  r,h,q){ if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) return; q=url; sub(/\?.*/,"",q); if(q!=PE) return; asked++; saw("r"); if(c!=404 && c!=410) return
@@ -136,7 +139,7 @@ $0=="\001late"{ late=1; next }
   if(s<FROM) next
   same=url==PAGE && (c==CODE || !CODE && (c==499 || c==444))
   # Наш запрос под чужим именем: CDN подменил Host, и сказать, что его здесь не было, нельзя.
-  if(our){ if(alien){ if(same && s>=NOW-120) odd=1; next } ours++; ol=s; oc=c; if(same) hit=s; next }
+  if(our){ if(alien){ if(same && s>=NOW-120) odd=1; next } ours++; ol=s; oc=c; if(same){ hit=s; ot=rt } next }
   # Проверки самого сервера ничего не говорят о том, пускает ли он людей.
   if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) next
   # Что 443 открыт для людей, доказывает только HTTP/2: по HTTP/1.1 ходят и на 80, и балансировщик изнутри. Соседи годятся тоже.
@@ -144,14 +147,16 @@ $0=="\001late"{ late=1; next }
   if(PAST) beat()
   if(alien) next
   if(s>NOW-900 && U[ip]<4){ k=ip SUBSEP (length(ua)>60?substr(ua,length(ua)-60):ua); if(!(k in UA) && kept<30000){keep(UA,k); U[ip]++} }
-  if(LOST) next
+  if(LOST || SLOW && rt=="") next
   p=tolower(url)
   if(p ~ /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|txt|xml|mp4|webm|pdf|zip)(\?|$)/) next
-  if(PAST){ sub(/\?.*/,"",p); past(); next }
-  saw("p"); sub(/\?.*/,"",p); if(p==PP) saw("r")
+  sub(/\?.*/,"",p); if((SLOW || PAST) && rt!="" && c ~ /^2/) pace()
+  if(PAST){ past(); next }
+  saw("p"); if(p==PP) saw("r")
 }
 END{ if(zone) print "zone|" zone; if(late){ print "src|журнал запросов " FILE "|timeout"; exit }
-  print "log|" FILE "|" all+0 "|" bad+0 "|" byhost+0; print "seen|" seen+0 "|" sf+0 "|" sl+0 "|" n3+0 "|" gap+0 "|" site+0; print "own|" ours+0 "|" ol+0 "|" hit+0 "|" oc+0 "|" (short*2>all || byhost && (odd || !here))
+  print "log|" FILE "|" all+0 "|" bad+0 "|" byhost+0; print "seen|" seen+0 "|" sf+0 "|" sl+0 "|" n3+0 "|" gap+0 "|" site+0; print "own|" ours+0 "|" ol+0 "|" hit+0 "|" oc+0 "|" (short*2>all || byhost && (odd || !here)) (SLOW ? "|" ot : "")
+  if(timed && (SLOW || PAST)){ print "timed"; paces() }
   if(PAST) told()
   if(LOST){ print "asked|" fst+0 "|" asked+0; for(k=0;k<3;k++){ z=""; for(i in Fn) if(Fn[i]>=3 && (z=="" || Fn[i]>Fn[z] || Fn[i]==Fn[z] && i<z)) z=i; if(z=="") break; print z "|" Fn[z]; delete Fn[z] } }
   for(i in near) print "me|" i; for(i in me) if(U[i]>=4) sh=1
@@ -537,5 +542,11 @@ elif ! late docker; then
   case $r in 0) [ -z "$I" ] || $TO $D inspect -f 'x|{{slice .ID 0 12}}|{{.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{.State.FinishedAt}}|{{.State.ExitCode}}|{{range $p,$b := .HostConfig.PortBindings}}{{range $b}}{{.HostPort}} {{end}}{{end}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' $(echo "$I" | head -60) 2>/dev/null;;
   124) echo "src|docker|timeout";; *) if [ -n "$S" ] || [ "$(id -u)" = 0 ]; then echo "src|docker|down"; else echo "src|docker|denied"; fi;; esac
 fi
+echo @@watch
+if [ -z "$WATCH" ]; then :
+elif [ -z "$S" ] && [ "$(id -u)" != 0 ]; then echo "src|процессы сервера|denied"
+elif [ -z "$SOCKS" ]; then echo "src|процессы сервера|none"
+elif [ "$(left)" -lt 6 ]; then echo "src|процессы сервера|late"
+else [ "$LOOK" -lt "$(left)" ] || LOOK=$(($(left) - 1)); watched "$LOOK"; fi
 echo @@spent; echo "$(($(date +%s) - NOW))"
 echo @@end

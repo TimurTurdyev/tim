@@ -60,8 +60,13 @@ func Why(ctx context.Context, host, page, server string, tell func(string)) (why
 		a = why.NoServer(a, r, noHome(home), false)
 		return elsewhere(a, home.Choice), nil
 	}
-	tell("сервер " + home.Alias + ": читаю журналы")
-	w, reason, err := askHome(ctx, home, v, page, false)
+	ask := question(v, page)
+	tries := lookAgain(ctx, r, &ask)
+	if tell("сервер " + home.Alias + ": читаю журналы"); ask.Look > 0 {
+		tell("потом открою страницу еще раз и посмотрю, чем занят сервер")
+	}
+	w, reason, err := askHome(ctx, home, ask)
+	again := tries()
 	if ctx.Err() != nil {
 		return why.Answer{}, ctx.Err()
 	}
@@ -77,7 +82,11 @@ func Why(ctx context.Context, host, page, server string, tell func(string)) (why
 	}
 	to := visit(ctx, home, r, w, a.Asked)
 	to.Page = page
-	a = why.Inside(a, r, w, to)
+	if a.Key == why.SlowPage {
+		a = why.Slowly(a, r, w, to, again)
+	} else {
+		a = why.Inside(a, r, w, to)
+	}
 	switch {
 	case a.Key == "no-site":
 		servers.ForgetHome(r.Host, home.Alias)
@@ -103,10 +112,15 @@ func blocked(r *reach.Result) bool {
 	return r.Stop == reach.TCP || r.Stop == reach.TLS && r.Leaf == nil
 }
 
-// askHome: один заход на сервер. reason - почему не вышло.
-func askHome(ctx context.Context, home servers.Home, v why.Views, page string, past bool) (w srvinfo.Why, reason string, err error) {
+// question: о чем спросить сервер после взгляда снаружи.
+func question(v why.Views, page string) srvinfo.WhyAsk {
 	r := v.First
-	w, err = servers.AskWhy(ctx, home, srvinfo.WhyAsk{Site: r.Host, Page: page, Status: r.Status, Blocked: blocked(r), BadCert: r.Leaf != nil && r.Stop == reach.TLS, Past: past})
+	return srvinfo.WhyAsk{Site: r.Host, Page: page, Status: r.Status, Blocked: blocked(r), BadCert: r.Leaf != nil && r.Stop == reach.TLS}
+}
+
+// askHome: один заход на сервер. reason - почему не вышло.
+func askHome(ctx context.Context, home servers.Home, ask srvinfo.WhyAsk) (w srvinfo.Why, reason string, err error) {
+	w, err = servers.AskWhy(ctx, home, ask)
 	if t := (*srvinfo.Trouble)(nil); errors.As(err, &t) {
 		return w, "на " + home.Alias + " не зайти, " + t.Text, err
 	} else if err != nil {

@@ -130,7 +130,7 @@ func AskWhy(ctx context.Context, h Home, ask srvinfo.WhyAsk) (srvinfo.Why, error
 	if !ok {
 		return srvinfo.Why{}, &srvinfo.Trouble{Text: "ssh не сказал, куда ведет " + h.Alias}
 	}
-	return srvinfo.AskWhy(ctx, q, h.Alias, to, srvinfo.WhyScript(ask))
+	return srvinfo.AskWhy(ctx, q, h.Alias, to, ask)
 }
 
 // OtherThan: остальные серверы списка.

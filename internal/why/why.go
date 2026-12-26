@@ -44,7 +44,9 @@ const (
 	badCert = "cert"
 	code    = "code"
 	proxied = "proxy"
-	gone    = "gone" // только для письма: сайт говорит, что страницы нет
+	// Только для письма: сайт говорит, что страницы нет; сайт открывается, но долго.
+	gone   = "gone"
+	slowly = "slowly"
 )
 
 // Answer: ответ на "почему".
@@ -60,6 +62,7 @@ type Answer struct {
 	Who     string       `json:"who"`
 	Server  string       `json:"server,omitempty"`
 	Outage  *Outage      `json:"outage,omitempty"`
+	Slow    *Slow        `json:"slow,omitempty"` // только если страница открывается, но медленно
 	Proof   *Proof       `json:"proof,omitempty"`
 	Near    []Neighbor   `json:"near,omitempty"`
 	Facts   []string     `json:"facts,omitempty"`
@@ -79,6 +82,7 @@ type Outage struct {
 	Codes  string    `json:"codes,omitempty"`
 	Since  time.Time `json:"log_since,omitzero"` // с какого времени журнал помнит страницу, которой нет
 	page   bool
+	slow   bool
 }
 
 // Proof: строка журнала, которая доказывает ответ.
@@ -189,6 +193,9 @@ func Outside(v Views, now time.Time) (a Answer, inside bool) {
 		if v.Blip != "" {
 			a.Level = report.Warn
 			return say("open", "Открывается, но не с первого раза", Nobody, Seen)
+		}
+		if r.First >= SlowFrom {
+			return slowPage(a, r), true
 		}
 		return say("open", r.Text, Nobody, Seen)
 	case k == proxied:

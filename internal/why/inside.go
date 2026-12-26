@@ -50,19 +50,7 @@ type Visit struct {
 
 // Inside дополняет взгляд снаружи тем, что рассказал сервер.
 func Inside(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Answer {
-	j := &judge{a: &a, w: w, kind: kind(r), r: r, Visit: to}
-	a.Server, a.Unread = to.Alias, nil
-	for _, u := range w.Unread {
-		a.Unread = append(a.Unread, u.What+": "+unreadWhy[u.Why])
-	}
-	if d := a.Asked.Sub(w.Now).Abs(); w.Now.IsZero() {
-		j.w.Now = a.Asked
-	} else {
-		if d > time.Minute {
-			a.Facts = append(a.Facts, "Часы сервера расходятся с твоими на "+ui.Short(d))
-		}
-		a.Asked = w.Now // дальше все время по часам сервера
-	}
+	j := newJudge(&a, r, w, to)
 	j.w.Errors = slices.Clone(w.Errors)
 	for i, e := range w.Errors { // ошибка прошлого запуска или страницы, открытой в браузере, о нынешнем ответе не говорит
 		j.w.Errors[i].Mine = e.Mine && j.recent(e.Last)
@@ -76,6 +64,7 @@ func Inside(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Answer {
 	if !j.cause() {
 		j.guess()
 	}
+	held := j.hold()
 	j.facts()
 	if j.missing() && a.Who == Nobody && slices.Contains(same, a.Key) {
 		a.Who = All
@@ -91,7 +80,11 @@ func Inside(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Answer {
 		}
 		key = "near"
 	}
-	if words, ok := told[key]; ok && a.Who != Me && (a.Sure != Near || j.answered()) {
+	words, ok := told[key]
+	if held[0] != "" && a.Sure == Seen {
+		words = held
+	}
+	if ok && a.Who != Me && (a.Sure != Near || j.answered()) {
 		a.Letter = letter(a, j.how(), func() (string, string) { return words[0], words[1] })
 	}
 	served := j.served()

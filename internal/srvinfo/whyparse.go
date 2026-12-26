@@ -13,9 +13,9 @@ import (
 
 var (
 	ported   = regexp.MustCompile(`:\d+$`)
-	whyParts = []string{"clock", "load", "web", "conf", "disk", "log", "errors", "up", "units", "apt", "site", "lost", "docker"}
+	whyParts = []string{"clock", "load", "web", "conf", "disk", "log", "errors", "up", "units", "apt", "site", "lost", "docker", "watch"}
 	whyNames = map[string]string{"conf": "настройки веб-сервера", "disk": "место на дисках", "log": WhyRequests, "errors": WhyErrors,
-		"up": "приложение", "units": "журнал системы", "apt": "история apt", "site": "папка сайта", "lost": "файлы сайта", "docker": "docker"}
+		"up": "приложение", "units": "журнал системы", "apt": "история apt", "site": "папка сайта", "lost": "файлы сайта", "docker": "docker", "watch": "процессы сервера"}
 )
 
 func fields(line string, n int) []string {
@@ -111,6 +111,7 @@ func ParseWhy(out string) Why {
 	}
 	w.lost(sec["lost"])
 	w.boxes(sec["docker"])
+	w.watch(sec["ready"])
 	return w
 }
 
@@ -219,6 +220,13 @@ func (w *Why) logs(lines []string) {
 			cur.Good[f[1]] = moment(f[2])
 		case "own":
 			cur.Own, cur.OwnLast, cur.OwnHit, cur.OwnCode, cur.Nameless = number(f[1]), moment(f[2]), moment(f[3]), number(f[4]), f[5] == "1"
+			if f[6] != "" {
+				cur.OwnTook = seconds(f[6])
+			}
+		case "timed":
+			cur.Timed = true
+		case "pace":
+			cur.Slow = append(cur.Slow, WhyPace{Page: plain(f[6][:min(len(f[6]), 120)]), Asked: number(f[1]), Slow: number(f[2]), Took: seconds(f[3]), Worst: seconds(f[4]), Last: moment(f[5])})
 		case "o":
 			cur.Outages = append(cur.Outages, WhyOutage{Of: f[1], From: moment(f[2]), Last: moment(f[3]), Bad: number(f[4]), Inside: number(f[5]), Before: moment(f[6]),
 				After: number(f[7]), LastOK: moment(f[8]), Codes: strings.TrimSpace(f[9])})
