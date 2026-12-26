@@ -111,3 +111,9 @@ func (d *Diff) told() []string {
 	}
 	return out
 }
+
+// Plain: исход проверки словами для клиента и что с ним сделать; пусто - таких слов нет.
+func (v Verdict) Plain() (said, todo string) {
+	w := plainWords[v.class()]
+	return w.said, w.todo
+}

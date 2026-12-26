@@ -1,6 +1,7 @@
 package reach
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -13,6 +14,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +28,9 @@ import (
 	"github.com/TimurTurdyev/tim/report"
 )
 
+// simplePath: путь, который можно без оглядки повторить в запросе и в журнале.
+var simplePath = regexp.MustCompile(`^/[A-Za-z0-9._~/-]{0,200}$`)
+
 // walk: один проход по шагам.
 type walk struct {
 	ctx context.Context
@@ -37,6 +42,7 @@ type walk struct {
 type tries struct {
 	mu   sync.Mutex
 	errs map[string]error
+	open func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 func (w *walk) all() {
@@ -172,7 +178,7 @@ func (w *walk) connect(list []netip.Addr) net.Conn {
 	w.ask(Route)
 	ctx, cancel := context.WithTimeout(w.ctx, w.o.Limits.TCP)
 	defer cancel()
-	seen := &tries{errs: map[string]error{}}
+	seen := &tries{errs: map[string]error{}, open: w.o.Dial}
 	start := time.Now()
 	conn, err := webnet.DialAny(ctx, seen.dial, "tcp", w.r.Addrs, "443")
 	took := time.Since(start)
@@ -235,7 +241,7 @@ func (w Way) words() string {
 }
 
 func (t *tries) dial(ctx context.Context, network, address string) (net.Conn, error) {
-	conn, err := webnet.DialContext(ctx, network, address)
+	conn, err := t.open(ctx, network, address)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		host, _, _ := net.SplitHostPort(address)
 		t.mu.Lock()
@@ -330,7 +336,7 @@ func (w *walk) request(conn *tls.Conn) {
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() { first = time.Now() },
 		WroteRequest: func(httptrace.WroteRequestInfo) { sent.CompareAndSwap(0, time.Now().UnixNano()) }})
 	start := time.Now()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+w.r.Host+"/", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+w.r.Host+cmp.Or(w.o.Path, "/"), nil)
 	var resp *http.Response
 	if err == nil {
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh) tim")
@@ -375,14 +381,18 @@ func readPage(resp *http.Response, limit int64) *Page {
 
 func (w *walk) answer(resp *http.Response, took time.Duration) {
 	w.r.Status, w.r.Brief = resp.StatusCode, strconv.Itoa(resp.StatusCode)
+	w.r.Cookie = len(resp.Header.Values("Set-Cookie")) > 0
 	if loc, err := resp.Location(); err == nil && resp.StatusCode/100 == 3 {
 		w.r.Redirect = (&url.URL{Scheme: loc.Scheme, Host: loc.Host}).String()
+		if path := cmp.Or(loc.EscapedPath(), "/"); loc.RawQuery == "" && simplePath.MatchString(path) {
+			w.r.Next = path
+		}
 	}
 	text, note := fmt.Sprintf("%d за %s", resp.StatusCode, ms(took)), ""
 	switch {
 	case resp.StatusCode >= 500:
 		w.r.Level, w.r.Text = report.Bad, fmt.Sprintf("Сервер отвечает ошибкой %d", resp.StatusCode)
-		w.r.Fix = "Сеть и сертификат в порядке, причина на сервере: журнал - tim server <алиас> --run errors"
+		w.r.Fix = "Сеть и сертификат в порядке, причина на сервере: tim why " + w.r.Host
 	case resp.StatusCode >= 400:
 		w.r.Level, w.r.Text = report.Warn, fmt.Sprintf("Сайт отвечает, но кодом %d", resp.StatusCode)
 	case w.r.Redirect != "":

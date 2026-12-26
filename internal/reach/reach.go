@@ -5,6 +5,7 @@ package reach
 import (
 	"context"
 	"crypto/x509"
+	"net"
 	"net/netip"
 	"slices"
 	"time"
@@ -83,6 +84,8 @@ type Result struct {
 	CertTill time.Time    `json:"cert_until,omitzero"`
 	Status   int          `json:"status,omitempty"`
 	Redirect string       `json:"redirect,omitempty"` // куда отправил ответ, без пути и параметров
+	Next     string       `json:"-"`                  // страница, на которую он отправил, если ее путь простой и без параметров
+	Cookie   bool         `json:"-"`                  // ответ ставил cookie
 	Proxy    bool         `json:"proxy,omitempty"`    // для адреса задан прокси, запроса не было
 
 	// Err и Leaf нужны только сразу после проверки: чем оборвалось и какой сертификат показал сервер, даже непринятый.
@@ -115,6 +118,10 @@ type Options struct {
 	Rule func(peer netip.Addr) string
 	// Lookup: откуда взять адреса; nil - спросить систему. Соединение идет только с тем, что вернулось.
 	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
+	// Dial: чем соединяться; nil - обычным путем системы.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+	// Path: какую страницу открыть; пусто - главную.
+	Path string
 	// Page: сколько байт страницы прочитать после ответа; 0 - тело не читается. На итог шагов чтение не влияет.
 	Page int64
 }
@@ -150,6 +157,9 @@ func Run(ctx context.Context, host string, o Options) *Result {
 	}
 	if o.Way == nil {
 		o.Way = SystemWay
+	}
+	if o.Dial == nil {
+		o.Dial = webnet.DialContext
 	}
 	if o.Lookup == nil {
 		o.Lookup = webnet.Lookup

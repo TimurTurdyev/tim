@@ -246,6 +246,9 @@ func (l *Look) public() []netip.Addr {
 	return slices.DeleteFunc(l.addrs(), func(a netip.Addr) bool { return !Public(a) })
 }
 
+// Addrs: внешние адреса имени, как их назвал публичный DNS.
+func (l *Look) Addrs() []netip.Addr { return l.public() }
+
 func certOf(web *reach.Result) *Cert {
 	if web.Leaf == nil {
 		return nil
