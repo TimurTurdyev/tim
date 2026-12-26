@@ -1,0 +1,99 @@
+package why
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/TimurTurdyev/tim/internal/ui"
+	"github.com/TimurTurdyev/tim/report"
+)
+
+var whoWords = map[string]string{All: "у всех", Others: "не только у тебя, у других тоже", Part: "у части посетителей", Me: "только у тебя", Nobody: "неизвестно"}
+
+// Page: ответ для глаз. Сначала то, что надо знать и сказать клиенту, доказательства ниже.
+func (a Answer) Page() report.Report {
+	r := report.Report{Schema: "tim.why/1", Title: a.Site, Verdict: report.Verdict{Level: a.Level, Text: a.Text}, Data: a}
+	if a.Level == report.OK {
+		for _, f := range a.Facts {
+			r.Blocks = append(r.Blocks, report.Note(f))
+		}
+		return r
+	}
+	var top report.Facts
+	if a.Key != "proxy" && a.Key != "no-net" {
+		top = append(top, report.Fact{Key: "у кого", Value: whoWords[a.Who]})
+	}
+	if o := a.Outage; o != nil {
+		top = append(top, report.Fact{Key: "когда", Value: o.words(a.Asked)})
+	}
+	if a.Outside != "" && !strings.Contains(a.Text, a.Outside) {
+		top = append(top, report.Fact{Key: "снаружи", Value: a.Outside})
+	}
+	r.Blocks = append(r.Blocks, top)
+	if a.Letter != "" {
+		r.Blocks = append(r.Blocks, report.Facts{{Key: "клиенту", Value: a.Letter}})
+	}
+	var next report.Next
+	for _, s := range a.Todo {
+		switch {
+		case s.Command == "":
+			r.Blocks = append(r.Blocks, report.Facts{{Key: "сделать", Value: s.Text}})
+			continue
+		case !strings.HasPrefix(s.Command, "tim "): // чужую команду окно не выполняет, поэтому она видна целиком
+			r.Blocks = append(r.Blocks, report.Facts{{Key: s.Text, Value: s.Command}})
+			continue
+		}
+		next = append(next, report.Step{Text: s.Text, Command: s.Command})
+	}
+	if len(next) > 0 {
+		r.Blocks = append(r.Blocks, next)
+	}
+	if p := a.Proof; p != nil {
+		from := p.Source
+		if a.Server != "" {
+			from += " на " + a.Server
+		}
+		if !p.At.IsZero() {
+			from += ", " + stamp(p.At, a.Asked)
+		}
+		r.Blocks = append(r.Blocks, report.Heading("Улика"), report.Facts{{Key: "строка", Value: p.Line}, {Key: "откуда", Value: from}})
+	}
+	if len(a.Near) > 0 {
+		list := report.Facts{}
+		for _, n := range a.Near {
+			list = append(list, report.Fact{Key: before(n.Seconds), Value: n.Text})
+		}
+		r.Blocks = append(r.Blocks, report.Heading("До первой ошибки"), list)
+	}
+	if len(a.Facts) > 0 {
+		r.Blocks = append(r.Blocks, report.Heading("Что еще видно"))
+		for _, f := range a.Facts {
+			r.Blocks = append(r.Blocks, report.Note(f))
+		}
+	}
+	if len(a.Unread) > 0 {
+		r.Blocks = append(r.Blocks, report.Note("Не прочитано: "+strings.Join(a.Unread, "; ")))
+	}
+	return r
+}
+
+func (o Outage) words(now time.Time) string {
+	out := "с " + stamp(o.From, now) + ", уже " + ui.Short(now.Sub(o.From).Round(time.Second))
+	if o.Before.IsZero() {
+		out = "с " + stamp(o.From, now) + " или раньше: хороших ответов до этого в журнале нет"
+	}
+	if o.Bad == 0 {
+		return out
+	}
+	out += fmt.Sprintf(". Ошибок %d из %d ответов", o.Bad, o.Bad+o.Good)
+	return out
+}
+
+// before: порядок событий одной секунды журналы не скажут.
+func before(sec int) string {
+	if sec <= 1 {
+		return "в ту же секунду"
+	}
+	return "за " + ui.Short(time.Duration(sec)*time.Second)
+}

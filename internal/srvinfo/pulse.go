@@ -75,6 +75,11 @@ type Trouble struct {
 
 func (t *Trouble) Error() string { return t.Text }
 
+// Silent: сервер не ответил на вход совсем, а не отказал.
+func (t *Trouble) Silent() bool {
+	return !t.Stop && !t.In && (strings.HasPrefix(t.Text, "нет ответа") || t.Text == "соединение не установилось вовремя" || t.Text == "до сервера нет пути")
+}
+
 func (p Pulse) HasMem() bool  { return p.MemTotal > 0 }
 func (p Pulse) HasDisk() bool { return p.DiskSize > 0 }
 
@@ -118,7 +123,7 @@ func AskPulse(ctx context.Context, q *sshx.Quiet, alias string, to sshx.Target) 
 func pulseOf(out, said string, err error) (Pulse, error) {
 	lines := strings.Split(strings.ReplaceAll(out, "\r", ""), "\n")
 	if !slices.Contains(lines, "@@end") {
-		return Pulse{}, troubleOf(slices.Contains(lines, "@@load"), said, err)
+		return Pulse{}, troubleOf(slices.Contains(lines, "@@load"), PulseLimit, said, err)
 	}
 	p := ParsePulse(out)
 	if !p.HasLoad && !p.HasMem() && !p.HasDisk() {
@@ -129,11 +134,11 @@ func pulseOf(out, said string, err error) (Pulse, error) {
 
 // troubleOf: повторять можно только то, что бывает от сети. Непонятное останавливает: вдруг это отказ. began - сервер уже
 // начал отвечать, значит, пустил.
-func troubleOf(began bool, said string, err error) error {
+func troubleOf(began bool, limit time.Duration, said string, err error) error {
 	code := runner.ExitCode(err)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return &Trouble{Text: "нет ответа " + ui.Short(PulseLimit)}
+		return &Trouble{Text: "нет ответа " + ui.Short(limit)}
 	case began:
 		return &Trouble{Text: "ответ оборвался на середине"}
 	case errors.Is(err, runner.ErrNoProgram):

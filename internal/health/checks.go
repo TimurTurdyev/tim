@@ -86,11 +86,20 @@ func SiteOf(site string, page *inspect.Page, err error) Check {
 	c := SiteCheck(page.Status, nil)
 	switch {
 	case page.Status >= 500:
-		c.Fix = "ошибка на сервере сайта: журнал - tim server <алиас> --run errors"
+		c.Fix = "ошибка на сервере сайта" + whyLine(site)
 	case page.Status >= 400:
 		c.Fix = "куда ведет и что отвечает: tim http " + site + " -L"
 	}
 	return c
+}
+
+// whyLine: site бывает адресом с путем, а команда ждет имя. Другой порт и http она не разбирает.
+func whyLine(site string) string {
+	host, _, _ := strings.Cut(strings.TrimPrefix(site, "https://"), "/")
+	if strings.Contains(host, ":") {
+		return ""
+	}
+	return ", найти причину: tim why " + host
 }
 
 // answeredBy: другой адрес, на котором закончилось перенаправление. Путь и параметры не называются: в них бывают ключи.
@@ -129,7 +138,7 @@ func elsewhere(site, by string, page *inspect.Page, err error) Check {
 		c.Detail = fmt.Sprintf("перенаправляет на %s, а там %d", by, page.Status)
 	}
 	if by == ownPage && err == nil && page.Status >= 500 {
-		c.By, c.Fix = by, "ошибка на сервере сайта: журнал - tim server <алиас> --run errors"
+		c.By, c.Fix = by, "ошибка на сервере сайта"+whyLine(site)
 		return c
 	}
 	c.By, c.Fix = by, "куда ведет сайт: tim http "+site+" -L"
