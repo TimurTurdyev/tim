@@ -33,6 +33,10 @@ func keptPath() string { return paths.State("why-server", "servers.json") }
 // HomeOf ищет сервер сайта без захода по ssh: по адресу, по прошлому разбору, по сохраненным обходам.
 func HomeOf(ctx context.Context, site string, addrs []netip.Addr) Home {
 	list := List()
+	past, _ := cache.Load[map[string]homeLink](keptPath())
+	if confirm(ctx, list, addrs, past.Value[site].Alias) {
+		list = List()
+	}
 	var all, same []string
 	for _, l := range list {
 		all = append(all, l.Alias)
@@ -41,11 +45,8 @@ func HomeOf(ctx context.Context, site string, addrs []netip.Addr) Home {
 		}
 	}
 	if len(same) == 0 {
-		if e, ok := cache.Load[map[string]homeLink](keptPath()); ok {
-			k := e.Value[site]
-			if slices.ContainsFunc(list, func(l Listed) bool { return l.Alias == k.Alias && l.Login == k.Login }) {
-				same = []string{k.Alias}
-			}
+		if k := past.Value[site]; slices.ContainsFunc(list, func(l Listed) bool { return l.Alias == k.Alias && l.Login == k.Login }) {
+			same = []string{k.Alias}
 		}
 	}
 	if len(same) == 0 {
@@ -62,6 +63,18 @@ func HomeOf(ctx context.Context, site string, addrs []netip.Addr) Home {
 		all = same
 	}
 	return Home{Choice: all}
+}
+
+// confirm спрашивает ssh о входах, похожих на нужный: когда в конфиге есть Include или Match, своему чтению адреса tim
+// не верит, а прежние ответы ssh после любой правки конфига забывает. Без похожих - false.
+func confirm(ctx context.Context, list []Listed, addrs []netip.Addr, kept string) (asked bool) {
+	for _, l := range list {
+		if l.Login == "" && (l.Alias == kept || slices.ContainsFunc(addrsOf(ctx, "@"+l.near), func(a netip.Addr) bool { return slices.Contains(addrs, a) })) {
+			resolve(l.Alias)
+			asked = true
+		}
+	}
+	return asked
 }
 
 // AddrsOf: адреса, на которые ведет вход alias.

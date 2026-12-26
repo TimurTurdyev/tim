@@ -26,6 +26,7 @@ type Listed struct {
 	Server
 	Login string
 	key   string
+	near  string // адрес из конфига, которому без ssh верить нельзя
 }
 
 func answersPath() string { return paths.State("ssh-where", "where.json") }
@@ -71,7 +72,7 @@ func List() []Listed {
 		if l.Off || l.Git {
 			continue
 		}
-		one, w := Listed{Server: Server{Alias: l.Alias}}, way{l.Alias, l.Address(), l.User == "root"}
+		one, w := Listed{Server: Server{Alias: l.Alias}, near: l.Address()}, way{l.Alias, l.Address(), l.User == "root"}
 		t, ok := where[l.Alias]
 		if !ok && !l.Unsure && l.User != "" && l.Address() != "" {
 			t, ok = sshx.Target{Host: l.Host, User: l.User, Port: l.Port}, true
