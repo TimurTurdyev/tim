@@ -50,7 +50,7 @@ BEGIN{ PAGE=ENVIRON["PAGE"]; FMT=ENVIRON["FMT"]; SITE=ENVIRON["SITE"]; way=(FMT=
   gsub(/\$time_local/,"$time_local $zone",FMT); ns=split(FMT,S,"\"")
   if(seek("time","time_iso8601 time_local msec") && seek("ip","remote_addr") && seek("code","status") && ((Rq=whole("$request")) || seek("url","request_uri"))) way="own"
   else if(S[1] ~ /\[\$time_local \$zone\] *$/ && S[2]=="$request" && S[3] ~ /^ \$status( |$)/) way="usual"
-  if(way=="own"){ seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host") } }
+  if(way=="own"){ Rf=whole("$http_referer"); seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host") } }
 function local(x,z){ zone=z; if(x!=pk){ pk=x; t=civ(substr(x,8,4),M[substr(x,4,3)],substr(x,1,2))*86400+substr(x,13,2)*3600+substr(x,16,2)*60-tz(z) } }
 # own: строка в своем формате. Посетитель может прислать что угодно, поэтому форма строки сверяется целиком.
 function own(  x,z){ if(index($0,"\\\"")){ gsub(/\\\\/,""); gsub(/\\"/,"") } if(NF!=ns) return 0; cs=0; ip=get("ip"); c=get("code"); x=get("time")
@@ -72,14 +72,14 @@ function flush(j,  c,q,z){ if(!g[j]) return; z=""; for(c in C){ split(c,q,SUBSEP
 # Посетителей помним до предела: при наплыве ботов память сервера дороже точного счета.
 function keep(X,k){ if((k in X) || kept>=30000) return; X[k]; kept++ }
 function saw(j,  q){
-  if(c>=500 || c==CODE){
+  if(LOST ? c==404 || c==410 : c>=500 || c==CODE){
     if(!g[j] || gs[j]>=5 && s-last[j]>120 || gs[j]>0 && s-last[j]>3600){ flush(j); g[j]++; from[j]=s; before[j]=lg[j]; nb[j]=0; gi[j]=0 } else gi[j]+=gs[j]
     if(!run[j]){rs[j]=s; rb[j]=lg[j]}
     run[j]++; if(run[j]<5){Rc[j,run[j]]=c; Ri[j,run[j]]=ip}
     # Сайт в основном работал, а теперь одни ошибки: сбой считаем с начала сплошных.
     if(run[j]==5 && gi[j]>2*(nb[j]-4)){ flush(j); g[j]++; from[j]=rs[j]; before[j]=rb[j]; nb[j]=4; gi[j]=0; for(q=1;q<5;q++){C[j,g[j],Rc[j,q]]++; keep(B,j SUBSEP g[j] SUBSEP Ri[j,q])} }
     gs[j]=0; last[j]=s; nb[j]++; C[j,g[j],c]++; keep(B,j SUBSEP g[j] SUBSEP ip)
-  } else if(c ~ /^2/){ run[j]=0; lg[j]=s; if(g[j]){gs[j]++; keep(G,j SUBSEP g[j] SUBSEP ip)} } }
+  } else if(c ~ /^2/ || LOST && c==304){ run[j]=0; lg[j]=s; if(g[j]){gs[j]++; keep(G,j SUBSEP g[j] SUBSEP ip)} } }
 function count(X,j,  x,q,k){ k=0; for(x in X){ split(x,q,SUBSEP); if(q[1]==j && q[2]==g[j] && (sh || !(q[3] in me))) k++ } return k }
 # Прошлые сбои. Сбой - ошибки, между которыми меньше пяти хороших ответов подряд; en - первый хороший ответ после него.
 # TB и TG - сколько всего было плохих и хороших: разность на концах сбоя и есть его счет, даже если он склеен из двух.
@@ -121,10 +121,16 @@ function told(  i,x,q,k,u,z,T,m,a){ for(i=1;i<=ng;i++) if(busy(Ga[i]-1800,Ga[i])
   for(k=0;k<5;k++){ u=0; for(i=1;i<=no;i++) if(Pt[i]>(u?Pt[u]:0)) u=i; if(!u) break; print "sole|" Po[u]; Pt[u]=0 }
   print "stray|" stray+0 "|" yf+0 "|" yl+0 "|" (Ne>20?Ne-20:0) }
 function inner(a){ return a ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|f[cd])/ }
-BEGIN{ split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",a," "); for(i in a) M[a[i]]=i; k=split(IPS,a," "); for(i=1;i<=k;i++) mine[a[i]]; mine[SELF]; PP=tolower(PAGE); sub(/\?.*/,"",PP) }
+# missed: названная страница, которой нет. Регистр важен. Ссылки на нее: со своего сайта - страница, с чужого - только имя.
+function missed(  r,h,q){ if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) return; q=url; sub(/\?.*/,"",q); if(q!=PE) return; asked++; saw("r"); if(c!=404 && c!=410) return
+  r=way=="own"?(Rf?$Rf:""):$4; if(r !~ /^https?:\/\/[A-Za-z0-9.-]+(:[0-9]+)?(\/|$)/) return; sub(/^https?:\/\//,"",r); h=tolower(r); sub(/[:\/].*/,"",h); sub(/^[^\/]*/,"",r); sub(/[?#].*/,"",r)
+  if(h==SITE || h=="www." SITE || "www." h==SITE){ if(r=="") r="/"; if(r==PE) return; r="ref|" r } else { if(h !~ /[.][a-z][a-z]+$/ || h ~ /[.](local|lan|internal|corp|home|test)$/) return; r="from|" h }
+  if(!((r SUBSEP ip) in Fs) && kept<30000){ Fs[r SUBSEP ip]; Fn[r]++; kept++ } }
+BEGIN{ LOST=CODE==404 || CODE==410; PE=PAGE; sub(/\?.*/,"",PE); split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",a," "); for(i in a) M[a[i]]=i; k=split(IPS,a," "); for(i=1;i<=k;i++) mine[a[i]]; mine[SELF]; PP=tolower(PAGE); sub(/\?.*/,"",PP) }
 $0=="\001late"{ late=1; next }
 { late=0; all++; our=($0 ~ /\(Macintosh\) tim"|tim-audit/); good=way=="own"?own():way=="usual"?usual():0; if(our) me[ip]; if(!good){bad++; next}
   if(!fst) fst=s
+  if(LOST && !our && !(byhost && host!=SITE)) missed()
   if(our && s>=NOW-120) near[ip]
   alien=byhost && host!=SITE; if(!alien) here=1
   if(s<FROM) next
@@ -138,6 +144,7 @@ $0=="\001late"{ late=1; next }
   if(PAST) beat()
   if(alien) next
   if(s>NOW-900 && U[ip]<4){ k=ip SUBSEP (length(ua)>60?substr(ua,length(ua)-60):ua); if(!(k in UA) && kept<30000){keep(UA,k); U[ip]++} }
+  if(LOST) next
   p=tolower(url)
   if(p ~ /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|txt|xml|mp4|webm|pdf|zip)(\?|$)/) next
   if(PAST){ sub(/\?.*/,"",p); past(); next }
@@ -146,6 +153,7 @@ $0=="\001late"{ late=1; next }
 END{ if(zone) print "zone|" zone; if(late){ print "src|журнал запросов " FILE "|timeout"; exit }
   print "log|" FILE "|" all+0 "|" bad+0 "|" byhost+0; print "seen|" seen+0 "|" sf+0 "|" sl+0 "|" n3+0 "|" gap+0 "|" site+0; print "own|" ours+0 "|" ol+0 "|" hit+0 "|" oc+0 "|" (short*2>all || byhost && (odd || !here))
   if(PAST) told()
+  if(LOST){ print "asked|" fst+0 "|" asked+0; for(k=0;k<3;k++){ z=""; for(i in Fn) if(Fn[i]>=3 && (z=="" || Fn[i]>Fn[z] || Fn[i]==Fn[z] && i<z)) z=i; if(z=="") break; print z "|" Fn[z]; delete Fn[z] } }
   for(i in near) print "me|" i; for(i in me) if(U[i]>=4) sh=1
   split("r p",J," "); for(k=1;k<=2;k++){ j=J[k]; if(lg[j]) print "good|" j "|" lg[j]; flush(j); for(i=(g[j]>4?g[j]-3:1);i<=g[j];i++) print O[j,i]; if(g[j]) print "who|" j "|" count(B,j) "|" count(G,j) "|" sh+0 } }'; }
 # plans: таймеры, запуски служб и строки cron со входа - в редкие задания. Команду не отдаем: в ней бывает пароль.
@@ -161,22 +169,23 @@ $1=="timer"{ T[$2]; next }
 END{ for(i=1;i<=n;i++) if(C[K[i]]<=12 && L[i] !~ /[|](motd-news|update-notifier-[a-z]*|sysstat-[a-z]*|sa[12]|systemd-tmpfiles-clean|atop-rotate|e2scrub_[a-z]*|dpkg-db-backup|fwupd-refresh|cron[.]hourly)[|]/) print L[i] }'; }
 # faults: журнал ошибок со входа - в разные ошибки со счетом. Имена наших блоков в HU, "_" - блок без имени.
 # Имена идут через окружение: в -v awk разбирает обратную косую черту, а она бывает в регулярном имени.
-faults() { H=" $HU " AU=" $AU " ME=" $ME " PAGE="$PAGE" $NICE awk -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v NET="$NET" -v PAST="${PAST:-0}" -v WINS="$WINS" "$CIV"'
+faults() { H=" $HU " AU=" $AU " ME=" $ME " PAGE="$PAGE" $NICE awk -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v NET="$NET" -v PAST="${PAST:-0}" -v WINS="$WINS" -v CODE="$CODE" "$CIV"'
 BEGIN{ if(PAST){ nw=split(WINS,W0," "); for(i=1;i<=nw;i++){ split(W0[i],w1,"-"); W2[i]=substr(W0[i],length(w1[1])+length(w1[2])+3); W0[i]=w1[1]; W1[i]=w1[2]; if(W2[i]!="") Lone[W2[i]] } }
   H=ENVIRON["H"]; AU=ENVIRON["AU"]; ME=ENVIRON["ME"]; PAGE=ENVIRON["PAGE"] }
 function add(m,u,t,mine,app,  q,v){ m=substr(m,1,260); q=(mine?"m":"o") substr(m,1,200); v=PAST?win:""; gsub(/[0-9]+/,"N",q); if(match(u,/:\/\/(unix:[^:]*|[^\/]*)/)) q=q substr(u,RSTART,RLENGTH); q=v "|" q
   if(!(q in n)){ if(++d>300){split("",n);split("",a);split("",w);split("",z);split("",y);d=1} a[q]=t } w[q]=clean(m u); y[q]=mine "|" app; n[q]++; z[q]=t }
-function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r){ if(m=="") return
+function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r,nofile){ if(m=="") return
   t=civ(substr(m,1,4),substr(m,6,2),substr(m,9,2))*86400+substr(m,12,2)*3600+substr(m,15,2)*60+substr(m,18,2)-tz(OFF); if(!first) first=t; if(t<FROM) return
   if(PAST){ x=match(m,/, request: "[A-Z]+ [^ "?]*/)?tolower(substr(m,RSTART,RLENGTH)):""; sub(/^.* /,"",x); if(!(x in Lone)) x=""
     for(win=nw;win>0;win--) if(W2[win]==x && t>=W0[win]-10 && t<=W1[win]+10) break; if(!win) return }
-  if(m ~ /open\(\) "[^"]*" failed \(2:/) return
+  nofile=(m ~ /open\(\) "[^"]*" failed \(2:/); if(nofile && (CODE<400 || CODE>=500)) return
   # r - что дописал сам nginx: клиент, сервер, запрос. Раньше в записи бывает любой текст приложения.
   if(match(m,/, client: [^, ]+, server: /) || match(m,/, client: [^, ]+$/)){ r=substr(m,RSTART); m=substr(m,1,RSTART-1); cl=substr(r,11); sub(/,.*/,"",cl) }
   else { if(length(m)>=2000) cut=t; if(m !~ /^[^\[]*\[(crit|alert|emerg)\]/) return } # длинную запись nginx обрезает, и чья она - не видно
   hand=(m ~ /while SSL handshaking$/)
   if(match(r,/, server: [^,]*/)){ sv=" " (RLENGTH>10?substr(r,RSTART+10,RLENGTH-10):"_") " "; if(!hand && !index(H,sv)){ if(!index(AU,sv)) return; next_=1 } }
   mine=(t>=NOW-120 && cl!="" && index(ME," " cl " ") && (hand || index(r,"request: \"GET " PAGE " "))) ? 1 : 0
+  if(nofile && !mine) return # чужие ищут что угодно
   if(next_ && !mine) return # это блок соседнего сайта, и чужие ошибки в нем не о нас
   if(hand && (!mine || NET!=1)) return # чужие рукопожатия о сайте не говорят: в них нет имени
   sub(/^[^\[]*/,"",m); sub(/\] [0-9#]+: /,"] ",m); sub(/\*[0-9]+ /,"",m)
@@ -184,7 +193,8 @@ function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r){ if(m=="") return
   sub(/\?.*/,"",u); sub(/"? while reading (response header|upstream).*/,"",m)
   if(!(i=index(m,"FastCGI sent in stderr: \""))){ add(m,u,t,mine,0); return }
   # Ответ PHP бывает разрезан на записи: кусок без своего начала - это хвост трассы, его не показываем.
-  x=substr(m,i+25); k=split(x,P,/PHP message: /); some=0
+  x=substr(m,i+25); if(match(x,/Primary script unknown|Unable to open primary script: [^ ]+ \([^)]*\)|Access to the script .[^ ]+ has been denied/)){ add("[error] " substr(x,RSTART,RLENGTH),u,t,mine,0); return }
+  k=split(x,P,/PHP message: /); some=0
   for(i=1;i<=k;i++){ x=P[i]; if(i==1 && !match(x,/PHP (Fatal|Parse) error/)) continue; if(i==1) x=substr(x,RSTART)
     sub(/ Stack trace:.*/,"",x); sub(/ #[0-9]+ ([\/{\[]|[a-z]+:\/\/).*/,"",x); sub(/[; "]+$/,"",x); if(x=="") continue
     if(!some || x ~ /PHP (Fatal|Parse) error|No space left|SQLSTATE|mysqli|HY000|Redis/){ add("[error] " x,u,t,mine,1); some=1 } }
@@ -298,7 +308,7 @@ $I"
 done; set +f
 HOW=none; [ -z "$CONF" ] || HOW=files; case $C in *"$(printf '\001unread')"*) HOW=part;; esac
 # Выбираем блок server так же, как сам nginx: точное имя, маска, регулярное выражение, иначе блок по умолчанию.
-N=$(printf '%s\n' "$C" | awk -v H="$SITE" -v NET="$NET" -v MAIN="$CONF" -v DIR="$DIR" -v PR="$PR" -v DA="$DA" -v DE="$DE" '
+N=$(printf '%s\n' "$C" | awk -v H="$SITE" -v NET="$NET" -v MAIN="$CONF" -v DIR="$DIR" -v PR="$PR" -v DA="$DA" -v DE="$DE" -v CODE="$CODE" '
 function emit(e){ gsub(/[ \t]+/," ",cur); sub(/^ /,"",cur); sub(/ $/,"",cur); if(cur!="" || e=="}"){ n=++N[F]; T[F,n]=cur; E[F,n]=e } cur="" }
 function feed(l,  c,p,prev){
   while(l!=""){
@@ -333,23 +343,35 @@ function format(t,  r,c,p){ if(t ~ /^log_format [^ ]+ escape=none /) return "?";
 function path(x){ return x ~ /^(\/|off$|syslog:|stderr$|memory:|\$)/ ? x : PR "/" x }
 function shut(  i,k,w,c,t){ b++; if(quiet<0) quiet=(pass==""); first=""; c=0; k=split(names,w," "); for(i=1;i<=k;i++){ w[i]=tolower(bare(w[i])); if(i==1){ first=w[i]; sub(/^\./,"",first) } t=class(w[i]); if(t>c) c=t }
   Bc[b]=c; Bt[b]=tls; Bd[b]=def; Bn[b]=first; Bq[b]=quiet; Br[b]=val(root!=""?root:lroot); Bs[b]=pass; Bk[b]=certs; Bv[b]=soft
-  Ba[b]=valued(acc); Be[b]=err; srv=0 }
+  Ba[b]=valued(acc); Be[b]=err; Bl[b]="file " F0 "\ndo 0 index " idx "\ndo 0 root " (root!=""?full(val(root)):"") "\n" locs; srv=0 }
 function valued(s,  l,w,k,n,i,r){ r=""; n=split(s,l,"\n"); for(i=1;i<n;i++){ k=split(l[i],w," "); r=r path(val(w[1])) (k>1?" " w[2]:"") (k>2?" " w[3]:"") "\n" } return r }
-function open(){ srv=depth; names=""; tls=0; def=0; quiet=0; root=""; lroot=""; acc=""; err=""; pass=""; certs=""; soft=0; split("",V) }
+function open(){ F0=F1; srv=depth; names=""; tls=0; def=0; quiet=0; root=""; lroot=""; acc=""; err=""; pass=""; certs=""; soft=0; idx=""; locs=""; nl=0; split("",V) }
+# place и rule: location и правила в них, по ним видно, кто и почему ответил 404.
+function place(w,k,  p,i,q){ p=substr(T[F1,I1],10); q="-"; if(match(p,/^(\^~|~\*|~|=)/)){ q=substr(p,1,RLENGTH); p=substr(p,RLENGTH+1); sub(/^ /,"",p) } else if(substr(p,1,1)=="@") q="@"
+  i=node(depth-1); At[depth]=++nl; locs=locs "loc " nl " " i " " q " " bare(p) "\n" }
+function node(d){ for(;d>srv;d--) if(At[d]) return At[d]; return 0 }
+function full(x){ return x ~ /^[\/$]/ ? x : PR "/" x }
+function rule(k,w,t,  x,i,c){ x=w[1]; c=""; for(i=srv+1;i<=depth;i++) if(ctx[i] ~ /^if /) c="if "
+  if(x=="return") x=c (w[2] ~ /^[0-9]+$/ ? w[2] : 302); else if(x=="try_files") x="try" substr(t,10); else if(x ~ /^(proxy|grpc|uwsgi|scgi)_pass$/) x="pass proxy"; else if(x=="fastcgi_pass") x="pass php"
+  else if(x=="alias" || x=="root" && depth>srv) x=x " " full(val(w[2])); else if(x=="index" && depth>srv) x="index" substr(t,6); 
+  else if(x=="rewrite") x="rewrite " bare(w[2]); else if(x=="error_page" && t ~ / 404 /) x="page404 " val(w[k]); else if(x=="access_log" && depth>srv) x="log"; else if(x=="error_log" && depth>srv || x=="log_not_found" && w[2]=="off") x="elog"; else if(x!="internal") return
+  if(w[1]=="return" && !c) x="return " x; locs=locs "do " node(depth) " " x "\n" }
 function level(k,w,  x){ x=val(w[2]); return path(x=="off"?PR "/off":x) " " (k>2?w[3]:"error") }
 function walk(f,d,  i,k,w,t,e,v,m,fl,x,loc){ if(d>8) return
   for(i=1;i<=N[f];i++){ t=T[f,i]; e=E[f,i]; k=split(t,w," ")
     if(e=="}"){ if(srv && srv==depth) shut(); if(depth>0){ctx[depth]=""; depth--} continue }
-    if(e=="{"){ ctx[++depth]=t; if(w[1]=="server" && k==1 && !srv && ctx[1] !~ /^stream/) open(); continue }
+    if(e=="{"){ ctx[++depth]=t; At[depth]=0; F1=f; I1=i; if(w[1]=="server" && k==1 && !srv && ctx[1] !~ /^stream/) open(); else if(srv && lost && w[1]=="location") place(w,k); continue }
     if(w[1]=="include"){ v=bare(w[2]); if(v !~ /^\//) v=DIR "/" v; m=split(INC[v],fl," "); for(x=1;x<=m;x++) walk(fl[x],d+1); continue }
     if(ctx[depth] ~ /^upstream /){ if(w[1]=="server" && t !~ / down( |$)/){ split(ctx[depth],fl," "); UP[fl[2]]=UP[fl[2]] " " w[2] } continue }
-    if(!srv){ if(w[1]=="log_format" && ctx[depth]=="http") LF[bare(w[2])]=format(t); if(w[1]=="access_log" && ctx[depth]=="http") HA=HA logs(k,w) "\n"; if(w[1]=="error_log"){ if(ctx[depth]=="http") HE=level(k,w); else if(!depth) ME=level(k,w) } continue }
+    if(!srv){ if(ctx[depth]=="http"){ if(w[1]=="root") HR=val(w[2]); if(w[1]=="index") HI=substr(t,7) } if(w[1]=="log_format" && ctx[depth]=="http") LF[bare(w[2])]=format(t); if(w[1]=="access_log" && ctx[depth]=="http") HA=HA logs(k,w) "\n"; if(w[1]=="error_log"){ if(ctx[depth]=="http") HE=level(k,w); else if(!depth) ME=level(k,w) } continue }
+    if(lost) rule(k,w,t)
     if(w[1] ~ /^(fastcgi|proxy|uwsgi)_pass$/){ pass=pass w[1] " " val(w[2]) "\n"; continue }
     if(depth==srv){
       if(w[1]=="listen"){ if(t ~ /( |:)443( |$)/) tls=2; else if(!tls && t ~ / ssl( |$)/) tls=1; if(t ~ / default(_server)?( |$)/) def=1 }
       else if(w[1]=="server_name") names=names " " substr(t,13)
       else if(w[1]=="set") V[substr(w[2],2)]=val(w[3])
       else if(w[1]=="root") root=w[2]
+      else if(w[1]=="index") idx=substr(t,7)
       else if(w[1]=="access_log") acc=acc logs(k,w) "\n"
       else if(w[1]=="error_log") err=level(k,w)
       else if(w[1]=="ssl_certificate") certs=certs "ssl_certificate " val(w[2]) "\n"
@@ -361,7 +383,7 @@ function pick(lo,busy,  i,m){ m=0; for(i=1;i<=b;i++) if(Bt[i]>=lo && !(busy && B
 function base(lo,  i,m){ m=0; for(i=1;i<=b;i++) if(Bt[i]>=lo){ if(Bd[i]) return i; if(!m) m=i } return m }
 function out(l){ if(l!="" && !O[l]++) print l }
 function list(s,  w,k,i){ k=split(s,w,"\n"); for(i=1;i<k;i++) out(w[i]) }
-BEGIN{ RE="[;{}\"\047#]"; split("regex wild wild exact",K," "); K[0]="default" }
+BEGIN{ lost=CODE>=400 && CODE<500; RE="[;{}\"\047#]"; split("regex wild wild exact",K," "); K[0]="default" }
 $1=="\001file"{ F=$2; cur=""; qc=""; next }
 $1=="\001inc"{ v=$2; $1=""; $2=""; INC[v]=$0; next }
 $1=="\001unread"{ next }
@@ -374,7 +396,8 @@ END{ walk(MAIN,0); if(!b) exit
   out("block " (front?"plain":K[int(Bc[m]/1000)])); out("name " (Bn[m]==""?"_":Bn[m])); for(i=1;i<=b;i++) if(Bc[m] && Bc[i]==Bc[m]) out("name " Bn[i])
   if(front && any){ i=base(any); out("also " (Bn[i]==""?"_":Bn[i])) }
   if(!front && any && !NET){ i=pick(0,1); if(i && Bc[i]>Bc[m]) out("also " Bn[i]) } # CDN ходит и на 80, а там имя точнее
-  if(Br[m] ~ /^\//) out("root " Br[m])
+  if(Br[m]=="") Br[m]=HR; if(Br[m] ~ /^\//) out("root " Br[m])
+  if(lost){ k=split(Bl[m],w,"\n"); for(i=1;i<k;i++){ z=w[i]; if(z=="do 0 index ") z=z (HI!=""?HI:"index.html"); if(z=="do 0 root ") z=z full(HR!=""?HR:"html"); print z } }
   k=split(Ba[m],w,"\n"); for(i=1;i<k;i++){ z=w[i]; sub(/ combined( |$)/," ",z); sub(/ $/,"",z); out("access_log " z (Bv[m] && z !~ / soft$/ ? " soft" : "")) }
   for(i=1;i<k;i++){ split(w[i],q," "); if(LF[q[2]]!="") out("format " q[1] " " LF[q[2]]) }
   out("error_log " (Be[m]!=""?Be[m]:(HE!=""?HE:(ME!=""?ME:DE " error"))))
@@ -387,7 +410,7 @@ echo "conf|$HOW"; [ "$HOW" != none ] || [ -z "$ON" ] || { echo "src|настро
 # Часть файлов закрыта, и нужного блока среди открытых нет: чужой блок за него не выдаем.
 case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок|denied";; esac
 [ "$HOW" != part ] || echo "src|настройки веб-сервера|denied"
-printf '%s\n' "$N"
+printf '%s\n' "$N" | grep -v '^loc \|^do \|^file '
 get() { printf '%s\n' "$N" | awk -v K="$1" '$1==K && $2 ~ /^(\/|journal:)/{print $2}'; }
 A=$(get access_log); E=$(get error_log); ROOT=$(get root | head -1)
 case "$N" in *"access_log off"*) echo "src|журнал запросов|off";; *"access_log syslog"*) echo "src|журнал запросов|syslog";; esac
@@ -500,6 +523,9 @@ if [ "$NET" = 1 ] && [ -n "$SELF" ]; then
   case $SELF in *:*) R=$($TO $S ip6tables -S 2>/dev/null | bans);; *) R=$($TO $S iptables -S 2>/dev/null | bans);; esac
   [ -n "$R" ] || R=$($TO $S nft list ruleset 2>/dev/null | bans); [ -z "$R" ] || echo "$R"
 fi
+
+echo @@lost
+case $CODE in 403|404|410) late "папка сайта" || (lost);; esac
 
 echo @@docker
 # Остановленный docker не трогаем: любой вопрос к его сокету запустил бы и службу, и контейнеры.

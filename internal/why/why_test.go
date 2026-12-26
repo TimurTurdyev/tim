@@ -56,6 +56,8 @@ func TestOutside(t *testing.T) {
 	}
 	expired, foreign := cert(now.AddDate(0, 0, -2), "shop.example.com"), cert(now.AddDate(0, 1, 0), "shop.example.com")
 	timeout := stopped(reach.TCP, context.DeadlineExceeded)
+	locked := code5(401)
+	locked.Refusal = &reach.Refusal{Stock: "nginx", Auth: "basic"}
 	elsewhere := opened()
 	elsewhere.Peer = newIP
 	both := func(level report.Level) *Public {
@@ -74,9 +76,10 @@ func TestOutside(t *testing.T) {
 		"502 через VPN, мимо него открылось": {Views{First: code5(502), Direct: opened(), Public: public(report.Bad, "error", oldIP)}, "", Nobody, true},
 		"403 только через VPN":               {Views{First: code5(403), Direct: opened(), Again: code5(403), Public: public(report.Bad, "error", oldIP)}, "vpn", Me, false},
 		"403 через VPN, а на повторе 502":    {Views{First: code5(403), Direct: opened(), Again: code5(502), Public: public(report.Bad, "error", oldIP)}, "", Nobody, true},
-		"404 только через VPN":               {Views{First: code5(404), Direct: opened(), Again: code5(404), Public: public(report.Warn, "error", oldIP)}, "other-code", Nobody, false},
+		"404 только через VPN":               {Views{First: code5(404), Direct: opened(), Again: code5(404), Public: public(report.Warn, "error", oldIP)}, "", Nobody, true},
 		"обрыв через VPN повторился":         {Views{First: timeout, Direct: opened(), Again: stopped(reach.TLS, syscall.ECONNRESET), Public: public(report.Bad, "late", oldIP)}, "vpn", Me, false},
 		"обрыв через VPN не повторился":      {Views{First: timeout, Direct: opened(), Again: opened(), Public: public(report.Bad, "late", oldIP)}, "", Nobody, true},
+		"сайт под паролем":                   {Views{First: locked, Public: public(report.Warn, "error", oldIP)}, "password", Nobody, false},
 		"старый адрес в hosts":               {Views{Pinned: true, First: timeout, Public: public(report.OK, "ok", newIP)}, "old-addr", Me, false},
 		"имени нет нигде":                    {Views{First: stopped(reach.DNS, errors.New("no such host")), Public: public(report.Bad, "missing", "")}, "dns", All, false},
 		"имени нет только здесь":             {Views{First: stopped(reach.DNS, errors.New("no such host")), Public: public(report.OK, "ok", newIP)}, "dns-here", Me, false},
@@ -101,7 +104,7 @@ func TestOutside(t *testing.T) {
 		"со второй попытки":                  {Views{First: opened(), Blip: "Сервер оборвал TLS"}, "open", Nobody, false},
 		"круг перенаправлений":               {Views{First: turned(false), Loop: true}, "loop", Nobody, false},
 		"круг с cookie":                      {Views{First: turned(true), Loop: true}, "redirect", Nobody, false},
-		"404":                                {Views{First: code5(404), Public: public(report.Warn, "error", oldIP)}, "other-code", Nobody, false},
+		"404":                                {Views{First: code5(404), Public: public(report.Warn, "error", oldIP)}, "", Nobody, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c.v.Site = "shop.example.com"

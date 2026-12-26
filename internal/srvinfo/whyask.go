@@ -25,11 +25,14 @@ var whyApache string
 //go:embed whycaddy.sh
 var whyCaddy string
 
+//go:embed whylost.sh
+var whyLost string
+
 //go:embed why.sh
 var whyMain string
 
 // whyScript: сначала функции для отдельных веб-серверов, потом сам ход.
-var whyScript = whyApache + whyCaddy + whyMain
+var whyScript = whyApache + whyCaddy + whyLost + whyMain
 
 // WhyAsk: о чем спросить сервер. Page - страница, которую открывали; Status - чем она ответила, 0 - не ответила;
 // Blocked - соединиться не вышло, BadCert - не принят сертификат.

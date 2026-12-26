@@ -44,6 +44,7 @@ const (
 	badCert = "cert"
 	code    = "code"
 	proxied = "proxy"
+	gone    = "gone" // только для письма: сайт говорит, что страницы нет
 )
 
 // Answer: ответ на "почему".
@@ -76,6 +77,8 @@ type Outage struct {
 	Bad    int       `json:"bad"`
 	Good   int       `json:"good"`
 	Codes  string    `json:"codes,omitempty"`
+	Since  time.Time `json:"log_since,omitzero"` // с какого времени журнал помнит страницу, которой нет
+	page   bool
 }
 
 // Proof: строка журнала, которая доказывает ответ.
@@ -212,9 +215,12 @@ func Outside(v Views, now time.Time) (a Answer, inside bool) {
 		return say("vpn", "Сайт работает, не открывается только через твой VPN", Me, Seen)
 	case k == badCert:
 		return certificate(v, a, now)
-	case k == code && (r.Status == 404 || r.Status == 410 || r.Status == 401 || r.Status == 429):
+	case k == code && r.Status == 401:
 		a.Level = report.Warn
-		return say("other-code", r.Text+". Разбирать такое tim пока не умеет", Nobody, Unknown)
+		if r.Refusal != nil && r.Refusal.Auth == "basic" {
+			return say("password", "Закрыто паролем: сервер просит имя и пароль", Nobody, Seen)
+		}
+		return say("login", "Открывается только после входа: ответ 401", Nobody, Seen)
 	}
 	if open && !sameAddr(v) {
 		a.Facts = append(a.Facts, "Публичный DNS называет другой адрес, и там сайт открывается")

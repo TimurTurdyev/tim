@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TimurTurdyev/tim/internal/reach"
 	"github.com/TimurTurdyev/tim/internal/srvinfo"
 )
 
@@ -26,6 +27,7 @@ var signs = []sign{
 	{re: regexp.MustCompile(`Maximum execution time of`), key: "php-time", text: "Страница не уложилась во время, разрешенное PHP"},
 	{re: regexp.MustCompile(`PHP Fatal error.*(?:(?i:connection refused|connection timed out|operation timed out|could not connect|could not resolve host|no suitable servers|php_network_getaddresses)|cURL error (?:6|7|28|35|52|56)\b|Failed to connect to|MongoDB\\Driver\\Exception\\(?:Connection\w*|Authentication|Server)Exception|AMQP\w*(?:Connection|IO|Timeout)\w*Exception|RedisException: (?:read error|MISCONF|LOADING|OOM|max number of clients)|marked as crashed)`), key: "service", text: "Страница падает: не смогла обратиться к базе или другому сервису"},
 	{re: regexp.MustCompile(`PHP Fatal error.*[Ff]ailed to open stream: Permission denied`), key: "files", text: "Сайт не может открыть свои же файлы: нет прав"},
+	{re: regexp.MustCompile(`PHP Fatal error:\s+Failed opening required .* in Unknown on line 0`), key: "php-old", text: "PHP не открыл главный файл сайта: так бывает после выкладки, когда PHP помнит прежнюю папку"},
 	{re: regexp.MustCompile(`PHP Fatal error:\s+Uncaught [\w\\]*[Ee]xception\b`), key: "exception", text: "Страница падает с ошибкой"},
 	{re: regexp.MustCompile(`PHP (?:Fatal|Parse) error`), key: "code", text: "Ошибка в коде сайта"},
 	{re: regexp.MustCompile(`prematurely closed|recv\(\) failed|reset by peer`), key: "broke", text: "Приложение оборвало ответ"},
@@ -34,7 +36,10 @@ var signs = []sign{
 	{re: regexp.MustCompile(`limiting (?:requests|connections)`), key: "limited", text: "{web} ограничивает частые запросы"},
 	{re: regexp.MustCompile(`forbidden by rule`), key: "rule", text: "Доступ закрыт правилом в настройках {web}"},
 	{re: regexp.MustCompile(`directory index of .* is forbidden`), key: "noindex", text: "В папке сайта нет главной страницы"},
-	{re: regexp.MustCompile(`\(13: Permission denied\)|Access to the script .* has been denied`), key: "perm", text: "{web} не может прочитать файлы сайта: нет прав"},
+	{re: regexp.MustCompile(`Access to the script .* has been denied`), key: "ext", text: "PHP не выполняет файлы с таким расширением"},
+	{re: regexp.MustCompile(`Primary script unknown|Unable to open primary script`), key: "script"},
+	{re: regexp.MustCompile(`(?:open|stat|realpath)\(\) "[^"]*" failed \((?:2|20):|" is not found \((?:2|20):`), key: "nofile"},
+	{re: regexp.MustCompile(`\(13: Permission denied\)`), key: "perm", text: "{web} не может прочитать файлы сайта: нет прав"},
 }
 
 // bases: какими службами бывает каждая база и на каком порту ее держат контейнеры.
@@ -140,11 +145,17 @@ func (j *judge) fits(key string, e srvinfo.WhyError) bool {
 	case "broke":
 		return status == 502 || status == 503 || auth || j.kind == cut
 	case "limited":
-		return status == 503
-	case "rule", "noindex":
+		return status == 503 || status == 429
+	case "rule": // error_page 403 =404 прячет запрет
+		return status == 403 || status == 404
+	case "noindex", "ext":
 		return status == 403
+	case "script":
+		return status == 403 || status == 404
+	case "nofile":
+		return j.missing() && (j.w.Lost.How != srvinfo.ByPage || !j.r.Refusal.Own())
 	case "perm":
-		return status == 403 || status == 500 || j.kind == cut
+		return status == 403 || status == 404 || status == 500 || j.kind == cut
 	}
 	return status >= 500 || j.kind != code
 }
@@ -158,6 +169,14 @@ func (j *judge) sign(s sign, e srvinfo.WhyError) bool {
 		if j.a.Outage == nil { // правило могло закрыть сайт только от нас, и клиент увидит его открытым
 			return j.say("rule-here", s.text+", а получают ли такой отказ другие, не видно")
 		}
+	case "php-old":
+		j.again()
+	case "noindex":
+		return j.noIndex(s.text)
+	case "nofile":
+		return j.noFile()
+	case "script":
+		return j.noScript(phpSaid(whole(e)))
 	case "code", "exception":
 		if d := j.mountOf(j.w.Root); d.Mount != "" && d.Full() {
 			return j.full(s.text + ", и кончилось место на диске")
@@ -194,6 +213,17 @@ func (j *judge) sign(s sign, e srvinfo.WhyError) bool {
 		}
 	}
 	return j.say(s.key, s.text)
+}
+
+// phpSaid: почему PHP не открыл файл сайта, словами reach.
+func phpSaid(line string) string {
+	switch {
+	case strings.Contains(line, "Permission denied"):
+		return reach.NoAccess
+	case strings.Contains(line, "Unable to open"):
+		return reach.NoOpen
+	}
+	return reach.NoScript
 }
 
 func (j *judge) proof(e srvinfo.WhyError) {

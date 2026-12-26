@@ -75,7 +75,9 @@ func Why(ctx context.Context, host, page, server string, tell func(string)) (why
 		a.Server = home.Alias
 		return a, nil
 	}
-	a = why.Inside(a, r, w, visit(ctx, home, r, w, a.Asked))
+	to := visit(ctx, home, r, w, a.Asked)
+	to.Page = page
+	a = why.Inside(a, r, w, to)
 	switch {
 	case a.Key == "no-site":
 		servers.ForgetHome(r.Host, home.Alias)
@@ -159,7 +161,7 @@ func follow(ctx context.Context, host, asked string, tell func(string)) (v why.V
 	}
 	retried := false
 	ask := func(host, page string) *reach.Result {
-		r := reach.Run(ctx, host, reach.Options{Path: page})
+		r := reach.Run(ctx, host, reach.Options{Refusal: true, Path: page})
 		if retried || !why.Broken(r) || ctx.Err() != nil {
 			return r
 		}
@@ -169,7 +171,7 @@ func follow(ctx context.Context, host, asked string, tell func(string)) (v why.V
 		case <-ctx.Done():
 		case <-time.After(whyPause):
 		}
-		again := reach.Run(ctx, host, reach.Options{Path: page})
+		again := reach.Run(ctx, host, reach.Options{Refusal: true, Path: page})
 		if ctx.Err() != nil {
 			return r
 		}
@@ -235,20 +237,20 @@ func lookAround(ctx context.Context, host, asked string, tell func(string)) (v w
 			} else if a, err := netip.ParseAddr(first.Peer); err == nil && slices.Contains(list, a) {
 				list = []netip.Addr{a} // у сайта несколько адресов, а сравнивать надо дорогу к одному
 			}
-			v.Direct = reach.Run(ctx, name, reach.Options{Path: page, Dial: direct, Lookup: func(context.Context, string) ([]netip.Addr, error) { return list, nil }})
+			v.Direct = reach.Run(ctx, name, reach.Options{Refusal: true, Path: page, Dial: direct, Lookup: func(context.Context, string) ([]netip.Addr, error) { return list, nil }})
 		})
 	}
 	wg.Wait()
 	v.Inner = page != "/"
 	if p := v.Public; first.Stop == reach.DNS && p != nil && len(p.Addrs) > 0 && p.Verdict.Level != report.OK && ctx.Err() == nil {
 		// Свой DNS молчит, но сайт сломан и без этого: разбираем его по адресу из публичного.
-		if r := reach.Run(ctx, name, reach.Options{Path: page, Lookup: func(context.Context, string) ([]netip.Addr, error) { return p.Addrs, nil }}); r.Stop != "" || r.Status >= 400 {
+		if r := reach.Run(ctx, name, reach.Options{Refusal: true, Path: page, Lookup: func(context.Context, string) ([]netip.Addr, error) { return p.Addrs, nil }}); r.Stop != "" || r.Status >= 400 {
 			v.First, v.NoName = r, true
 		}
 	}
 	if v.Direct != nil && v.Direct.Stop == "" && v.Direct.Status < 400 && ctx.Err() == nil {
 		tell("мимо VPN открывается, проверяю еще раз через него")
-		v.Again = reach.Run(ctx, name, reach.Options{Path: page})
+		v.Again = reach.Run(ctx, name, reach.Options{Refusal: true, Path: page})
 	}
 	return v, page
 }

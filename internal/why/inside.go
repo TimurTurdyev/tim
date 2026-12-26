@@ -45,6 +45,7 @@ type Visit struct {
 	Alias string
 	Login []netip.Addr
 	Took  time.Duration
+	Page  string // какую страницу искать в журналах; пусто - главную
 }
 
 // Inside дополняет взгляд снаружи тем, что рассказал сервер.
@@ -66,12 +67,19 @@ func Inside(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Answer {
 	for i, e := range w.Errors { // ошибка прошлого запуска или страницы, открытой в браузере, о нынешнем ответе не говорит
 		j.w.Errors[i].Mine = e.Mine && j.recent(e.Last)
 	}
+	if s := w.Lost.Root.State; s == srvinfo.PathShut || s == srvinfo.PathDenied {
+		a.Unread = append(a.Unread, "папка сайта: "+unreadWhy[srvinfo.Denied])
+	}
 	a.Reached = j.reached()
 	j.outage()
+	j.history()
 	if !j.cause() {
 		j.guess()
 	}
 	j.facts()
+	if j.missing() && a.Who == Nobody && slices.Contains(same, a.Key) {
+		a.Who = All
+	}
 	if a.Sure == Seen && j.kind != badCert && !j.tied() {
 		a.Sure, a.Who = Near, Nobody
 		j.fact("Нашего запроса в журналах сервера не видно, и адрес сайта с ним не сверен: дело может быть и не здесь")
@@ -84,7 +92,7 @@ func Inside(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Answer {
 		key = "near"
 	}
 	if words, ok := told[key]; ok && a.Who != Me && (a.Sure != Near || j.answered()) {
-		a.Letter = letter(a, j.kind, func() (string, string) { return words[0], words[1] })
+		a.Letter = letter(a, j.how(), func() (string, string) { return words[0], words[1] })
 	}
 	served := j.served()
 	if served {
@@ -94,6 +102,13 @@ func Inside(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Answer {
 		a.Letter, a.Who = "", Part
 	}
 	return a
+}
+
+func (j *judge) how() string {
+	if j.missing() {
+		return gone
+	}
+	return j.kind
 }
 
 // tied: улика относится к этому сайту - сервер видел наш запрос, или адрес сайта принадлежит ему.
@@ -263,6 +278,9 @@ func (j *judge) cause() bool {
 	}
 	switch j.w.Block {
 	case "default":
+		if j.stranger() {
+			return true
+		}
 		j.fact("Своего блока для этого имени в " + j.web() + " нет, отвечает блок по умолчанию")
 	case "plain":
 		j.fact("В " + j.web() + " этот сайт есть только без https: https за него принимает кто-то другой")
@@ -270,7 +288,7 @@ func (j *judge) cause() bool {
 	if by != "" && !j.hit() { // чужая для сайта ошибка: его блок мог остаться от прежних времен
 		return false
 	}
-	if j.signed() {
+	if j.signed() || j.refused() {
 		return true
 	}
 	if j.r.Status == 503 && len(j.w.Closed) > 0 {
@@ -325,7 +343,7 @@ func (j *judge) fine() bool {
 
 // absent: журнал запросов такой, что наш запрос был бы в нем виден, но его там нет.
 func (j *judge) absent() bool {
-	if j.reached() || j.w.Conf != "files" || j.w.Block == "plain" || j.w.SoftLog || len(j.w.Logs) == 0 || j.logsFull() != "" {
+	if j.reached() || j.w.Conf != "files" || j.w.Block == "plain" || j.w.SoftLog || j.w.Lost.OwnLog || len(j.w.Logs) == 0 || j.logsFull() != "" {
 		return false
 	}
 	return !slices.ContainsFunc(j.w.Logs, func(l srvinfo.WhyLog) bool {

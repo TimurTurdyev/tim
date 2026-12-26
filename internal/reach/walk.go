@@ -360,9 +360,12 @@ func (w *walk) request(conn *tls.Conn) {
 		w.r.First = max(0, min(took, first.Sub(time.Unix(0, at))))
 	}
 	w.answer(resp, took)
+	stop := time.AfterFunc(pageLimit, cancel)
+	defer stop.Stop()
+	if w.o.Refusal && resp.StatusCode/100 == 4 {
+		w.r.Refusal = readRefusal(resp)
+	}
 	if w.o.Page > 0 {
-		stop := time.AfterFunc(pageLimit, cancel)
-		defer stop.Stop()
 		w.r.Page = readPage(resp, w.o.Page)
 	}
 }

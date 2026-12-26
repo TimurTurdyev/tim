@@ -87,6 +87,7 @@ type Why struct {
 	AppLogs     []string
 	Bans        []string
 	Boxes       []WhyBox
+	Lost        WhyLost // только если страница ответила 403, 404 или 410
 	Unread      []WhyUnread
 }
 
@@ -120,7 +121,16 @@ type WhyLog struct {
 	Nameless          bool                 // в журнале не пишут, какой программой пришли: своего запроса там не узнать
 	Outages           []WhyOutage
 	Who               map[string]WhyWho
-	Past              *WhyPast // только если спрашивали о прошлом
+	Past              *WhyPast  // только если спрашивали о прошлом
+	PageSince         time.Time // с какого времени журнал помнит страницу, если спрашивали о 404
+	PageAsked         int       // сколько раз ее открывали за это время, кроме tim
+	Links             []WhyLink // откуда на нее приходят
+}
+
+// WhyLink: откуда приходят на страницу, которой нет: страница этого же сайта или имя чужого. People - сколько разных адресов.
+type WhyLink struct {
+	Page, Site string
+	People     int
 }
 
 // Readable: формат журнала понятен.

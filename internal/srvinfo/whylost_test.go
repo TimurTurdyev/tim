@@ -1,0 +1,69 @@
+package srvinfo
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+// История страницы, которой нет: регистр и расширение важны, чужие 404 не в счет, а чужие адреса и параметры наружу не идут.
+func TestWhyMissed(t *testing.T) {
+	line := func(ago, client, code int, url, from string) string {
+		return fmt.Sprintf("192.0.2.%d - - [%s] \"GET %s HTTP/2.0\" %d 5 \"%s\" \"Mozilla/5.0 guest\"\n", client, stampAgo(ago), url, code, from)
+	}
+	const own, foreign = "https://shop.example.com/catalog?user=ivan", "https://news.example.net/post/7?utm=ivan"
+	log := line(9000, 30, 200, "/", "-") + line(8000, 31, 200, "/Price.pdf?v=1", "-") + line(7000, 32, 304, "/Price.pdf", "-")
+	for i := range 4 {
+		log += line(6000-i, 40+i, 404, "/Price.pdf", own) + line(5000-i, 50+i, 404, "/Price.pdf?x=ivan", foreign) + line(4500-i, 60, 404, "/.env", "-") + line(4400-i, 61, 404, "/price.pdf", "-")
+	}
+	log += line(4000, 70, 404, "/Price.pdf", "https://shop.example.com/lone?key=ivan") + strings.Replace(line(2, 9, 404, "/Price.pdf", "-"), "Mozilla/5.0 guest", "Mozilla/5.0 (Macintosh) tim", 1)
+	out := digest(t, "echo; echo @@log; CODE=404; PAGE=/Price.pdf; outages /a.log", log)
+	if strings.Contains(out, "ivan") || strings.Contains(out, "lone") {
+		t.Errorf("личное вышло наружу:\n%s", out)
+	}
+	l := ParseWhy(out + "\n@@end\n").Logs[0]
+	ago := func(s int) time.Time { return time.Unix(int64(whyNow-s), 0) }
+	if !l.PageSince.Equal(ago(9000)) || l.PageAsked != 11 || !l.OwnHit.Equal(ago(2)) {
+		t.Errorf("журнал с %s, страницу открывали %d раз, наш запрос %s", l.PageSince, l.PageAsked, l.OwnHit)
+	}
+	if len(l.Outages) != 1 || !l.Outages[0].Before.Equal(ago(7000)) || !l.Outages[0].From.Equal(ago(6000)) || l.Outages[0].Bad != 9 {
+		t.Errorf("пропажа %+v", l.Outages)
+	}
+	if fmt.Sprint(l.Links) != "[{ news.example.net 4} {/catalog  4}]" {
+		t.Errorf("откуда приходят: %+v", l.Links)
+	}
+}
+
+// Какой location отвечает за адрес и чем кончается путь.
+func TestWhyPlace(t *testing.T) {
+	const conf = `http { index main.html; server { listen 443 ssl; server_name shop.example.com; root /srv/shop/public; index index.php;
+  location / { try_files $uri $uri/ /index.php?$query_string; }
+  location ~ \.php$ { try_files $fastcgi_script_name =404; fastcgi_pass unix:/run/php.sock; }
+  location ~* \.(css|js)$ { access_log off; log_not_found off; }
+  location /files/ { alias /srv/files; }
+  location /old/ { return 404; }
+  location /docs/ { try_files $uri =404; if ($arg_x) { return 404; } location ~ ^/docs/in/ { internal; } }
+  location /api { try_files $uri @app; }
+  location @app { proxy_pass http://127.0.0.1:3000; }
+  location /go { rewrite ^/go/(.*)$ /x/$1 last; }
+  location /lazy { error_page 404 = /index.php; root /srv/lazy; }
+} }`
+	plan := blockOf(t, "shop.example.com", "0; CODE=404", map[string]string{"/etc/nginx/nginx.conf": conf}, "")
+	for page, want := range map[string]string{
+		"/about":         `php|/srv/shop/public/index.php|/srv/shop/public||index.php|s||~ \.php$`,
+		"/a.css":         `file|/srv/shop/public/a.css|/srv/shop/public||index.php|ae||~* \.(css|js)$`,
+		"/files/a.pdf":   `file|/srv/filesa.pdf|/srv/shop/public|/srv/files|index.php|||/files/`,
+		"/old/page":      `return|404|/srv/shop/public||index.php|||/old/`,
+		"/docs/a":        `try|/srv/shop/public/docs/a|/srv/shop/public||index.php||404|/docs/`,
+		"/docs/in/a":     `internal||/srv/shop/public||index.php|||~ ^/docs/in/`,
+		"/api/users?a=1": `proxy||/srv/shop/public||index.php|||@app`,
+		"/go/there":      `?||/srv/shop/public||index.php|||/go`,
+		"/lazy/x":        `page|/srv/lazy/lazy/x|/srv/lazy||index.php|||/lazy`,
+	} {
+		page, _, _ = strings.Cut(page, "?")
+		if got := strings.TrimSpace(strings.TrimPrefix(digest(t, "trace "+page, plan+"\n"), "@@nosudo\n")); got != "loc|"+want {
+			t.Errorf("%s: %s\nжду loc|%s", page, got, want)
+		}
+	}
+}

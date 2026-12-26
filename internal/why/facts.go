@@ -72,6 +72,18 @@ func (j *judge) neighbors() {
 	j.a.Near = j.a.Near[:min(5, len(j.a.Near))]
 }
 
+func moved(m srvinfo.WhyMove) string {
+	switch m.What {
+	case "link":
+		return "переставили ссылку " + m.Path
+	case "dir":
+		return "менялась папка сайта " + m.Path
+	case "in":
+		return "что-то добавили или удалили в папке " + m.Path
+	}
+	return "выполнен " + m.What
+}
+
 func planned(x srvinfo.WhyJob) string {
 	switch {
 	case x.Who == "":

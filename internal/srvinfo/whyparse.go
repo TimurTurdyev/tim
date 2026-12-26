@@ -13,9 +13,9 @@ import (
 
 var (
 	ported   = regexp.MustCompile(`:\d+$`)
-	whyParts = []string{"clock", "load", "web", "conf", "disk", "log", "errors", "up", "units", "apt", "site", "docker"}
+	whyParts = []string{"clock", "load", "web", "conf", "disk", "log", "errors", "up", "units", "apt", "site", "lost", "docker"}
 	whyNames = map[string]string{"conf": "настройки веб-сервера", "disk": "место на дисках", "log": WhyRequests, "errors": WhyErrors,
-		"up": "приложение", "units": "журнал системы", "apt": "история apt", "site": "папка сайта", "docker": "docker"}
+		"up": "приложение", "units": "журнал системы", "apt": "история apt", "site": "папка сайта", "lost": "файлы сайта", "docker": "docker"}
 )
 
 func fields(line string, n int) []string {
@@ -109,6 +109,7 @@ func ParseWhy(out string) Why {
 			w.Bans = append(w.Bans, plain(f[1]))
 		}
 	}
+	w.lost(sec["lost"])
 	w.boxes(sec["docker"])
 	return w
 }
@@ -221,6 +222,12 @@ func (w *Why) logs(lines []string) {
 		case "o":
 			cur.Outages = append(cur.Outages, WhyOutage{Of: f[1], From: moment(f[2]), Last: moment(f[3]), Bad: number(f[4]), Inside: number(f[5]), Before: moment(f[6]),
 				After: number(f[7]), LastOK: moment(f[8]), Codes: strings.TrimSpace(f[9])})
+		case "asked":
+			cur.PageSince, cur.PageAsked = moment(f[1]), number(f[2])
+		case "ref":
+			cur.Links = append(cur.Links, WhyLink{Page: plain(f[1]), People: number(f[2])})
+		case "from":
+			cur.Links = append(cur.Links, WhyLink{Site: plain(f[1]), People: number(f[2])})
 		case "who":
 			cur.Who[f[1]] = WhyWho{number(f[2]), number(f[3]), f[4] == "1"}
 		default:

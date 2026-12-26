@@ -2,6 +2,7 @@ package why
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -82,6 +83,9 @@ func (a Answer) Page() report.Report {
 }
 
 func (o Outage) words(now time.Time) string {
+	if o.page {
+		return o.lost(now)
+	}
 	out := "с " + stamp(o.From, now) + ", уже " + ui.Short(now.Sub(o.From).Round(time.Second))
 	if o.Before.IsZero() {
 		out = "с " + stamp(o.From, now) + " или раньше: хороших ответов до этого в журнале нет"
@@ -91,6 +95,15 @@ func (o Outage) words(now time.Time) string {
 	}
 	out += fmt.Sprintf(". Ошибок %d из %d ответов", o.Bad, o.Bad+o.Good)
 	return out
+}
+
+// lost: страницу открывают не каждую минуту, поэтому известны только последний хороший ответ и первый отказ.
+func (o Outage) lost(now time.Time) string {
+	bad := ", отказов " + strconv.Itoa(o.Bad)
+	if o.Before.IsZero() {
+		return "первый отказ в " + stamp(o.From, now) + bad + ". Хороших ответов в журнале нет, он с " + stamp(o.Since, now)
+	}
+	return "последний раз открылась в " + stamp(o.Before, now) + ", первый отказ в " + stamp(o.From, now) + bad
 }
 
 // before: порядок событий одной секунды журналы не скажут.
