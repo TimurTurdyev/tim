@@ -19,8 +19,17 @@ const (
 	whySince = 24 * time.Hour
 )
 
+//go:embed whyapache.sh
+var whyApache string
+
+//go:embed whycaddy.sh
+var whyCaddy string
+
 //go:embed why.sh
-var whyScript string
+var whyMain string
+
+// whyScript: сначала функции для отдельных веб-серверов, потом сам ход.
+var whyScript = whyApache + whyCaddy + whyMain
 
 // WhyAsk: о чем спросить сервер. Page - страница, которую открывали; Status - чем она ответила, 0 - не ответила;
 // Blocked - соединиться не вышло, BadCert - не принят сертификат.

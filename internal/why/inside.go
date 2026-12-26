@@ -24,7 +24,8 @@ const (
 )
 
 var (
-	happens = map[string]string{srvinfo.Started: "запущен", srvinfo.Stopped: "остановлен", srvinfo.StartFailed: "не запустился", srvinfo.Failed: "упал",
+	webNames = map[string]string{srvinfo.Nginx: "nginx", srvinfo.Apache: "Apache", srvinfo.Caddy: "Caddy"}
+	happens  = map[string]string{srvinfo.Started: "запущен", srvinfo.Stopped: "остановлен", srvinfo.StartFailed: "не запустился", srvinfo.Failed: "упал",
 		srvinfo.OutOfMemory: "остановлен ядром: не хватило памяти"}
 	unreadWhy = map[string]string{srvinfo.Denied: "нет прав", srvinfo.Absent: "нет такого файла", srvinfo.TimedOut: "не ответил за 4 с", srvinfo.Down: "не отвечает",
 		srvinfo.TooLate: "не успел", srvinfo.Turned: "выключен", srvinfo.Syslog: "пишется в syslog", srvinfo.Special: "не обычный файл", srvinfo.HighOnly: "пишутся только тяжелые ошибки",
@@ -249,7 +250,7 @@ func (j *judge) cause() bool {
 	case j.r.Stop == reach.TCP || j.r.Stop == reach.TLS:
 		return j.closed(silent)
 	case by == "" && j.w.Conf == "files" && (len(j.w.Names) == 0 || j.w.Block == "default" && j.absent()):
-		return j.unsure("no-site", "На сервере "+j.Alias+" в nginx нет такого сайта")
+		return j.unsure("no-site", "На сервере "+j.Alias+" в "+j.web()+" нет такого сайта")
 	case j.asleep(by):
 		return true
 	case by == "" && j.kind == code && j.absent():
@@ -262,11 +263,11 @@ func (j *judge) cause() bool {
 	}
 	switch j.w.Block {
 	case "default":
-		j.fact("Своего блока для этого имени в nginx нет, отвечает блок по умолчанию")
+		j.fact("Своего блока для этого имени в " + j.web() + " нет, отвечает блок по умолчанию")
 	case "plain":
-		j.fact("В nginx этот сайт есть только без https: https за него принимает кто-то другой")
+		j.fact("В " + j.web() + " этот сайт есть только без https: https за него принимает кто-то другой")
 	}
-	if by != "" && !j.hit() { // чужая для сайта ошибка nginx: его блок мог остаться от прежних времен
+	if by != "" && !j.hit() { // чужая для сайта ошибка: его блок мог остаться от прежних времен
 		return false
 	}
 	if j.signed() {
@@ -283,12 +284,22 @@ func (j *judge) published(port string) bool {
 	return slices.ContainsFunc(j.w.Boxes, func(b srvinfo.WhyBox) bool { return b.State == "running" && slices.Contains(b.Ports, port) })
 }
 
-// holder: кто держит 443, если не nginx.
+// web: имя веб-сервера, о котором речь.
+func (j *judge) web() string { return webName(j.w) }
+
+func webName(w srvinfo.Why) string {
+	if name := webNames[w.Web]; name != "" {
+		return name
+	}
+	return "веб-сервер"
+}
+
+// holder: кто держит 443, если не веб-сервер, который tim читает.
 func (j *judge) holder() string {
 	switch by := j.w.PortBy; {
 	case j.published("443") || by == "docker-proxy":
 		return "docker"
-	case j.w.Port == "listen" && by != "" && by != "nginx":
+	case j.w.Port == "listen" && by != "" && by != j.w.WebUnit:
 		return by
 	}
 	return ""
@@ -333,7 +344,7 @@ func (j *judge) mountOf(path string) srvinfo.WhyDisk {
 	return best
 }
 
-// space: место кончилось, и своей ошибки nginx уже не записал. Полный раздел одних только журналов сайту не мешает.
+// space: место кончилось, и своей ошибки веб-сервер уже не записал. Полный раздел одних только журналов сайту не мешает.
 func (j *judge) space() bool {
 	if j.kind == code && j.r.Status < 500 || j.deaf() {
 		return false
@@ -346,7 +357,7 @@ func (j *judge) space() bool {
 	case i >= 0 && full: // чужая ошибка сама по себе о нашем запросе не говорит
 		j.proof(j.w.Errors[i])
 	case logs != "" && full:
-		j.a.Proof = &Proof{Line: "на разделе " + root.Mount + " не осталось места, nginx не может дописать даже свой журнал", Source: "df", At: j.w.Now}
+		j.a.Proof = &Proof{Line: "на разделе " + root.Mount + " не осталось места, " + j.web() + " не может дописать даже свой журнал", Source: "df", At: j.w.Now}
 	case logs != "":
 		j.todo("что занимает место", "tim server "+j.Alias+" --run disk")
 		j.say("blind", "Раздел с журналами "+logs+" полон, поэтому что с сайтом, по ним не видно")
@@ -378,19 +389,19 @@ func (j *judge) logsFull() string {
 	return ""
 }
 
-// deaf: nginx ответил, что приложения нет, и там, куда он отдает запросы, действительно никто не слушает.
+// deaf: веб-сервер ответил, что приложения нет, и там, куда он отдает запросы, действительно никто не слушает.
 func (j *judge) deaf() bool { return j.dead() != "" && (j.r.Status == 502 || j.r.Status == 503) }
 
 // quiet: своей ошибки в журнале нет.
 func (j *judge) quiet() bool {
 	if dead := j.dead(); j.deaf() && (j.blindErrors() || j.logsFull() != "") {
-		j.a.Proof = &Proof{Line: "nginx отдает запросы на " + dead + ", там никто не слушает", Source: "ss", At: j.w.Now}
+		j.a.Proof = &Proof{Line: j.web() + " отдает запросы на " + dead + ", там никто не слушает", Source: "ss", At: j.w.Now}
 		return j.backend(dead)
 	}
 	if j.kind != hang || !j.reached() {
 		return false
 	}
-	// В журнале видно только то, что запрос дошел до nginx. До приложения он дошел, если оно здесь и слушает: там, где
+	// В журнале видно только то, что запрос дошел до веб-сервера. До приложения он дошел, если оно здесь и слушает: там, где
 	// никто не слушает, отказ пришел бы сразу.
 	states := map[string]bool{}
 	for _, b := range j.w.Backends {
@@ -424,9 +435,9 @@ func (j *judge) guess() {
 	switch {
 	case own >= 0 && j.reached():
 		j.proof(mine[own])
-		j.a.Text = "Причину не знаю, но nginx записал ошибку на наш же запрос"
+		j.a.Text = "Причину не знаю, но " + j.web() + " записал ошибку на наш же запрос"
 	case app >= 0: // само сообщение не показываем: в него пишут что угодно, вплоть до паролей
-		j.fact("На наш запрос приложение записало в журнал ошибок nginx: " + kindOf(mine[app]))
+		j.fact("На наш запрос приложение записало в журнал ошибок " + j.web() + ": " + kindOf(mine[app]))
 		j.todo("прочитать его", "tim server "+j.Alias+" --run errors")
 	case len(mine) > 0:
 	case j.fine():
@@ -435,7 +446,7 @@ func (j *judge) guess() {
 	case !j.reached():
 		j.fact("Свой запрос в журналах сервера tim не узнал")
 	case !j.blindErrors():
-		j.fact("nginx своей ошибки на наш запрос не записал: код " + strconv.Itoa(j.r.Status) + " отдало приложение или правило в настройке nginx")
+		j.fact(j.web() + " своей ошибки на наш запрос не записал: код " + strconv.Itoa(j.r.Status) + " отдало приложение или правило в его настройке")
 	}
 	if len(j.w.AppLogs) > 0 {
 		j.fact("Журнал самого приложения tim не читает: " + j.w.AppLogs[0])

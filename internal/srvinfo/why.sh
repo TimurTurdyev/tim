@@ -7,8 +7,10 @@ if command -v timeout >/dev/null 2>&1; then TO="timeout 4"; else TO=''; fi
 NICE="nice -n 10"
 left() { echo $((25 - $(date +%s) + NOW)); }
 late() { [ "$(left)" -gt 0 ] && return 1; echo "src|$1|late"; }
-# state <путь>: можно ли читать. Канал или /dev/stdout читать нельзя: такое чтение не кончится.
+# Журналом бывает файл или journal:<служба>.
+# state <журнал>: можно ли читать. Канал или /dev/stdout читать нельзя: такое чтение не кончится.
 state() {
+  case $1 in journal:*) if [ -n "$S" ] || [ "$(id -u)" = 0 ] || id -nG | grep -qwE 'adm|systemd-journal|wheel'; then echo ok; else echo denied; fi; return;; esac
   if [ -f "$1" ] || { [ -n "$S" ] && $S test -f "$1" 2>/dev/null; }; then
     if [ -r "$1" ] || [ -n "$S" ]; then echo ok; else echo denied; fi
   elif [ -e "$1" ]; then echo special
@@ -16,12 +18,13 @@ state() {
 }
 # tail отдает старое первым: если время вышло, пропало самое свежее, и об этом говорит метка \001late.
 rd() { [ "$(state "$1")" = ok ] || return 0; LONG=; if [ -n "$TO" ]; then LONG=$(left); [ "$LONG" -gt 0 ] || { printf '\n\001late\n'; return 0; }; LONG="timeout $LONG"; fi
+  case $1 in journal:*) $LONG $S journalctl -q --no-pager -o cat --since "@$FROM" -u "${1#journal:}" 2>/dev/null | tail -c "$2"; return;; esac
   if [ -r "$1" ]; then $LONG $NICE tail -c "$2" "$1"; else $S $LONG $NICE tail -c "$2" "$1"; fi 2>/dev/null; case $? in 124|137|143) printf '\n\001late\n';; esac; }
 # prev <журнал> <сколько байт>: вчерашний файл после ротации, если он еще о нужном времени.
-prev() { [ "$2" -gt 0 ] || return 0; o=$($S sh -c 'ls -td "$1".1 "$1".1.gz "$1"-2[0-9]* 2>/dev/null' sh "$1" 2>/dev/null | grep -E '[.-][0-9]+(\.gz)?$' | head -1); [ -n "$o" ] || return 0
+prev() { case $1 in journal:*) return 0;; esac; [ "$2" -gt 0 ] || return 0; o=$($S sh -c 'ls -td "$1".1 "$1".1.gz "$1"-2[0-9]* 2>/dev/null' sh "$1" 2>/dev/null | grep -E '[.-][0-9]+(\.gz)?$' | head -1); [ -n "$o" ] || return 0
   o_at=$({ stat -c %Y "$o" || $S stat -c %Y "$o"; } 2>/dev/null); [ "${o_at:-0}" -ge "$FROM" ] || return 0
   case $o in *.gz) $TO $S $NICE zcat "$o" 2>/dev/null | tail -c "$2";; *) rd "$o" "$2";; esac; }
-size() { { stat -c %s "$1" || $S stat -c %s "$1"; } 2>/dev/null || echo 0; }
+size() { case $1 in journal:*) echo 0; return;; esac; { stat -c %s "$1" || $S stat -c %s "$1"; } 2>/dev/null || echo 0; }
 CIV='function civ(y,m,d){y+=0;m+=0;d+=0;if(m<3){y--;m+=12} return 365*y+int(y/4)-int(y/100)+int(y/400)+int((153*(m-3)+2)/5)+d-719469}
 function tz(o){return (substr(o,1,1)=="-"?-1:1)*(substr(o,2,2)*3600+substr(o,4,2)*60)}
 function clean(s){gsub(/[\001-\037\177|]/," ",s); return s}'
@@ -189,7 +192,10 @@ function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r){ if(m=="") return
 $0=="\001late"{ late=1; next }
 /^[0-9][0-9][0-9][0-9]\/[0-9][0-9]\/[0-9][0-9] [0-9:]* \[[a-z]*\] [0-9]*#[0-9]*: /{ rec(b); b=$0; next }
 { if(b!="" && length(b)<6000) b=b " " $0 }
-END{ rec(b); if(late) print "src|журнал ошибок nginx|timeout"; if(PAST) print "esince|" first+0; if(cut) print "cut|" cut; for(q in n) print (PAST?"p|" substr(q,1,index(q,"|")-1):"e") "|" a[q] "|" z[q] "|" n[q] "|" y[q] "|" w[q] }'; }
+END{ rec(b); if(late) print "src|журнал ошибок|timeout"; if(PAST) print "esince|" first+0; if(cut) print "cut|" cut; for(q in n) print (PAST?"p|" substr(q,1,index(q,"|")-1):"e") "|" a[q] "|" z[q] "|" n[q] "|" y[q] "|" w[q] }'; }
+# Журналы Apache и Caddy приводят к общему виду функции из whyapache.sh и whycaddy.sh.
+requests() { case $WEB in caddy) caddy_requests;; *) cat;; esac; }
+mistakes() { case $WEB in apache) apache_faults;; caddy) caddy_faults;; *) faults;; esac; }
 # bans: правила iptables -S или nft со входа. Адрес запрещен, только если правило относится к 443 и до него доходит очередь.
 bans() { awk -v IP="$SELF" '
 function web(l,  p,k,i,q,z){ if(!match(l,/dports? /)) return 1
@@ -222,28 +228,40 @@ SOCKS=; if command -v ss >/dev/null 2>&1; then
   SOCKS=$($TO $S ss -tlnpH 2>/dev/null); [ -n "$SOCKS" ] || SOCKS=$($TO ss -tlnH 2>/dev/null)
 fi
 W=$(printf '%s\n' "$SOCKS" | awk '$4 ~ /:443$/')
-NG=; CMD=; BIN=; INBOX='docker|containerd|kubepods|libpod|crio'
+# Веб-серверы этой машины. О сайте спрашиваем того, кто держит 443, а если его держит кто-то другой - по порядку.
+# WEB: nginx, apache или caddy; ON - он работает; CMD, BIN и PID - его главный процесс.
+WEB=; ON=; CMD=; BIN=; PID=; best=0; INBOX='docker|containerd|kubepods|libpod|crio'
 grep -qE "$INBOX" /proc/self/cgroup 2>/dev/null && INBOX='^$'
 for p in /proc/[0-9]*; do
   { read -r c < "$p/comm"; } 2>/dev/null || continue
-  [ "$c" = nginx ] || continue
-  # nginx из контейнера виден и здесь, но настройки и журналы у него свои.
+  case $c in nginx) k=nginx; n=3;; apache2|httpd) k=apache; n=2;; caddy) k=caddy; n=1;; *) continue;; esac
+  # Веб-сервер из контейнера виден и здесь, но настройки и журналы у него свои.
   grep -qE "$INBOX" "$p/cgroup" 2>/dev/null && continue
-  NG=1; c=$(tr '\000' ' ' < "$p/cmdline" 2>/dev/null); case $c in *master*) ;; *) continue;; esac
-  # Имя и командную строку подделает любой. Верим процессу root, у которого и сам файл - nginx, а путь берем только у файла.
-  [ "$(stat -c %u "$p" 2>/dev/null)" = 0 ] || continue
-  x=$($S readlink "$p/exe" 2>/dev/null); x=${x% (deleted)}; case $x in */nginx) ;; *) continue;; esac
-  own=; case $W in *"pid=${p#/proc/},"*) own=1;; esac
-  [ -z "$BIN" ] || [ -n "$own" ] || continue
-  CMD=$c; BIN=$x; [ -z "$own" ] || break
+  case $W in *"pid=${p#/proc/},"*) n=$((n+10));; esac
+  [ $n -ge $best ] || continue
+  [ $n = $best ] || { best=$n; WEB=$k; ON=1; CMD=; BIN=; PID=; }
+  [ -z "$BIN" ] || continue
+  # Имя и командную строку подделает любой. Верим процессу root, у которого и сам файл - веб-сервер, а путь берем только
+  # у файла. Caddy работает не от root, поэтому он должен держать 443 или быть службой.
+  c=$(tr '\000' ' ' < "$p/cmdline" 2>/dev/null); u=$(stat -c %u "$p" 2>/dev/null)
+  case $k in nginx) case $c in *master*) ;; *) continue;; esac; [ "$u" = 0 ] || continue;; apache) [ "$u" = 0 ] || continue;;
+  caddy) [ $n -gt 10 ] || [ "$u" = 0 ] || grep -qE '/system\.slice/caddy[a-z-]*\.service$' "$p/cgroup" 2>/dev/null || continue;; esac
+  x=$($S readlink "$p/exe" 2>/dev/null); x=${x% (deleted)}; case ${x##*/} in nginx|apache2|httpd|caddy) ;; *) continue;; esac
+  CMD=$c; BIN=$x; PID=${p#/proc/}
 done
-echo "nginx|${NG:+yes}"
+# Ни один не работает: тот, что запускается сам, иначе тот, чьи настройки здесь лежат.
+[ -n "$WEB" ] || for x in nginx:nginx apache:apache2 apache:httpd caddy:caddy; do [ "$($TO systemctl is-enabled "${x#*:}" 2>/dev/null)" = enabled ] && { WEB=${x%:*}; break; }; done
+[ -n "$WEB" ] || for x in nginx:/etc/nginx/nginx.conf apache:/etc/apache2/apache2.conf apache:/etc/httpd/conf/httpd.conf caddy:/etc/caddy/Caddyfile; do [ -f "${x#*:}" ] && { WEB=${x%%:*}; break; }; done
+UNIT=$WEB; [ "$WEB" != apache ] || { UNIT=apache2; case $BIN in */httpd) UNIT=httpd;; '') [ -d /etc/apache2 ] || UNIT=httpd;; esac; }
+echo "web|$WEB|${ON:+yes}|$UNIT"
 IPS=$({ hostname -I || ip -o addr | awk '{sub(/\/.*/,"",$4); print $4}'; } 2>/dev/null | tr '\n' ' ')
 echo "ip|$IPS"
 if [ -n "$SOCKS" ]; then echo "443|$([ -n "$W" ] && echo listen || echo silent)|$(printf '%s' "$W" | sed -n 's/.*(("\([^"]*\)".*/\1/p' | head -1)"
 else echo "443|unknown|"; fi
 
 echo @@conf
+N=; HOW=none
+nginx_conf() {
 # nginx -T здесь не годится: он создает недостающие журналы и pid. Файлы читаем сами, по include.
 CONF=; PRE=$(printf '%s' "$CMD" | sed -n 's/.* -p *\([^ ]*\).*/\1/p'); c=$(printf '%s' "$CMD" | sed -n 's/.* -c *\([^ ]*\).*/\1/p'); case $c in ''|/*) ;; *) c="$PRE/$c";; esac
 x=${BIN%/sbin/nginx}; [ "$x" != "$BIN" ] || x=
@@ -279,7 +297,6 @@ $(printf '\001unread many')"
 $I"
 done; set +f
 HOW=none; [ -z "$CONF" ] || HOW=files; case $C in *"$(printf '\001unread')"*) HOW=part;; esac
-echo "conf|$HOW"; [ "$HOW" != none ] || [ -z "$NG" ] || { echo "src|настройки nginx|none"; echo "src|журнал ошибок nginx|none"; }
 # Выбираем блок server так же, как сам nginx: точное имя, маска, регулярное выражение, иначе блок по умолчанию.
 N=$(printf '%s\n' "$C" | awk -v H="$SITE" -v NET="$NET" -v MAIN="$CONF" -v DIR="$DIR" -v PR="$PR" -v DA="$DA" -v DE="$DE" '
 function emit(e){ gsub(/[ \t]+/," ",cur); sub(/^ /,"",cur); sub(/ $/,"",cur); if(cur!="" || e=="}"){ n=++N[F]; T[F,n]=cur; E[F,n]=e } cur="" }
@@ -363,20 +380,24 @@ END{ walk(MAIN,0); if(!b) exit
   out("error_log " (Be[m]!=""?Be[m]:(HE!=""?HE:(ME!=""?ME:DE " error"))))
   for(i=1;i<=b;i++) if(i!=m && Bq[i]!=1 && Bc[i]<Bc[m]+!Bc[m]){ z="\n" Ba[i]; for(j=1;j<k;j++){ split(w[j],q," "); if(q[1] ~ /^\// && (index(z,"\n" q[1] "\n") || index(z,"\n" q[1] " "))) out("common " q[1]) } }
   list(Bk[m]); list(Bs[m]); for(v in UP) out("up " v UP[v]) }')
+# Конец настроек nginx.
+}
+case $WEB in apache) apache_conf;; caddy) caddy_conf;; *) nginx_conf;; esac
+echo "conf|$HOW"; [ "$HOW" != none ] || [ -z "$ON" ] || { echo "src|настройки веб-сервера|none"; echo "src|журнал ошибок|none"; }
 # Часть файлов закрыта, и нужного блока среди открытых нет: чужой блок за него не выдаем.
-case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок nginx|denied";; esac
-[ "$HOW" != part ] || echo "src|настройки nginx|denied"
+case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок|denied";; esac
+[ "$HOW" != part ] || echo "src|настройки веб-сервера|denied"
 printf '%s\n' "$N"
-get() { printf '%s\n' "$N" | awk -v K="$1" '$1==K && $2 ~ /^\//{print $2}'; }
+get() { printf '%s\n' "$N" | awk -v K="$1" '$1==K && $2 ~ /^(\/|journal:)/{print $2}'; }
 A=$(get access_log); E=$(get error_log); ROOT=$(get root | head -1)
 case "$N" in *"access_log off"*) echo "src|журнал запросов|off";; *"access_log syslog"*) echo "src|журнал запросов|syslog";; esac
-case "$N" in *"error_log syslog"*) echo "src|журнал ошибок nginx|syslog";; *"error_log stderr"*|*"error_log memory:"*) echo "src|журнал ошибок nginx|special";; *"error_log "*" crit"*|*"error_log "*" alert"*|*"error_log "*" emerg"*) echo "src|журнал ошибок nginx|level";; esac
+case "$N" in *"error_log syslog"*) echo "src|журнал ошибок|syslog";; *"error_log stderr"*|*"error_log memory:"*) echo "src|журнал ошибок|special";; *"error_log "*" crit"*|*"error_log "*" alert"*|*"error_log "*" emerg"*) echo "src|журнал ошибок|level";; esac
 printf '%s\n' "$N" | awk '$1=="ssl_certificate" && $2 ~ /^\//{print $2}' | while read -r c; do
   T=$($TO $S openssl x509 -enddate -noout -in "$c" 2>/dev/null | cut -d= -f2); [ -z "$T" ] || echo "cert $c $(date -d "$T" +%s 2>/dev/null)"
 done
 
 echo @@disk
-DIRS=$(for f in $A $E; do dirname "$f"; done | sort -u)
+DIRS=$(for f in $A $E; do case $f in /*) dirname "$f";; esac; done | sort -u)
 for o in k i; do
   $TO df -${o}P / /var /tmp ${ROOT:+"$ROOT"} $DIRS /var/lib/mysql /var/lib/docker /home 2>/dev/null | awk -v o=$o 'NR>1 && !s[$6]++{print o "|" $6 "|" $4 "|" $5+0}'
 done
@@ -390,7 +411,7 @@ for f in $A; do
   st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал запросов $f|$st"; continue; }
   FMT=$(printf '%s\n' "$N" | awk -v F="$f" '$1=="format" && $2==F{print substr($0,length(F)+9); exit}')
   COMMON=$(printf '%s\n' "$N" | grep -cxF "common $f")
-  R=$({ prev "$f" $((MOST - $(size "$f"))); rd "$f" $MOST; } | outages "$f")
+  R=$({ prev "$f" $((MOST - $(size "$f"))); rd "$f" $MOST; } | requests | outages "$f")
   ME="$ME $(printf '%s\n' "$R" | sed -n 's/^me|//p' | tr '\n' ' ')"
   Z=$(printf '%s\n' "$R" | sed -n 's/^zone|//p'); NOFF=${NOFF:-$Z}
   WINS="$WINS$(printf '%s\n' "$R" | awk -F'|' '$1=="ep"{print $2 "-" $3 "-"} $1=="sole"{print $2 "-" $3 "-" $8}' | tr '\n' ' ')"
@@ -400,8 +421,8 @@ done
 echo @@errors
 HU=$(printf '%s\n' "$N" | awk '$1=="name"{printf "%s ",$2} $1=="block" && $2=="default"{printf "_ "}')
 AU=$(printf '%s\n' "$N" | awk '$1=="also"{printf "%s ",$2}')
-ER=$(for f in $E; do st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал ошибок nginx $f|$st"; continue; }
-if [ -n "$PAST" ]; then R=$({ prev "$f" $((MOST / 4 - $(size "$f"))); rd "$f" $((MOST / 4)); } | faults); else R=$(rd "$f" 8388608 | faults); fi
+ER=$(for f in $E; do st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал ошибок $f|$st"; continue; }
+if [ -n "$PAST" ]; then R=$({ prev "$f" $((MOST / 4 - $(size "$f"))); rd "$f" $((MOST / 4)); } | mistakes); else R=$(rd "$f" 8388608 | mistakes); fi
 printf '%s\n' "$R" | grep -v '^[ep]|'; printf '%s\n' "$R" | grep '^e|' | sort -t'|' -k5,5nr -k3,3nr | head -20; printf '%s\n' "$R" | grep '^p|' | sort -t'|' -k2,2n -k5,5nr | awk -F'|' '++c[$2]<=6'
 done)
 printf '%s\n' "$ER"
@@ -453,7 +474,8 @@ END{ for(i=1;i<=n;i++){ u=e[i]; split(l[i],q,"|"); if(q[3]!="start") fell[u]=q[2
   { $TO $J -q --no-pager -o short-unix --since "@$FROM" SYSLOG_IDENTIFIER=CRON + SYSLOG_IDENTIFIER=CROND 2>/dev/null | grep ') CMD ('
     $TO systemctl list-timers --all --no-legend --no-pager 2>/dev/null | awk '{print "timer " $NF}'
     $TO $J -q --no-pager -o json --output-fields=UNIT --since "@$FROM" _PID=1 MESSAGE_ID=7d4958e842da4a758f6c1cdc7b36dcc5 2>/dev/null; } | plans | tail -n 200
-  [ -n "$NG" ] || $TO $J -q --no-pager -o short-unix --since "@$FROM" -u nginx 2>/dev/null | grep '\[emerg\]' | tail -n 1 | awk '{ t=$1; sub(/\..*/,"",t); sub(/^.*\[emerg\] /,""); sub(/^[0-9#]+: /,""); sub(/ \(SSL: .*/,""); gsub(/\|/," "); print "n|" t "|" substr($0,1,240) }'
+  case $WEB in apache) [ -n "$ON" ] || apache_emerg;; caddy) [ -n "$ON" ] || caddy_emerg;; esac
+  [ -n "$ON" ] || [ "$WEB" != nginx ] || $TO $J -q --no-pager -o short-unix --since "@$FROM" -u nginx 2>/dev/null | grep '\[emerg\]' | tail -n 1 | awk '{ t=$1; sub(/\..*/,"",t); sub(/^.*\[emerg\] /,""); sub(/^[0-9#]+: /,""); sub(/ \(SSL: .*/,""); gsub(/\|/," "); print "n|" t "|" substr($0,1,240) }'
 fi
 
 echo @@apt

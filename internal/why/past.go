@@ -93,7 +93,7 @@ func Past(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Day {
 		d.Unread = append(d.Unread, u.What+": "+unreadWhy[u.Why])
 	}
 	if !d.Reached && w.Conf == "files" && j.holder() == "" && (len(w.Names) == 0 || w.Block == "default") {
-		d.Key, d.Level, d.Text = "no-site", report.Warn, "На сервере "+to.Alias+" в nginx нет такого сайта"
+		d.Key, d.Level, d.Text = "no-site", report.Warn, "На сервере "+to.Alias+" в "+webName(w)+" нет такого сайта"
 		return d
 	}
 	if !j.tied() {
@@ -210,7 +210,7 @@ func (j *judge) fallOf(e srvinfo.WhyEpisode) Fall {
 	if best >= 0 {
 		x := kept[slices.IndexFunc(kept, func(x srvinfo.WhyError) bool { return signOf(x) == best && p.fitted(signs[best].key, x) })]
 		f.Key, f.Times = signs[best].key, times[best]
-		f.Proof = &Proof{Line: x.Text, Source: "журнал ошибок nginx", At: x.First}
+		f.Proof = &Proof{Line: x.Text, Source: "журнал ошибок " + j.web(), At: x.First}
 		if f.Sure = Near; f.Times*2 >= e.Bad {
 			f.Sure = Seen
 		}
@@ -287,9 +287,9 @@ func (j *judge) was(s sign, x srvinfo.WhyError, e srvinfo.WhyEpisode) string {
 			}
 		}
 	case "upstream":
-		return was[s.key][0] + ": " + x.Addr
+		return about(was[s.key][0], j.web()) + ": " + x.Addr
 	}
-	return was[s.key][0]
+	return about(was[s.key][0], j.web())
 }
 
 // healed: служба, которая запустилась прямо перед первым хорошим ответом.

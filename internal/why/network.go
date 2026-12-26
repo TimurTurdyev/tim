@@ -21,7 +21,7 @@ const day = 24 * time.Hour
 // webs: кто может держать 443.
 var webs = []string{"nginx", "apache2", "httpd", "caddy", "haproxy", "angie", "docker"}
 
-// heavy: с такой ошибкой nginx не принимает новых соединений.
+// heavy: с такой ошибкой веб-сервер не принимает новых соединений.
 var heavy = regexp.MustCompile(`\[(?:crit|alert|emerg)\]|worker_connections|Too many open files`)
 
 // webDown: с сайтом не соединиться, и 443 на сервере никто не слушает.
@@ -42,20 +42,20 @@ func (j *judge) webDown() bool {
 		return j.box(b)
 	}
 	l := j.log()
-	if unit == "" && j.w.Nginx {
+	if unit == "" && j.w.WebOn {
 		for _, s := range j.others() { // 443 мог держать и тот, о ком tim не знает
 			j.fact(s)
 		}
 		if j.w.Block == "exact" || l != nil && l.Seen > 0 {
-			return j.say("no-443", "nginx работает, но порт 443 на сервере больше никто не слушает")
+			return j.say("no-443", j.web()+" работает, но порт 443 на сервере больше никто не слушает")
 		}
-		return j.say("no-https", "nginx работает, но порт 443 не слушает: https на нем не настроен")
+		return j.say("no-https", j.web()+" работает, но порт 443 не слушает: https на нем не настроен")
 	}
 	if unit == "" {
 		return j.say("web-down", "На сервере никто не слушает порт 443")
 	}
 	blank := j.lastGood().IsZero()
-	if j.fallen(unit, e, "порт 443 никто не слушает"); j.w.Nginx && blank {
+	if j.fallen(unit, e, "порт 443 никто не слушает"); j.w.WebOn && blank {
 		j.a.Sure = Near // ответов сайта журнал не помнит, и держал ли 443 именно он, не видно
 		return true
 	}
@@ -65,10 +65,10 @@ func (j *judge) webDown() bool {
 
 // fallen: служба unit остановилась или не запустилась; so - что из этого следует.
 func (j *judge) fallen(unit string, e srvinfo.WhyEvent, so string) bool {
-	if emerg := j.w.Emerg; unit == "nginx" && emerg.Text != "" && (e.Kind == srvinfo.StartFailed || e.Kind == srvinfo.Failed) && e.At.Sub(emerg.At).Abs() < slack {
-		j.a.Proof = &Proof{Line: srvinfo.Redact(emerg.Text), Source: "журнал nginx", At: emerg.At}
-		j.remote("проверить настройку", "nginx -t", "")
-		return j.say("web-conf", "nginx не запустился: не принимает свою настройку")
+	if emerg := j.w.Emerg; unit == j.w.WebUnit && emerg.Text != "" && (e.Kind == srvinfo.StartFailed || e.Kind == srvinfo.Failed) && e.At.Sub(emerg.At).Abs() < slack {
+		j.a.Proof = &Proof{Line: srvinfo.Redact(emerg.Text), Source: "журнал " + j.web(), At: emerg.At}
+		j.check()
+		return j.say("web-conf", j.web()+" не запустился: не принимает свою настройку")
 	}
 	j.a.Proof = &Proof{Line: e.Unit + " " + happens[e.Kind], Source: "журнал системы", At: e.At}
 	j.remote("запустить", "systemctl start", unit)
@@ -78,19 +78,29 @@ func (j *judge) fallen(unit string, e srvinfo.WhyEvent, so string) bool {
 	return j.say("web-down", unit+" "+happens[e.Kind]+": "+so)
 }
 
-// asleep: ошибку отдает кто-то впереди, а nginx, в котором настроен сайт, остановился. Был ли он за ним, не видно,
+// check: чем проверить настройку веб-сервера.
+func (j *judge) check() {
+	switch j.w.Web {
+	case srvinfo.Nginx:
+		j.remote("проверить настройку", "nginx -t", "")
+	case srvinfo.Apache:
+		j.remote("проверить настройку", "apachectl configtest", "")
+	}
+}
+
+// asleep: ошибку отдает кто-то впереди, а веб-сервер, в котором настроен сайт, остановился. Был ли он за ним, не видно,
 // поэтому это только похоже на причину.
 func (j *judge) asleep(by string) bool {
-	e, _ := j.last("nginx.service")
-	state := j.w.Units["nginx.service"]
+	e, _ := j.last(j.w.WebUnit + ".service")
+	state := j.w.Units[j.w.WebUnit+".service"]
 	if by != "" && by != "haproxy" { // caddy или docker могли его заменить
 		return false
 	}
-	if j.w.Nginx || state == "" || state == "active" || j.kind == code && j.r.Status < 500 || len(j.w.Names) == 0 || j.w.Block == "default" ||
+	if j.w.WebOn || state == "" || state == "active" || j.kind == code && j.r.Status < 500 || len(j.w.Names) == 0 || j.w.Block == "default" ||
 		e.Kind == "" || e.Kind == srvinfo.Started || j.w.Now.Sub(e.At) > day || !j.then(e.At) {
 		return false
 	}
-	j.fallen("nginx", e, "этот сайт настроен в нем, а ошибку отдает кто-то перед ним")
+	j.fallen(j.w.WebUnit, e, "этот сайт настроен в нем, а ошибку отдает кто-то перед ним")
 	j.a.Sure = Near
 	return true
 }
@@ -148,7 +158,7 @@ func (j *judge) closed(silent bool) bool {
 func (j *judge) handshake() bool {
 	for _, e := range j.w.Errors {
 		if heavy.MatchString(e.Text) && j.w.Now.Sub(e.Last) < fresh {
-			j.fact("В журнале ошибок nginx: " + named(e))
+			j.fact("В журнале ошибок " + j.web() + ": " + named(e))
 			break
 		}
 	}
@@ -175,9 +185,9 @@ func (j *judge) since(at time.Time) {
 	j.a.Outage = &Outage{From: at, Before: at}
 }
 
-// renewed: срок вышел у того, что показывает nginx, а на диске уже новый.
+// renewed: срок вышел у того, что показывает веб-сервер, а на диске уже новый.
 func (j *judge) renewed() bool {
-	if j.w.PortBy != "nginx" { // сертификат показал кто-то другой, и настройка nginx о нем не говорит
+	if j.w.PortBy != j.w.WebUnit { // сертификат показал кто-то другой, и наша настройка о нем не говорит
 		return j.a.Key != ""
 	}
 	switch addr, known := j.away(); {
@@ -201,13 +211,13 @@ func (j *judge) renewed() bool {
 	})
 	switch {
 	case j.a.Key == "cert-name" && i >= 0:
-		j.fact("В настройке сайта указан другой сертификат, до " + j.w.Certs[i].Till.Local().Format("02.01.2006") + ": возможно, nginx не перечитал настройку")
-		j.remote("попробовать перечитать настройки", "systemctl reload", "nginx")
+		j.fact("В настройке сайта указан другой сертификат, до " + j.w.Certs[i].Till.Local().Format("02.01.2006") + ": возможно, " + j.web() + " не перечитал настройку")
+		j.remote("попробовать перечитать настройки", "systemctl reload", j.w.WebUnit)
 	case j.a.Key == "cert-expired" && i >= 0:
 		c := j.w.Certs[i]
-		j.a.Proof = &Proof{Line: c.Path + " действует до " + c.Till.Local().Format("02.01.2006"), Source: "сертификат из настройки nginx", At: j.w.Now}
-		j.remote("перечитать настройки", "systemctl reload", "nginx")
-		return j.say("cert-reload", "Новый сертификат уже на сервере, но nginx показывает прежний, просроченный")
+		j.a.Proof = &Proof{Line: c.Path + " действует до " + c.Till.Local().Format("02.01.2006"), Source: "сертификат из настройки " + j.web(), At: j.w.Now}
+		j.remote("перечитать настройки", "systemctl reload", j.w.WebUnit)
+		return j.say("cert-reload", "Новый сертификат уже на сервере, но "+j.web()+" показывает прежний, просроченный")
 	case j.a.Key == "cert-expired" && slices.ContainsFunc(j.w.Certs, func(c srvinfo.WhyCert) bool { return strings.Contains(c.Path, "/letsencrypt/") }):
 		j.remote("посмотреть, почему он не продлился", "certbot renew --dry-run", "")
 	}

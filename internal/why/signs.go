@@ -15,8 +15,8 @@ var signs = []sign{
 	{re: regexp.MustCompile(`No space left on device|Disk quota exceeded`), key: "space", text: "Кончилось место на диске"},
 	{re: regexp.MustCompile(`connect\(\) .*failed \((?:2|111):`), key: "backend"},
 	{re: regexp.MustCompile(`connect\(\) .*failed \(11:`), key: "busy", text: "Все процессы приложения заняты, очередь полна"},
-	{re: regexp.MustCompile(`connect\(\) .*failed \(13:`), key: "socket", text: "nginx не пускают к приложению: нет прав на сокет"},
-	{re: regexp.MustCompile(`connect\(\) .*failed|timed out.* while connecting`), key: "upstream", text: "nginx не достучался до приложения"},
+	{re: regexp.MustCompile(`connect\(\) .*failed \(13:`), key: "socket", text: "{web} не пускают к приложению: нет прав на сокет"},
+	{re: regexp.MustCompile(`connect\(\) .*failed|timed out.* while connecting`), key: "upstream", text: "{web} не достучался до приложения"},
 	{re: regexp.MustCompile(`upstream timed out`), key: "slow", text: "Приложение не успевает ответить"},
 	{re: regexp.MustCompile(`\[(?:1045|1044|1698)\]|\(HY000/(?:1045|1044|1698)\)|Access denied for user|password authentication failed|NOAUTH|WRONGPASS`), key: "db-access", text: "База не принимает подключение сайта"},
 	{re: regexp.MustCompile(`SQLSTATE\[HY000\] \[(?:2002|2003|2005|2006|2013|1040)\]|\(HY000/(?:2002|2003|2005|2006|2013|1040)\)|mysqli_sql_exception: (?:Connection refused|No such file or directory|Connection timed out|Too many connections|Unknown MySQL server host|Lost connection|php_network_getaddresses)|MySQL server has gone away|General error: 2013`), key: "db", base: "mysql"},
@@ -29,12 +29,12 @@ var signs = []sign{
 	{re: regexp.MustCompile(`PHP Fatal error:\s+Uncaught [\w\\]*[Ee]xception\b`), key: "exception", text: "Страница падает с ошибкой"},
 	{re: regexp.MustCompile(`PHP (?:Fatal|Parse) error`), key: "code", text: "Ошибка в коде сайта"},
 	{re: regexp.MustCompile(`prematurely closed|recv\(\) failed|reset by peer`), key: "broke", text: "Приложение оборвало ответ"},
-	{re: regexp.MustCompile(`no live upstreams`), key: "pool", text: "nginx считает все адреса приложения сбойными и временно ничего им не передает"},
-	{re: regexp.MustCompile(`worker_connections are not enough|Too many open files`), key: "limit", text: "nginx достиг предела соединений"},
-	{re: regexp.MustCompile(`limiting (?:requests|connections)`), key: "limited", text: "nginx ограничивает частые запросы"},
-	{re: regexp.MustCompile(`forbidden by rule`), key: "rule", text: "Доступ закрыт правилом в настройках nginx"},
+	{re: regexp.MustCompile(`no live upstreams`), key: "pool", text: "{web} считает все адреса приложения сбойными и временно ничего им не передает"},
+	{re: regexp.MustCompile(`worker_connections are not enough|Too many open files`), key: "limit", text: "{web} достиг предела соединений"},
+	{re: regexp.MustCompile(`limiting (?:requests|connections)`), key: "limited", text: "{web} ограничивает частые запросы"},
+	{re: regexp.MustCompile(`forbidden by rule`), key: "rule", text: "Доступ закрыт правилом в настройках {web}"},
 	{re: regexp.MustCompile(`directory index of .* is forbidden`), key: "noindex", text: "В папке сайта нет главной страницы"},
-	{re: regexp.MustCompile(`\(13: Permission denied\)|Access to the script .* has been denied`), key: "perm", text: "nginx не может прочитать файлы сайта: нет прав"},
+	{re: regexp.MustCompile(`\(13: Permission denied\)|Access to the script .* has been denied`), key: "perm", text: "{web} не может прочитать файлы сайта: нет прав"},
 }
 
 // bases: какими службами бывает каждая база и на каком порту ее держат контейнеры.
@@ -50,11 +50,14 @@ var (
 	noBase = regexp.MustCompile(`PHP Warning:.*\(HY000/`)
 )
 
-// sign: что значит строка журнала ошибок, вызванная нашим запросом. base - какая это база.
+// sign: что значит строка журнала ошибок, вызванная нашим запросом. base - какая это база, {web} в тексте - имя веб-сервера.
 type sign struct {
 	re              *regexp.Regexp
 	key, text, base string
 }
+
+// about ставит в текст имя веб-сервера.
+func about(text, web string) string { return strings.ReplaceAll(text, "{web}", web) }
 
 // mine: ошибки от нашего запроса.
 func (j *judge) mine() []srvinfo.WhyError {
@@ -74,12 +77,12 @@ func (j *judge) signed() bool {
 		switch i := signOf(e); {
 		case i < 0: // такую показывает guess, если другой причины нет
 		case !j.fits(signs[i].key, e):
-			rest = append(rest, "На наш запрос nginx записал и это, но ошибку оно не объясняет: "+named(e))
+			rest = append(rest, "На наш запрос "+j.web()+" записал и это, но ошибку оно не объясняет: "+named(e))
 		case best >= 0 && i >= best:
-			rest = append(rest, "На наш запрос nginx записал еще: "+named(e))
+			rest = append(rest, "На наш запрос "+j.web()+" записал еще: "+named(e))
 		default:
 			if best >= 0 {
-				rest = append(rest, "На наш запрос nginx записал еще: "+named(by))
+				rest = append(rest, "На наш запрос "+j.web()+" записал еще: "+named(by))
 			}
 			best, by = i, e
 		}
@@ -119,7 +122,7 @@ func signOf(e srvinfo.WhyError) int {
 // whole: строка до чистки. Причину ищем по ней, потому что маска съедает и нужные слова, а показываем только e.Text.
 func whole(e srvinfo.WhyError) string { return cmp.Or(e.Whole, e.Text) }
 
-// fits: после такой ошибки бывает такой ответ. nginx перебирает адреса приложения и пишет строку о каждом, а отвечает
+// fits: после такой ошибки бывает такой ответ. Веб-сервер перебирает адреса приложения и пишет строку о каждом, а отвечает
 // последний, поэтому отказ одного адреса сам по себе ничего не объясняет.
 func (j *judge) fits(key string, e srvinfo.WhyError) bool {
 	if strings.Contains(e.Text, "while logging request") {
@@ -147,6 +150,7 @@ func (j *judge) fits(key string, e srvinfo.WhyError) bool {
 }
 
 func (j *judge) sign(s sign, e srvinfo.WhyError) bool {
+	s.text = about(s.text, j.web())
 	switch s.key {
 	case "space":
 		return j.full(s.text)
@@ -167,7 +171,7 @@ func (j *judge) sign(s sign, e srvinfo.WhyError) bool {
 	case "socket":
 		if !strings.HasPrefix(e.Addr, "unix:") {
 			j.remote("проверить, разрешено ли ему", "getsebool httpd_can_network_connect", "")
-			return j.say(s.key, "Система не пускает nginx к порту приложения "+e.Addr+": обычно это SELinux")
+			return j.say(s.key, "Система не пускает "+j.web()+" к порту приложения "+e.Addr+": обычно это SELinux")
 		}
 	case "upstream":
 		if j.here(e.Addr) {
@@ -193,7 +197,7 @@ func (j *judge) sign(s sign, e srvinfo.WhyError) bool {
 }
 
 func (j *judge) proof(e srvinfo.WhyError) {
-	j.a.Proof = &Proof{Line: e.Text, Source: "журнал ошибок nginx", At: e.Last}
+	j.a.Proof = &Proof{Line: e.Text, Source: "журнал ошибок " + j.web(), At: e.Last}
 }
 
 // base: сайт не соединился с базой kind. Называем только службу или контейнер этой базы, которые остановились к началу

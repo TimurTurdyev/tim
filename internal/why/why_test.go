@@ -122,7 +122,7 @@ func ago(d time.Duration) time.Time { return asked.Add(-d) }
 
 // prod: здоровый сервер, на котором у сайта минуту назад начались ошибки.
 func prod() *srvinfo.Why {
-	return &srvinfo.Why{Now: asked, Boot: ago(1000 * time.Hour), Addrs: []string{oldIP}, Nginx: true, Port: "listen", PortBy: "nginx", Conf: "files", Block: "exact", Names: []string{"shop.example.com"},
+	return &srvinfo.Why{Now: asked, Boot: ago(1000 * time.Hour), Addrs: []string{oldIP}, Web: srvinfo.Nginx, WebOn: true, WebUnit: "nginx", Port: "listen", PortBy: "nginx", Conf: "files", Block: "exact", Names: []string{"shop.example.com"},
 		Root: "/var/www/shop/public", Units: map[string]string{"php8.2-fpm.service": "active", "mariadb.service": "active", "nginx.service": "active"},
 		Disks: []srvinfo.WhyDisk{{Mount: "/", Free: 9 << 30, Inodes: 1e6}}, LogsOn: []string{"/"},
 		Backends: []srvinfo.WhyBackend{{Addr: "unix:/run/php/php8.2-fpm.sock", Socket: "yes", State: "listen", Program: "php-fpm8.2", Unit: "php8.2-fpm.service"}},
@@ -361,25 +361,25 @@ func TestInside(t *testing.T) {
 		}, "silent", Seen, Nobody, "журнал запросов общий", "\"outage\""},
 
 		"nginx остановлен": {refusal, func(w *srvinfo.Why) {
-			w.Nginx, w.Port, w.PortBy = false, "silent", ""
+			w.WebOn, w.Port, w.PortBy = false, "silent", ""
 			happened(w, "nginx", srvinfo.Stopped, time.Minute)
 		}, "web-down", Seen, All, "systemctl start nginx", ""},
 		"nginx не принял настройку": {refusal, func(w *srvinfo.Why) {
-			w.Nginx, w.Port, w.PortBy, w.Emerg = false, "silent", "", srvinfo.WhyNote{At: ago(time.Minute), Text: "cannot load certificate"}
+			w.WebOn, w.Port, w.PortBy, w.Emerg = false, "silent", "", srvinfo.WhyNote{At: ago(time.Minute), Text: "cannot load certificate"}
 			happened(w, "nginx", srvinfo.StartFailed, time.Minute)
 		}, "web-conf", Seen, All, "cannot load certificate", "systemctl start"},
 		"ошибка настройки была вчера": {refusal, func(w *srvinfo.Why) {
-			w.Nginx, w.Port, w.PortBy, w.Emerg = false, "silent", "", srvinfo.WhyNote{At: ago(20 * time.Hour), Text: "bad directive"}
+			w.WebOn, w.Port, w.PortBy, w.Emerg = false, "silent", "", srvinfo.WhyNote{At: ago(20 * time.Hour), Text: "bad directive"}
 			happened(w, "nginx", srvinfo.StartFailed, 20*time.Hour)
 			happened(w, "nginx", srvinfo.Started, 19*time.Hour)
 			happened(w, "nginx", srvinfo.Stopped, time.Minute)
 		}, "web-down", Seen, All, "остановлен", "bad directive"},
 		"docker остановлен, а nginx давно выключен": {refusal, func(w *srvinfo.Why) {
-			w.Nginx, w.Port, w.PortBy, w.Units["nginx.service"] = false, "silent", "", "inactive"
+			w.WebOn, w.Port, w.PortBy, w.Units["nginx.service"] = false, "silent", "", "inactive"
 			happened(w, "docker", srvinfo.Stopped, time.Minute)
 		}, "web-down", Seen, All, "systemctl start docker", "start nginx"},
 		"443 никто не слушает, и ничего не известно": {refusal, func(w *srvinfo.Why) {
-			w.Nginx, w.Port, w.PortBy, w.Units["nginx.service"] = false, "silent", "", "inactive"
+			w.WebOn, w.Port, w.PortBy, w.Units["nginx.service"] = false, "silent", "", "inactive"
 		}, "web-down", Seen, All, "nginx не запущен", "systemctl start"},
 		"https не настроен": {refusal, func(w *srvinfo.Why) {
 			w.Port, w.PortBy, w.Block, w.Logs[0].Seen = "silent", "", "plain", 0
@@ -513,7 +513,7 @@ func TestInside(t *testing.T) {
 		}, "rule", Seen, Part, "другие посетители эту страницу получали", "клиенту"},
 		"nginx остановлен за CDN": {code5(521), func(w *srvinfo.Why) {
 			silence(w, 62*time.Second)
-			w.Nginx, w.Port, w.PortBy = false, "silent", ""
+			w.WebOn, w.Port, w.PortBy = false, "silent", ""
 			happened(w, "nginx", srvinfo.Stopped, time.Minute)
 		}, "web-down", Near, Nobody, "systemctl start nginx", "ответил не он"},
 		"остановлен haproxy перед nginx": {refusal, func(w *srvinfo.Why) {

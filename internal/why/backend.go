@@ -16,7 +16,7 @@ var digits = regexp.MustCompile(`(\d)\.?(\d+)`)
 // backend: по адресу addr никто не отвечает - чей он и что с ним стало.
 func (j *judge) backend(addr string) bool {
 	if !j.here(addr) {
-		return j.say("upstream", "nginx не достучался до "+addr+", что там - отсюда не видно")
+		return j.say("upstream", j.web()+" не достучался до "+addr+", что там - отсюда не видно")
 	}
 	unit := j.unitOf(addr)
 	at := slices.IndexFunc(j.w.Backends, func(b srvinfo.WhyBackend) bool { return b.Addr == addr })
@@ -87,14 +87,14 @@ func loop(host string) bool {
 	return host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.")
 }
 
-// spared: на addr никого нет, но рядом то же приложение слушает, и nginx ушел бы туда.
+// spared: на addr никого нет, но рядом то же приложение слушает, и веб-сервер ушел бы туда.
 func (j *judge) spared(addr string) bool {
 	return j.silent(addr) && slices.ContainsFunc(j.peers(addr), func(a string) bool {
 		return slices.ContainsFunc(j.w.Backends, func(b srvinfo.WhyBackend) bool { return b.Addr == a && b.State == "listen" })
 	})
 }
 
-// dead: nginx отдает запросы только туда, где никто не слушает; первый такой адрес.
+// dead: веб-сервер отдает запросы только туда, где никто не слушает; первый такой адрес.
 func (j *judge) dead() string {
 	if len(j.w.Backends) == 0 || slices.ContainsFunc(j.w.Backends, func(b srvinfo.WhyBackend) bool { return b.State != "silent" }) {
 		return ""

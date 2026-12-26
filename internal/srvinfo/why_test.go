@@ -18,7 +18,7 @@ const whyAnswer = `@@clock
 @@load
 0.70|2|8000000|4000000|0|0
 @@web
-nginx|yes
+web|nginx|yes|nginx
 ip|192.0.2.17 10.0.0.5
 443|listen|nginx
 @@conf
@@ -98,7 +98,7 @@ func TestParseWhyCut(t *testing.T) {
 	for _, u := range w.Unread {
 		got[u.What] = true
 	}
-	if !got[WhyErrors] || !got["docker"] || !got["журнал системы"] || got["журнал запросов"] || got["настройки nginx"] {
+	if !got[WhyErrors] || !got["docker"] || !got["журнал системы"] || got["журнал запросов"] || got["настройки веб-сервера"] {
 		t.Errorf("не прочитано: %v", w.Unread)
 	}
 	if len(w.Logs) != 1 || len(w.Names) != 1 || w.Spent >= 0 {
@@ -490,7 +490,7 @@ func blockOf(t *testing.T, site, net string, files map[string]string, inc string
 	t.Helper()
 	_, rest, _ := strings.Cut(whyScript, "# Выбираем блок server")
 	_, rest, _ = strings.Cut(rest, "\n")
-	code, _, ok := strings.Cut(rest, "# Часть файлов закрыта")
+	code, _, ok := strings.Cut(rest, "# Конец настроек nginx")
 	if !ok {
 		t.Fatal("в скрипте нет выбора блока")
 	}
