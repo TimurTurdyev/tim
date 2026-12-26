@@ -63,36 +63,38 @@ type Why struct {
 	Cores             int
 	MemFree, MemTotal int64
 
-	Nginx    bool     // процесс есть
-	Addrs    []string // адреса самого сервера
-	Port     string   // 443: listen, silent, unknown
-	PortBy   string   // кто держит 443
-	Emerg    WhyNote  // почему nginx не запустился
-	Conf     string   // files - прочитан целиком; part, none - нет
-	Block    string   // как nginx узнал сайт: exact, wild, regex; default - своего блока нет, plain - он есть, но без https
-	Names    []string
-	Shared   bool                // журнал запросов общий с другими сайтами, и строки по сайтам не разобрать
-	common   []string            // журналы, куда пишут и другие сайты
-	SoftLog  bool                // в журнал запросов попадает не все или не сразу
-	Pools    map[string][]string // upstream: имя - адреса
-	CutAt    time.Time           // последняя запись журнала ошибок, которую nginx обрезал: чья она, не видно
-	Certs    []WhyCert
-	Root     string
-	Disks    []WhyDisk
-	LogsOn   []string // разделы с журналами сайта
-	Logs     []WhyLog
-	Errors   []WhyError
-	Backends []WhyBackend
-	Units    map[string]string // юнит - состояние
-	Events   []WhyEvent
-	Kills    []WhyKill
-	Notes    []WhyNote // прочее из журнала ядра
-	Apt      []WhyApt
-	Closed   []WhyNote // режим обслуживания: файл и когда появился
-	AppLogs  []string
-	Bans     []string
-	Boxes    []WhyBox
-	Unread   []WhyUnread
+	Nginx       bool     // процесс есть
+	Addrs       []string // адреса самого сервера
+	Port        string   // 443: listen, silent, unknown
+	PortBy      string   // кто держит 443
+	Emerg       WhyNote  // почему nginx не запустился
+	Jobs        []WhyJob // что запускалось по расписанию не чаще 12 раз за это время
+	Conf        string   // files - прочитан целиком; part, none - нет
+	Block       string   // как nginx узнал сайт: exact, wild, regex; default - своего блока нет, plain - он есть, но без https
+	Names       []string
+	Shared      bool                // журнал запросов общий с другими сайтами, и строки по сайтам не разобрать
+	common      []string            // журналы, куда пишут и другие сайты
+	SoftLog     bool                // в журнал запросов попадает не все или не сразу
+	Pools       map[string][]string // upstream: имя - адреса
+	ErrorsSince time.Time           // первая запись журнала ошибок, если спрашивали о прошлом
+	CutAt       time.Time           // последняя запись журнала ошибок, которую nginx обрезал: чья она, не видно
+	Certs       []WhyCert
+	Root        string
+	Disks       []WhyDisk
+	LogsOn      []string // разделы с журналами сайта
+	Logs        []WhyLog
+	Errors      []WhyError
+	Backends    []WhyBackend
+	Units       map[string]string // юнит - состояние
+	Events      []WhyEvent
+	Kills       []WhyKill
+	Notes       []WhyNote // прочее из журнала ядра
+	Apt         []WhyApt
+	Closed      []WhyNote // режим обслуживания: файл и когда появился
+	AppLogs     []string
+	Bans        []string
+	Boxes       []WhyBox
+	Unread      []WhyUnread
 }
 
 type WhyCert struct {
@@ -125,6 +127,7 @@ type WhyLog struct {
 	Nameless          bool                 // в журнале не пишут, какой программой пришли: своего запроса там не узнать
 	Outages           []WhyOutage
 	Who               map[string]WhyWho
+	Past              *WhyPast // только если спрашивали о прошлом
 }
 
 // Readable: формат журнала понятен.
@@ -174,6 +177,12 @@ type WhyKill struct {
 type WhyNote struct {
 	At   time.Time
 	Text string
+}
+
+// WhyJob: запуск по расписанию. Who пусто - таймер systemd, Name пусто - программу по команде не узнать.
+type WhyJob struct {
+	At        time.Time
+	Name, Who string
 }
 
 type WhyApt struct {
@@ -250,6 +259,7 @@ func ParseWhy(out string) Why {
 	w.disks(sec["disk"])
 	w.logs(sec["log"])
 	w.errors(sec["errors"])
+	w.pastErrors(sec["errors"])
 	for _, l := range sec["up"] {
 		switch f := fields(l, 6); f[0] {
 		case "l":
@@ -367,6 +377,7 @@ func (w *Why) disks(lines []string) {
 
 func (w *Why) logs(lines []string) {
 	var cur *WhyLog
+	windows := 0
 	for _, l := range lines {
 		f := fields(l, 10)
 		if f[0] == "log" {
@@ -393,6 +404,13 @@ func (w *Why) logs(lines []string) {
 				After: number(f[7]), LastOK: moment(f[8]), Codes: strings.TrimSpace(f[9])})
 		case "who":
 			cur.Who[f[1]] = WhyWho{number(f[2]), number(f[3]), f[4] == "1"}
+		default:
+			if slices.Contains(pastLines, f[0]) {
+				if f[0] == "ep" || f[0] == "sole" {
+					windows++
+				}
+				cur.past(l, windows)
+			}
 		}
 	}
 	if len(w.Logs) > 0 {
@@ -405,25 +423,33 @@ func (w *Why) errors(lines []string) {
 		if at, ok := strings.CutPrefix(l, "cut|"); ok {
 			w.CutAt = moment(at)
 		}
-		f := strings.SplitN(l, "|", 7)
-		if len(f) < 7 || f[0] != "e" {
-			continue
+		if e, ok := errorOf(l); ok {
+			w.Errors = append(w.Errors, e)
 		}
-		text, addr := f[6], ""
-		if i := strings.LastIndex(text, " -> "); i >= 0 {
-			text, addr = text[:i], text[i+4:]
-		}
-		if _, rest, ok := strings.Cut(addr, "://"); ok {
-			addr = rest
-		}
-		if strings.HasPrefix(addr, "unix:") {
-			sock, _, _ := strings.Cut(strings.TrimPrefix(addr, "unix:"), ":")
-			addr = "unix:" + sock
-		} else {
-			addr, _, _ = strings.Cut(addr, "/")
-		}
-		w.Errors = append(w.Errors, WhyError{First: moment(f[1]), Last: moment(f[2]), Count: number(f[3]), Mine: f[4] == "1", App: f[5] == "1", Text: plain(masked(text, f[5] == "1")), Addr: plain(addr), Whole: plain(text)})
 	}
+}
+
+// errorOf: строка "e|первая|последняя|сколько|наша|приложение|текст -> адрес".
+func errorOf(l string) (WhyError, bool) {
+	f := strings.SplitN(l, "|", 7)
+	if len(f) < 7 || f[0] != "e" {
+		return WhyError{}, false
+	}
+	text, addr := f[6], ""
+	if i := strings.LastIndex(text, " -> "); i >= 0 {
+		text, addr = text[:i], text[i+4:]
+	}
+	if _, rest, ok := strings.Cut(addr, "://"); ok {
+		addr = rest
+	}
+	if strings.HasPrefix(addr, "unix:") {
+		sock, _, _ := strings.Cut(strings.TrimPrefix(addr, "unix:"), ":")
+		addr = "unix:" + sock
+	} else {
+		addr, _, _ = strings.Cut(addr, "/")
+	}
+	return WhyError{First: moment(f[1]), Last: moment(f[2]), Count: number(f[3]), Mine: f[4] == "1", App: f[5] == "1",
+		Text: plain(masked(text, f[5] == "1")), Addr: plain(addr), Whole: plain(text)}, true
 }
 
 func (w *Why) units(lines []string) {
@@ -442,6 +468,8 @@ func (w *Why) units(lines []string) {
 			}
 		case "n":
 			w.Emerg = WhyNote{moment(f[1]), plain(f[2])}
+		case "j":
+			w.Jobs = append(w.Jobs, WhyJob{moment(f[1]), plain(f[2]), plain(f[3])})
 		}
 	}
 	slices.SortStableFunc(w.Events, func(a, b WhyEvent) int { return a.At.Compare(b.At) })

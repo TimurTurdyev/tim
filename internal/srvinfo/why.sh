@@ -1,5 +1,5 @@
 # Что на сервере происходит с одним сайтом. Только чтение, без временных файлов. SITE, PAGE, SINCE, CODE и NET задает tim.
-# NET: 0 - TLS прошел, 1 - не соединиться, 2 - не принят сертификат.
+# NET: 0 - TLS прошел, 1 - не соединиться, 2 - не принят сертификат. PAST=1: нужны все сбои за это время, а не только нынешний.
 export LC_ALL=C PATH="$PATH:/usr/sbin:/sbin"
 S=; if [ "$(id -u)" != 0 ]; then sudo -n true 2>/dev/null && S="sudo -n" || echo @@nosudo; fi
 NOW=$(date +%s); FROM=$((NOW - SINCE)); OFF=$(date +%z); SELF=${SSH_CLIENT%% *}
@@ -17,6 +17,10 @@ state() {
 # tail отдает старое первым: если время вышло, пропало самое свежее, и об этом говорит метка \001late.
 rd() { [ "$(state "$1")" = ok ] || return 0; LONG=; if [ -n "$TO" ]; then LONG=$(left); [ "$LONG" -gt 0 ] || { printf '\n\001late\n'; return 0; }; LONG="timeout $LONG"; fi
   if [ -r "$1" ]; then $LONG $NICE tail -c "$2" "$1"; else $S $LONG $NICE tail -c "$2" "$1"; fi 2>/dev/null; case $? in 124|137|143) printf '\n\001late\n';; esac; }
+# prev <журнал> <сколько байт>: вчерашний файл после ротации, если он еще о нужном времени.
+prev() { [ "$2" -gt 0 ] || return 0; o=$($S sh -c 'ls -td "$1".1 "$1".1.gz "$1"-2[0-9]* 2>/dev/null' sh "$1" 2>/dev/null | grep -E '[.-][0-9]+(\.gz)?$' | head -1); [ -n "$o" ] || return 0
+  o_at=$({ stat -c %Y "$o" || $S stat -c %Y "$o"; } 2>/dev/null); [ "${o_at:-0}" -ge "$FROM" ] || return 0
+  case $o in *.gz) $TO $S $NICE zcat "$o" 2>/dev/null | tail -c "$2";; *) rd "$o" "$2";; esac; }
 size() { { stat -c %s "$1" || $S stat -c %s "$1"; } 2>/dev/null || echo 0; }
 CIV='function civ(y,m,d){y+=0;m+=0;d+=0;if(m<3){y--;m+=12} return 365*y+int(y/4)-int(y/100)+int(y/400)+int((153*(m-3)+2)/5)+d-719469}
 function tz(o){return (substr(o,1,1)=="-"?-1:1)*(substr(o,2,2)*3600+substr(o,4,2)*60)}
@@ -24,7 +28,7 @@ function clean(s){gsub(/[\001-\037\177|]/," ",s); return s}'
 
 # outages <имя>: журнал запросов со входа - в сбои и посетителей
 # FMT: log_format этого журнала, если он свой, "?" - разбирать нельзя; пусто - обычный combined. COMMON: в него пишут и соседи.
-outages() { PAGE="$PAGE" FMT="$FMT" SITE="$SITE" $NICE awk -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" -v COMMON="${COMMON:-0}" "$CIV"'
+outages() { PAGE="$PAGE" FMT="$FMT" SITE="$SITE" $NICE awk -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" -v COMMON="${COMMON:-0}" -v PAST="${PAST:-0}" -v BOOT="${BOOT:-0}" "$CIV"'
 # loose: сколько в слове переменных, где бывает не ровно одно слово. Их задает посетитель, и считать слова после них нельзя.
 function loose(x,  v,c){ c=0; while(match(x,/\$[{]?[A-Za-z0-9_]+/)){ v=substr(x,RSTART+1,RLENGTH-1); if(!(v in Plain)) c++; x=substr(x,RSTART+RLENGTH) } return c }
 # seek: где в строке стоит переменная: кусок между кавычками, слово в нем и что к ней приклеено.
@@ -74,10 +78,50 @@ function saw(j,  q){
     gs[j]=0; last[j]=s; nb[j]++; C[j,g[j],c]++; keep(B,j SUBSEP g[j] SUBSEP ip)
   } else if(c ~ /^2/){ run[j]=0; lg[j]=s; if(g[j]){gs[j]++; keep(G,j SUBSEP g[j] SUBSEP ip)} } }
 function count(X,j,  x,q,k){ k=0; for(x in X){ split(x,q,SUBSEP); if(q[1]==j && q[2]==g[j] && (sh || !(q[3] in me))) k++ } return k }
+# Прошлые сбои. Сбой - ошибки, между которыми меньше пяти хороших ответов подряд; en - первый хороший ответ после него.
+# TB и TG - сколько всего было плохих и хороших: разность на концах сбоя и есть его счет, даже если он склеен из двух.
+# Короткие вспышки ошибок рядом - один сбой, а два настоящих сбоя с паузой между ними остаются двумя.
+function shut(  x,m,more){ if(eb>=3 && eb>=eg && (em || np>1)){ more=Ne && TB-B0[Ne]<g1-G0[Ne]
+    if(Ne && (es-Ez[Ne]<30 && !more || es-Ez[Ne]<120 && (Fl[Ne] || El[Ne]-Ef[Ne]<10) && el-es<10)) Fl[Ne]+=more; else { Ne++; Ef[Ne]=es; Ew[Ne]=ek; B0[Ne]=b0; G0[Ne]=g0 }
+    El[Ne]=el; Ez[Ne]=en; B1[Ne]=TB; G1[Ne]=g1; if(em) Em[Ne]=1; for(x in Ec) EC[Ne,x]+=Ec[x]; for(x in Ei) EI[Ne,x]; for(x in Eu) EU[Ne,x] }
+  else if(eb){ m=int(es/600); Sb[m]+=eb; if(!(m in Sf)) Sf[m]=es; Sl[m]=el; if(em) Sh[m]; for(x in Ec) SC[m,x]+=Ec[x]; for(x in Ei) SI[m,x]; for(x in Eu) SU[m,x] }
+  eb=0; eg=0; egs=0; en=0; em=0; np=0; split("",Ec); split("",Ei); split("",Eu) }
+# sole: страница, которая не открывается, пока остальные работают. Ее ошибки к сбою сайта не относятся.
+function sole(){ if(p==PP || !(ok || lbp==p || (p in Pb) && Pb[p]>=3 && TG-Pg[p]>=5)) return 0
+  if(!(p in Pb)){ if(kept>=30000) return 0; kept++; Pf[p]=s; Pg[p]=TG } Pb[p]++; Pl[p]=s; Pc[p]=c
+  if(Pb[p]<3 || TG-Pg[p]<5) return 0
+  if(!((p SUBSEP ip) in Pi) && kept<30000){ Pi[p SUBSEP ip]; Pu[p]++; kept++ } return 1 }
+function again(q,t){ if(Pb[q]>=3 && TG-Pg[q]>=5 && Pu[q]){ no++; Po[no]=Pf[q] "|" Pl[q] "|" t "|" Pb[q] "|" Pc[q] "|" Pu[q] "|" q; Pt[no]=Pb[q] } delete Pb[q]; delete Pf[q]; delete Pg[q]; delete Pl[q]; delete Pc[q]; delete Pu[q] }
+function past(){ if(c>=500){ if(sole()) return; lbp=p; ok=0
+    if(eb && (s-el>3600 || egs>0 && s-el>600)) shut()
+    if(!eb){ es=s; ek=elg; b0=TB; g0=TG }
+    eb++; TB++; g1=TG; eg+=egs; egs=0; en=0; el=s; Ec[c]++; if(p==PP) em=1
+    if(kept<30000){ if(!(ip in Ei)){ Ei[ip]; kept++ } if(!(p in Eu)){ Eu[p]; np++; kept++ } } else np=2 }
+  else if(c ~ /^2/){ ok=1; if(p in Pb) again(p,s); elg=s; TG++; Gm[int(s/600)]++; if(eb){ if(!egs) en=s; if(++egs>=5) shut() } } }
+# beat: запросы ко всем сайтам по минутам и паузы от двух минут. Тишина что-то значит, только если до и после нее шли без пауз.
+function beat(){ PM[int(s/60)]++; if(bl && s-bl>=120 && ng<200){ Ga[++ng]=bl; Gb[ng]=s } if(BOOT>FROM){ if(s<BOOT) lb=s; else if(!fb) fb=s } if(s>bl) bl=s }
+function busy(a,b,  m,k){ k=0; for(m=int(a/60);m<=int(b/60);m++){ if(!((m) in PM)) return 0; k+=PM[m] } return k>=100 }
+# part: десять минут за десятью ошибку получает заметная доля запросов, хотя подряд ошибки не идут. a и b - первая и последняя десятка.
+function part(a,b,  m,x,q,c,z,n,g,h,k,u,I,U){ for(m=a;m<=b;m++){ n+=Sb[m]; g+=Gm[m]; if(m in Sh) h=1 }
+  for(x in SC){ split(x,q,SUBSEP); if(q[1]>=a && q[1]<=b) c[q[2]]+=SC[x] } for(x in c) z=z x ":" c[x] " "
+  for(x in SI){ split(x,q,SUBSEP); if(q[1]>=a && q[1]<=b && !(q[2] in I)){ I[q[2]]; k++ } } for(x in SU){ split(x,q,SUBSEP); if(q[1]>=a && q[1]<=b && !(q[2] in U)){ U[q[2]]; u++ } }
+  if(!h && u<2) return; for(m=a;m<=b;m++) Hot[m]; print "ep|" Sf[a] "|" Sl[b] "|" Sl[b] "|0|" n "|" g+0 "|" z "|" k+0 "|" u+0 "|" h+0 }
+function told(  i,x,q,k,u,z,T,m,a){ for(i=1;i<=ng;i++) if(busy(Ga[i]-1800,Ga[i]) && busy(Gb[i],Gb[i]+1800>bl?bl:Gb[i]+1800) && bl-Gb[i]>=300) print "quiet|" Ga[i] "|" Gb[i]
+  print "since|" fst+0; if(BOOT>FROM) print "boot|" lb+0 "|" fb+0
+  if(COMMON && !byhost) return; if(eb) shut()
+  a=0; for(m=int(FROM/600);m<=int(NOW/600)+1;m++){ if((m in Sb) && Sb[m]>=5 && Sb[m]*20>=Sb[m]+Gm[m]){ if(!a) a=m } else if(a){ part(a,m-1); a=0 } }
+  for(m in Sb) if(!(m in Hot)){ stray+=Sb[m]; if(!yf || Sf[m]<yf) yf=Sf[m]; if(Sl[m]>yl) yl=Sl[m] }
+  for(i=(Ne>20?Ne-19:1);i<=Ne;i++){ z=""; for(x in EC){ split(x,q,SUBSEP); if(q[1]==i) z=z q[2] ":" EC[x] " " }
+    k=0; for(x in EI){ split(x,q,SUBSEP); if(q[1]==i) k++ } u=0; for(x in EU){ split(x,q,SUBSEP); if(q[1]==i) u++ }
+    print "ep|" Ef[i] "|" El[i] "|" Ez[i]+0 "|" Ew[i]+0 "|" B1[i]-B0[i] "|" G1[i]-G0[i] "|" z "|" k "|" u "|" Em[i]+0 }
+  k=0; for(x in Pb) T[++k]=x; for(i=1;i<=k;i++) again(T[i],0)
+  for(k=0;k<5;k++){ u=0; for(i=1;i<=no;i++) if(Pt[i]>(u?Pt[u]:0)) u=i; if(!u) break; print "sole|" Po[u]; Pt[u]=0 }
+  print "stray|" stray+0 "|" yf+0 "|" yl+0 "|" (Ne>20?Ne-20:0) }
 function inner(a){ return a ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|f[cd])/ }
 BEGIN{ split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",a," "); for(i in a) M[a[i]]=i; k=split(IPS,a," "); for(i=1;i<=k;i++) mine[a[i]]; mine[SELF]; PP=tolower(PAGE); sub(/\?.*/,"",PP) }
 $0=="\001late"{ late=1; next }
 { late=0; all++; our=($0 ~ /\(Macintosh\) tim"|tim-audit/); good=way=="own"?own():way=="usual"?usual():0; if(our) me[ip]; if(!good){bad++; next}
+  if(!fst) fst=s
   if(our && s>=NOW-120) near[ip]
   alien=byhost && host!=SITE; if(!alien) here=1
   if(s<FROM) next
@@ -88,24 +132,41 @@ $0=="\001late"{ late=1; next }
   if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) next
   # Что 443 открыт для людей, доказывает только HTTP/2: по HTTP/1.1 ходят и на 80, и балансировщик изнутри. Соседи годятся тоже.
   if(h2 && !inner(ip) && !(ip in mine)){ seen++; if(!sf)sf=s; if(s>NOW-10800){ n3++; if(sl && s-sl>gap) gap=s-sl } sl=s; if(!alien) site=s }
+  if(PAST) beat()
   if(alien) next
   if(s>NOW-900 && U[ip]<4){ k=ip SUBSEP (length(ua)>60?substr(ua,length(ua)-60):ua); if(!(k in UA) && kept<30000){keep(UA,k); U[ip]++} }
   p=tolower(url)
   if(p ~ /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|txt|xml|mp4|webm|pdf|zip)(\?|$)/) next
+  if(PAST){ sub(/\?.*/,"",p); past(); next }
   saw("p"); sub(/\?.*/,"",p); if(p==PP) saw("r")
 }
 END{ if(zone) print "zone|" zone; if(late){ print "src|журнал запросов " FILE "|timeout"; exit }
   print "log|" FILE "|" all+0 "|" bad+0 "|" byhost+0; print "seen|" seen+0 "|" sf+0 "|" sl+0 "|" n3+0 "|" gap+0 "|" site+0; print "own|" ours+0 "|" ol+0 "|" hit+0 "|" oc+0 "|" (short*2>all || byhost && (odd || !here))
+  if(PAST) told()
   for(i in near) print "me|" i; for(i in me) if(U[i]>=4) sh=1
   split("r p",J," "); for(k=1;k<=2;k++){ j=J[k]; if(lg[j]) print "good|" j "|" lg[j]; flush(j); for(i=(g[j]>4?g[j]-3:1);i<=g[j];i++) print O[j,i]; if(g[j]) print "who|" j "|" count(B,j) "|" count(G,j) "|" sh+0 } }'; }
+# plans: таймеры, запуски служб и строки cron со входа - в редкие задания. Команду не отдаем: в ней бывает пароль.
+plans() { $NICE awk '
+function word(c,  w,i,k,x,f){ k=split(c,w,/[^A-Za-z0-9_.\/=-]+/); for(i=1;i<=k;i++){ x=w[i]; sub(/^.*\//,"",x); if(x ~ /^[A-Za-z0-9_][A-Za-z0-9_.-]*[.](sh|php|py|pl|rb|js)$/) return x; if((x in Tool) && (f=="" || Tool[x]<Tool[f])) f=x } return f }
+BEGIN{ k=split("mysqldump mariadb-dump mariabackup xtrabackup pg_dump pg_dumpall mongodump redis-cli rsync rclone restic borg borgmatic tar zip gzip duplicity mysqlcheck mysql psql vacuumdb certbot logrotate reboot shutdown aide rkhunter clamscan freshclam apt apt-get yum dnf unattended-upgrade updatedb goaccess artisan wp drush composer npm git docker systemctl service find",a," "); for(i=1;i<=k;i++) Tool[a[i]]=i }
+$1=="timer"{ T[$2]; next }
+/^[{]/{ if(!match($0,/"UNIT":"[^"]*"/)) next; u=substr($0,RSTART+8,RLENGTH-9); if(!(u in T) || !match($0,/"__REALTIME_TIMESTAMP":"[0-9]*/)) next; t=substr($0,RSTART+24,10); sub(/[.]service$/,"",u); key="timer " u; name=u; who="" }
+!/^[{]/{ if(!match($0,/: \([^)]*\) CMD \(/)) next; t=substr($1,1,10); who=substr($0,RSTART+3,RLENGTH-10); key=substr($0,RSTART); c=substr($0,RSTART+RLENGTH); name=word(c); if(index(c,"/run/systemd/system")) next # это двойник таймера, он сразу выходит
+  if(match(c,/run-parts.*cron[.](hourly|daily|weekly|monthly)/)){ name=substr(c,RSTART,RLENGTH); sub(/.*cron/,"cron",name) } }
+{ C[key]++; K[++n]=key; L[n]="j|" t "|" name "|" who }
+# Мелкие задания самой системы сайту не мешают.
+END{ for(i=1;i<=n;i++) if(C[K[i]]<=12 && L[i] !~ /[|](motd-news|update-notifier-[a-z]*|sysstat-[a-z]*|sa[12]|systemd-tmpfiles-clean|atop-rotate|e2scrub_[a-z]*|dpkg-db-backup|fwupd-refresh|cron[.]hourly)[|]/) print L[i] }'; }
 # faults: журнал ошибок со входа - в разные ошибки со счетом. Имена наших блоков в HU, "_" - блок без имени.
 # Имена идут через окружение: в -v awk разбирает обратную косую черту, а она бывает в регулярном имени.
-faults() { H=" $HU " AU=" $AU " ME=" $ME " PAGE="$PAGE" $NICE awk -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v NET="$NET" "$CIV"'
-BEGIN{ H=ENVIRON["H"]; AU=ENVIRON["AU"]; ME=ENVIRON["ME"]; PAGE=ENVIRON["PAGE"] }
-function add(m,u,t,mine,app,  q){ m=substr(m,1,260); q=(mine?"m":"o") substr(m,1,200); gsub(/[0-9]+/,"N",q); if(match(u,/:\/\/(unix:[^:]*|[^\/]*)/)) q=q substr(u,RSTART,RLENGTH)
+faults() { H=" $HU " AU=" $AU " ME=" $ME " PAGE="$PAGE" $NICE awk -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v NET="$NET" -v PAST="${PAST:-0}" -v WINS="$WINS" "$CIV"'
+BEGIN{ if(PAST){ nw=split(WINS,W0," "); for(i=1;i<=nw;i++){ split(W0[i],w1,"-"); W2[i]=substr(W0[i],length(w1[1])+length(w1[2])+3); W0[i]=w1[1]; W1[i]=w1[2]; if(W2[i]!="") Lone[W2[i]] } }
+  H=ENVIRON["H"]; AU=ENVIRON["AU"]; ME=ENVIRON["ME"]; PAGE=ENVIRON["PAGE"] }
+function add(m,u,t,mine,app,  q,v){ m=substr(m,1,260); q=(mine?"m":"o") substr(m,1,200); v=PAST?win:""; gsub(/[0-9]+/,"N",q); if(match(u,/:\/\/(unix:[^:]*|[^\/]*)/)) q=q substr(u,RSTART,RLENGTH); q=v "|" q
   if(!(q in n)){ if(++d>300){split("",n);split("",a);split("",w);split("",z);split("",y);d=1} a[q]=t } w[q]=clean(m u); y[q]=mine "|" app; n[q]++; z[q]=t }
 function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r){ if(m=="") return
-  t=civ(substr(m,1,4),substr(m,6,2),substr(m,9,2))*86400+substr(m,12,2)*3600+substr(m,15,2)*60+substr(m,18,2)-tz(OFF); if(t<FROM) return
+  t=civ(substr(m,1,4),substr(m,6,2),substr(m,9,2))*86400+substr(m,12,2)*3600+substr(m,15,2)*60+substr(m,18,2)-tz(OFF); if(!first) first=t; if(t<FROM) return
+  if(PAST){ x=match(m,/, request: "[A-Z]+ [^ "?]*/)?tolower(substr(m,RSTART,RLENGTH)):""; sub(/^.* /,"",x); if(!(x in Lone)) x=""
+    for(win=nw;win>0;win--) if(W2[win]==x && t>=W0[win]-10 && t<=W1[win]+10) break; if(!win) return }
   if(m ~ /open\(\) "[^"]*" failed \(2:/) return
   # r - что дописал сам nginx: клиент, сервер, запрос. Раньше в записи бывает любой текст приложения.
   if(match(m,/, client: [^, ]+, server: /) || match(m,/, client: [^, ]+$/)){ r=substr(m,RSTART); m=substr(m,1,RSTART-1); cl=substr(r,11); sub(/,.*/,"",cl) }
@@ -128,7 +189,7 @@ function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r){ if(m=="") return
 $0=="\001late"{ late=1; next }
 /^[0-9][0-9][0-9][0-9]\/[0-9][0-9]\/[0-9][0-9] [0-9:]* \[[a-z]*\] [0-9]*#[0-9]*: /{ rec(b); b=$0; next }
 { if(b!="" && length(b)<6000) b=b " " $0 }
-END{ rec(b); if(late) print "src|журнал ошибок nginx|timeout"; if(cut) print "cut|" cut; for(q in n) print "e|" a[q] "|" z[q] "|" n[q] "|" y[q] "|" w[q] }'; }
+END{ rec(b); if(late) print "src|журнал ошибок nginx|timeout"; if(PAST) print "esince|" first+0; if(cut) print "cut|" cut; for(q in n) print (PAST?"p|" substr(q,1,index(q,"|")-1):"e") "|" a[q] "|" z[q] "|" n[q] "|" y[q] "|" w[q] }'; }
 # bans: правила iptables -S или nft со входа. Адрес запрещен, только если правило относится к 443 и до него доходит очередь.
 bans() { awk -v IP="$SELF" '
 function web(l,  p,k,i,q,z){ if(!match(l,/dports? /)) return 1
@@ -152,7 +213,8 @@ $1=="chain"{ ch=$2; next }
 ch!="" && /(drop|reject|accept|jump|goto|return)/{ $1=$1; rule(ch,$0) }
 END{ on["INPUT"]=1; for(c in on) if(walk(c,0)==1){ print "ban|файрвол"; exit } }'; }
 
-echo @@clock; echo "$NOW|$OFF|$(awk '/^btime/{print $2}' /proc/stat 2>/dev/null)"
+BOOT=$(awk '/^btime/{print $2}' /proc/stat 2>/dev/null)
+echo @@clock; echo "$NOW|$OFF|$BOOT"
 echo @@load; echo "$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)|$(nproc 2>/dev/null)|$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{s=$2} /^SwapFree:/{f=$2} END{print t "|" a "|" s "|" f}' /proc/meminfo 2>/dev/null)"
 
 echo @@web
@@ -321,15 +383,17 @@ done
 for d in $DIRS; do echo "logs|$($TO df -kP "$d" 2>/dev/null | awk 'NR==2{print $6}')"; done | sort -u
 
 echo @@log
-ME=$SELF; NOFF= # пояс для error.log: nginx живет с тем, с каким запустился, а виден он только в журнале запросов
+MOST=67108864; [ -z "$PAST" ] || MOST=268435456 # за сутки пишут больше, чем за последние часы
+ME=$SELF; WINS=; NOFF= # пояс для error.log: nginx живет с тем, с каким запустился, а виден он только в журнале запросов
 for f in $A; do
   late "журнал запросов" && break
   st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал запросов $f|$st"; continue; }
   FMT=$(printf '%s\n' "$N" | awk -v F="$f" '$1=="format" && $2==F{print substr($0,length(F)+9); exit}')
   COMMON=$(printf '%s\n' "$N" | grep -cxF "common $f")
-  R=$({ [ "$(size "$f")" -ge 67108864 ] || { [ -e "$f.1" ] && rd "$f.1" 33554432; }; rd "$f" 67108864; } | outages "$f")
+  R=$({ prev "$f" $((MOST - $(size "$f"))); rd "$f" $MOST; } | outages "$f")
   ME="$ME $(printf '%s\n' "$R" | sed -n 's/^me|//p' | tr '\n' ' ')"
   Z=$(printf '%s\n' "$R" | sed -n 's/^zone|//p'); NOFF=${NOFF:-$Z}
+  WINS="$WINS$(printf '%s\n' "$R" | awk -F'|' '$1=="ep"{print $2 "-" $3 "-"} $1=="sole"{print $2 "-" $3 "-" $8}' | tr '\n' ' ')"
   printf '%s\n' "$R" | grep -v '^me|\|^zone|'
 done
 
@@ -337,7 +401,8 @@ echo @@errors
 HU=$(printf '%s\n' "$N" | awk '$1=="name"{printf "%s ",$2} $1=="block" && $2=="default"{printf "_ "}')
 AU=$(printf '%s\n' "$N" | awk '$1=="also"{printf "%s ",$2}')
 ER=$(for f in $E; do st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал ошибок nginx $f|$st"; continue; }
-R=$(rd "$f" 8388608 | faults); printf '%s\n' "$R" | grep -v '^e|'; printf '%s\n' "$R" | grep '^e|' | sort -t'|' -k5,5nr -k3,3nr | head -20
+if [ -n "$PAST" ]; then R=$({ prev "$f" $((MOST / 4 - $(size "$f"))); rd "$f" $((MOST / 4)); } | faults); else R=$(rd "$f" 8388608 | faults); fi
+printf '%s\n' "$R" | grep -v '^[ep]|'; printf '%s\n' "$R" | grep '^e|' | sort -t'|' -k5,5nr -k3,3nr | head -20; printf '%s\n' "$R" | grep '^p|' | sort -t'|' -k2,2n -k5,5nr | awk -F'|' '++c[$2]<=6'
 done)
 printf '%s\n' "$ER"
 
@@ -385,6 +450,9 @@ END{ for(i=1;i<=n;i++){ u=e[i]; split(l[i],q,"|"); if(q[3]!="start") fell[u]=q[2
   if(/^oom-kill:/){ cg=match($0,/task_memcg=[^,]*/)?substr($0,RSTART+11,RLENGTH-11):""; next }
   if(/Killed process/){ lim=/^Memory cgroup/?"limit":"all"; sub(/ total-vm.*anon-rss:/," rss "); sub(/,.*/,""); print "k|" t "|" $0 "|" substr(cg,length(cg)>90?length(cg)-89:1) "|" lim; cg=""; next }
   print "k|" t "|" substr($0,1,200) "||" }'
+  { $TO $J -q --no-pager -o short-unix --since "@$FROM" SYSLOG_IDENTIFIER=CRON + SYSLOG_IDENTIFIER=CROND 2>/dev/null | grep ') CMD ('
+    $TO systemctl list-timers --all --no-legend --no-pager 2>/dev/null | awk '{print "timer " $NF}'
+    $TO $J -q --no-pager -o json --output-fields=UNIT --since "@$FROM" _PID=1 MESSAGE_ID=7d4958e842da4a758f6c1cdc7b36dcc5 2>/dev/null; } | plans | tail -n 200
   [ -n "$NG" ] || $TO $J -q --no-pager -o short-unix --since "@$FROM" -u nginx 2>/dev/null | grep '\[emerg\]' | tail -n 1 | awk '{ t=$1; sub(/\..*/,"",t); sub(/^.*\[emerg\] /,""); sub(/^[0-9#]+: /,""); sub(/ \(SSL: .*/,""); gsub(/\|/," "); print "n|" t "|" substr($0,1,240) }'
 fi
 

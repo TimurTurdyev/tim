@@ -18,6 +18,9 @@ func (a Answer) Page() report.Report {
 		for _, f := range a.Facts {
 			r.Blocks = append(r.Blocks, report.Note(f))
 		}
+		if a.Key == "open" {
+			r.Blocks = append(r.Blocks, report.Next{{Text: "падал ли он за сутки", Command: "tim why " + a.Site + " --past"}})
+		}
 		return r
 	}
 	var top report.Facts

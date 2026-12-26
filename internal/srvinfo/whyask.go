@@ -28,6 +28,7 @@ type WhyAsk struct {
 	Site, Page       string
 	Status           int
 	Blocked, BadCert bool
+	Past             bool // нужны все сбои за сутки, а не нынешний
 }
 
 // WhyScript: скрипт под вопрос a.
@@ -39,7 +40,11 @@ func WhyScript(a WhyAsk) string {
 	case a.BadCert:
 		net = "2"
 	}
-	return "SITE=" + shellq.Quote(a.Site) + "\nPAGE=" + shellq.Quote(cmp.Or(a.Page, "/")) + "\nSINCE=" + strconv.Itoa(int(whySince.Seconds())) + "\nCODE=" + strconv.Itoa(a.Status) + "\nNET=" + net + "\n" + whyScript
+	past := ""
+	if a.Past {
+		past = "1"
+	}
+	return "SITE=" + shellq.Quote(a.Site) + "\nPAGE=" + shellq.Quote(cmp.Or(a.Page, "/")) + "\nSINCE=" + strconv.Itoa(int(whySince.Seconds())) + "\nCODE=" + strconv.Itoa(a.Status) + "\nNET=" + net + "\nPAST=" + past + "\n" + whyScript
 }
 
 // AskWhy: один заход только для чтения. Ошибка - *Trouble или отмена; оборванный на середине ответ ошибкой не считается.

@@ -12,6 +12,9 @@ import (
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
+// brief: задания, которые кончаются за секунды. Через минуту они уже ни при чем.
+var brief = []string{"certbot", "logrotate", "apt-daily", "man-db"}
+
 var anyNumber = regexp.MustCompile(`[0-9]+`)
 
 // appKind: класс исключения, вид ошибки PHP или код базы.
@@ -52,6 +55,11 @@ func (j *judge) neighbors() {
 	for _, p := range j.w.Apt {
 		add(p.To, "apt "+aptWords(p.Text))
 	}
+	for _, x := range j.w.Jobs {
+		if o.From.Sub(x.At) < time.Minute || !slices.Contains(brief, x.Name) {
+			add(x.At, planned(x))
+		}
+	}
 	for _, b := range j.w.Boxes {
 		if b.State != "running" {
 			add(b.Finished, "контейнер "+b.Name+" остановился")
@@ -62,6 +70,16 @@ func (j *judge) neighbors() {
 	slices.SortStableFunc(j.a.Near, func(a, b Neighbor) int { return a.Seconds - b.Seconds })
 	j.a.Near = slices.CompactFunc(j.a.Near, func(a, b Neighbor) bool { return a.Text == b.Text && a.Seconds-b.Seconds > -2 })
 	j.a.Near = j.a.Near[:min(5, len(j.a.Near))]
+}
+
+func planned(x srvinfo.WhyJob) string {
+	switch {
+	case x.Who == "":
+		return "по расписанию запущен " + x.Name + " (таймер systemd)"
+	case x.Name == "":
+		return "по расписанию запущено задание пользователя " + x.Who + " (cron)"
+	}
+	return "по расписанию запущен " + x.Name + " (cron, " + x.Who + ")"
 }
 
 // byApt: в это время apt ставил пакеты, службы перезапускает он сам.

@@ -64,16 +64,9 @@ func (j *judge) mine() []srvinfo.WhyError {
 // signed ищет причину среди ошибок от нашего запроса. Одна запись PHP бывает из нескольких сообщений, поэтому важнее
 // порядок примет, а не строк. Но когда страница упала, остальное сайт пережил, и причина - в самом падении.
 func (j *judge) signed() bool {
-	mine := j.mine()
-	if i := slices.IndexFunc(mine, func(e srvinfo.WhyError) bool { return fatal.MatchString(whole(e)) }); i >= 0 {
-		empty := voided.MatchString(whole(mine[i]))
-		mine = slices.DeleteFunc(mine, func(e srvinfo.WhyError) bool {
-			rest := e.App && !fatal.MatchString(whole(e)) && (!empty || !noBase.MatchString(whole(e)))
-			if rest {
-				j.fact("На тот же запрос PHP записал еще: " + kindOf(e))
-			}
-			return rest
-		})
+	mine, aside := survivors(j.mine())
+	for _, e := range aside {
+		j.fact("На тот же запрос PHP записал еще: " + kindOf(e))
 	}
 	best, rest := -1, []string{}
 	var by srvinfo.WhyError
@@ -100,6 +93,23 @@ func (j *judge) signed() bool {
 	}
 	j.proof(by)
 	return j.sign(signs[best], by)
+}
+
+// survivors отделяет ошибки, которые страница пережила: раз она упала, причина в самом падении.
+func survivors(list []srvinfo.WhyError) (kept, aside []srvinfo.WhyError) {
+	i := slices.IndexFunc(list, func(e srvinfo.WhyError) bool { return fatal.MatchString(whole(e)) })
+	if i < 0 {
+		return list, nil
+	}
+	empty := voided.MatchString(whole(list[i]))
+	for _, e := range list {
+		if e.App && !fatal.MatchString(whole(e)) && (!empty || !noBase.MatchString(whole(e))) {
+			aside = append(aside, e)
+		} else {
+			kept = append(kept, e)
+		}
+	}
+	return kept, aside
 }
 
 func signOf(e srvinfo.WhyError) int {

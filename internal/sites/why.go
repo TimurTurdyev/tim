@@ -49,31 +49,19 @@ func Why(ctx context.Context, host, server string, tell func(string)) (why.Answe
 	if !inside {
 		return a, nil
 	}
-	home := servers.Home{Alias: server, Named: true}
-	if server == "" {
-		home = servers.HomeOf(ctx, r.Host, addrsIn(v))
-	}
+	home := homeOf(ctx, v, server)
 	if home.Alias == "" {
-		reason := "неизвестно, на каком он сервере"
-		if len(home.Choice) == 0 {
-			reason = "серверов в ~/.ssh/config нет"
-		}
-		a = why.NoServer(a, r, reason, false)
+		a = why.NoServer(a, r, noHome(home), false)
 		return elsewhere(a, home.Choice), nil
 	}
 	tell("сервер " + home.Alias + ": читаю журналы")
-	blocked := r.Stop == reach.TCP || r.Stop == reach.TLS && r.Leaf == nil
-	w, err := servers.AskWhy(ctx, home, srvinfo.WhyAsk{Site: r.Host, Page: page, Status: r.Status, Blocked: blocked, BadCert: r.Leaf != nil && r.Stop == reach.TLS})
+	w, reason, err := askHome(ctx, home, v, page, false)
 	if ctx.Err() != nil {
 		return why.Answer{}, ctx.Err()
 	}
 	if err != nil {
 		var t *srvinfo.Trouble
-		reason, silent := err.Error(), false
-		if errors.As(err, &t) {
-			silent = blocked && inspect.TimedOut(r.Err) && t.Silent()
-			reason = "на " + home.Alias + " не зайти, " + t.Text
-		}
+		silent := errors.As(err, &t) && blocked(r) && inspect.TimedOut(r.Err) && t.Silent()
 		if silent && v.Offline() {
 			return why.NoNet(a), nil
 		}
@@ -81,11 +69,7 @@ func Why(ctx context.Context, host, server string, tell func(string)) (why.Answe
 		a.Server = home.Alias
 		return a, nil
 	}
-	took := a.Asked.Sub(r.Started)
-	if w.Spent >= 0 {
-		took = time.Since(r.Started) - w.Spent
-	}
-	a = why.Inside(a, r, w, why.Visit{Alias: home.Alias, Login: servers.AddrsOf(ctx, home.Alias), Took: took})
+	a = why.Inside(a, r, w, visit(ctx, home, r, w, a.Asked))
 	switch {
 	case a.Key == "no-site":
 		servers.ForgetHome(r.Host, home.Alias)
@@ -98,16 +82,67 @@ func Why(ctx context.Context, host, server string, tell func(string)) (why.Answe
 	return a, nil
 }
 
+// homeOf: сервер, который назвал человек, или найденный по адресу сайта.
+func homeOf(ctx context.Context, v why.Views, server string) servers.Home {
+	if server != "" {
+		return servers.Home{Alias: server, Named: true}
+	}
+	return servers.HomeOf(ctx, v.First.Host, addrsIn(v))
+}
+
+// blocked: с сайтом не соединиться, и дело может быть в запрете.
+func blocked(r *reach.Result) bool {
+	return r.Stop == reach.TCP || r.Stop == reach.TLS && r.Leaf == nil
+}
+
+// askHome: один заход на сервер. reason - почему не вышло.
+func askHome(ctx context.Context, home servers.Home, v why.Views, page string, past bool) (w srvinfo.Why, reason string, err error) {
+	r := v.First
+	w, err = servers.AskWhy(ctx, home, srvinfo.WhyAsk{Site: r.Host, Page: page, Status: r.Status, Blocked: blocked(r), BadCert: r.Leaf != nil && r.Stop == reach.TLS, Past: past})
+	if t := (*srvinfo.Trouble)(nil); errors.As(err, &t) {
+		return w, "на " + home.Alias + " не зайти, " + t.Text, err
+	} else if err != nil {
+		reason = err.Error()
+	}
+	return w, reason, err
+}
+
+// visit: заход, каким его видят правила. Took - от начала проверки снаружи до начала чтения на сервере.
+func visit(ctx context.Context, home servers.Home, r *reach.Result, w srvinfo.Why, asked time.Time) why.Visit {
+	took := asked.Sub(r.Started)
+	if w.Spent >= 0 {
+		took = time.Since(r.Started) - w.Spent
+	}
+	return why.Visit{Alias: home.Alias, Login: servers.AddrsOf(ctx, home.Alias), Took: took}
+}
+
+// noHome: почему не ясно, куда заходить.
+func noHome(h servers.Home) string {
+	if len(h.Choice) == 0 {
+		return "серверов в ~/.ssh/config нет"
+	}
+	return "неизвестно, на каком он сервере"
+}
+
 // elsewhere: где еще может быть сайт.
 func elsewhere(a why.Answer, aliases []string) why.Answer {
-	n := min(whyChoice, len(aliases))
-	for _, c := range aliases[:n] {
-		a.Todo = append(a.Todo, why.Step{Text: "если он на " + c, Command: "tim why " + a.Site + " --server " + c})
-	}
-	if n < len(aliases) {
-		a.Facts = append(a.Facts, "Так же с --server можно назвать и другой: "+strings.Join(aliases[n:], ", "))
+	todo, more := whereElse(a.Site, "", aliases)
+	a.Todo = append(a.Todo, todo...)
+	if more != "" {
+		a.Facts = append(a.Facts, more)
 	}
 	return a
+}
+
+func whereElse(site, flag string, aliases []string) (todo []why.Step, more string) {
+	n := min(whyChoice, len(aliases))
+	for _, c := range aliases[:n] {
+		todo = append(todo, why.Step{Text: "если он на " + c, Command: "tim why " + site + flag + " --server " + c})
+	}
+	if n < len(aliases) {
+		more = "Так же с --server можно назвать и другой: " + strings.Join(aliases[n:], ", ")
+	}
+	return todo, more
 }
 
 // follow: первый взгляд. Главная часто только отправляет на www или на свою же страницу, смотрим уже ее.
