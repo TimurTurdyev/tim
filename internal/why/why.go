@@ -65,6 +65,7 @@ type Answer struct {
 	Unread  []string     `json:"unread,omitempty"`
 	Letter  string       `json:"letter,omitempty"`
 	Reached bool         `json:"-"` // запрос tim виден в журналах сервера
+	Open    bool         `json:"-"` // пока tim проверял, сайт хотя бы раз открылся
 }
 
 // Outage: текущий сбой. Before пусто - хороших ответов до него журнал не помнит.
@@ -96,18 +97,23 @@ type Step struct {
 }
 
 // Views: взгляды снаружи. Direct - мимо VPN, Again - еще раз прежним путем после него, Public - через публичный DNS.
-// Loop - перенаправления вернулись на уже открытую страницу, Long - их больше, чем tim готов пройти.
+// Loop - перенаправления вернулись на уже открытую страницу, Long - их больше, чем tim готов пройти. Pinned - адрес взят
+// из файла hosts, NoName - из публичного DNS, потому что свой имени не нашел. Inner - First открывал не главную, а
+// публичный взгляд всегда открывает ее. Blip - чем оборвалась первая попытка, если вторая кончилась иначе.
 type Views struct {
 	Site                 string
 	First, Direct, Again *reach.Result
 	Public               *Public
-	Loop, Long           bool
+	Loop, Long, Pinned   bool
+	NoName, Inner        bool
+	Blip                 string
 }
 
 // Public: что показала проверка через публичный DNS.
 type Public struct {
 	Verdict  oneoff.Verdict
 	Addrs    []netip.Addr
+	Peer     string // с кем соединилась
 	GoodCert bool
 }
 
@@ -136,15 +142,26 @@ func kind(r *reach.Result) string {
 	return cut
 }
 
+// Broken: соединение оборвали или не приняли сразу. Так бывает и случайно, стоит попробовать еще раз.
+func Broken(r *reach.Result) bool { k := kind(r); return k == cut || k == refused }
+
 // Outside решает по взглядам снаружи. inside=true - причину надо искать на сервере.
 func Outside(v Views, now time.Time) (a Answer, inside bool) {
 	r := v.First
 	a = Answer{Site: v.Site, Asked: now, Outside: r.Text, Who: Nobody, Sure: Unknown, Level: report.Bad}
 	public := v.Public != nil && (r.Stop == reach.DNS || len(v.Public.Addrs) > 0)
-	open := public && v.Public.Verdict.Level == report.OK
+	other := v.Inner && (r.Stop == "" || r.Stop == reach.HTTP) // публичный взгляд открывал другую страницу
+	open := public && v.Public.Verdict.Level == report.OK && !other
+	a.Open = open || v.Direct != nil && kind(v.Direct) == fine || v.Again != nil && kind(v.Again) == fine
 	say := func(key, text, who, sure string) (Answer, bool) {
 		a.Key, a.Text, a.Who, a.Sure = key, text, who, sure
 		return a, false
+	}
+	if v.Blip != "" {
+		a.Facts = append(a.Facts, "С первого раза: "+lower(v.Blip))
+	}
+	if v.NoName {
+		a.Facts = append(a.Facts, "DNS этого компьютера имени сайта не нашел, дальше речь об адресе из публичного DNS")
 	}
 	switch k := kind(r); {
 	case k == fine && v.Loop && !r.Cookie:
@@ -162,6 +179,10 @@ func Outside(v Views, now time.Time) (a Answer, inside bool) {
 		if r.Redirect != "" {
 			return say("redirect", r.Text+". Дальше tim не ходил", Nobody, Seen)
 		}
+		if v.Blip != "" {
+			a.Level = report.Warn
+			return say("open", "Открывается, но не с первого раза", Nobody, Seen)
+		}
 		return say("open", r.Text, Nobody, Seen)
 	case k == proxied:
 		a.Level = report.Skip
@@ -171,10 +192,17 @@ func Outside(v Views, now time.Time) (a Answer, inside bool) {
 	case k == noPath && !open:
 		a.Todo = []Step{{"проверить свою сеть", "tim net check"}}
 		return say("no-net", "С этого компьютера до сайта нет пути", Nobody, Unknown)
-	case open && !sameAddr(v):
+	case public && !sameAddr(v) && !v.Pinned && k != code && (open || k == badCert && v.Public.GoodCert):
+		there := "сайт открывается"
+		if !open {
+			there = "сертификат в порядке"
+		}
+		a.Todo = []Step{{"сбросить память DNS", "tim dns flush"}, {"посмотреть, у кого он спрашивает", "tim dns servers"}}
+		return say("other-addr", "Этот компьютер ходит на один адрес сайта, а публичный DNS называет другой, и там "+there, Nobody, Unknown)
+	case (open || k == badCert && public && v.Public.GoodCert) && !sameAddr(v) && v.Pinned:
 		a.Todo = []Step{{"посмотреть, что в hosts", "tim host"}, {"сбросить память DNS", "tim dns flush"}}
 		return say("old-addr", "Этот компьютер ходит на старый адрес сайта, по новому он открывается", Me, Seen)
-	case v.Direct != nil && kind(v.Direct) == fine && k != badCert && onlyVPN(k, r) && (v.Again == nil || kind(v.Again) != fine):
+	case v.Direct != nil && kind(v.Direct) == fine && k != badCert && !open && sameWay(v) && onlyVPN(r, v.Again):
 		a.Facts = append(a.Facts, "Мимо VPN: "+v.Direct.Text)
 		a.Todo = []Step{{"пустить сайт мимо VPN", "tim direct " + r.Host}}
 		return say("vpn", "Сайт работает, не открывается только через твой VPN", Me, Seen)
@@ -184,12 +212,46 @@ func Outside(v Views, now time.Time) (a Answer, inside bool) {
 		a.Level = report.Warn
 		return say("other-code", r.Text+". Разбирать такое tim пока не умеет", Nobody, Unknown)
 	}
+	if open && !sameAddr(v) {
+		a.Facts = append(a.Facts, "Публичный DNS называет другой адрес, и там сайт открывается")
+	}
+	if v.Direct != nil && kind(v.Direct) == fine {
+		a.Facts = append(a.Facts, "Мимо VPN в ту же минуту открылось")
+	} else if open && sameAddr(v) {
+		a.Facts = append(a.Facts, "Второй раз, через публичный DNS, сайт открылся: отвечает он не всегда")
+	}
 	return a, true
 }
 
-// onlyVPN: ошибку 5xx отдает сам сайт, VPN такого не выдумает.
-func onlyVPN(k string, r *reach.Result) bool {
-	return k != code || r.Status < 500
+// sameWay: мимо VPN открыли тот же сервер, что не открылся через него. У сайта бывает два адреса, и беда - на одном.
+func sameWay(v Views) bool {
+	if v.Public != nil && len(v.Public.Addrs) > 0 && !sameAddr(v) {
+		return true // свой DNS у VPN: на другой адрес отправил он сам
+	}
+	return v.Direct.Peer == v.First.Peer || v.First.Peer == "" && slices.Contains(v.First.Addrs, v.Direct.Peer)
+}
+
+// onlyVPN: через VPN дважды вышло одно и то же, и так бывает от самого VPN - обрыв или запрет. Остальные коды отдает сайт.
+func onlyVPN(r, again *reach.Result) bool {
+	if again == nil {
+		return false
+	}
+	if kind(r) == code {
+		return (r.Status == 403 || r.Status == 451) && again.Status == r.Status
+	}
+	return kind(again) != fine && kind(again) != code
+}
+
+// Offline: публичный DNS промолчал, и дело может быть в сети этого компьютера.
+func (v Views) Offline() bool {
+	return v.Public == nil || v.Public.Verdict.Key == "unknown" && len(v.Public.Addrs) == 0
+}
+
+// NoNet: не ответил никто - ни сайт, ни его сервер, ни публичный DNS.
+func NoNet(a Answer) Answer {
+	a.Key, a.Text, a.Sure, a.Who = "no-net", "Не отвечают ни сайт, ни его сервер, ни публичный DNS: похоже, у этого компьютера нет сети", Unknown, Nobody
+	a.Todo = []Step{{"проверить свою сеть", "tim net check"}}
+	return a
 }
 
 // noAddress: система не нашла адрес, публичный DNS сказал свое.
@@ -197,6 +259,9 @@ func noAddress(v Views, a Answer) (Answer, bool) {
 	p := v.Public.Verdict
 	if len(v.Public.Addrs) > 0 {
 		a.Key, a.Text, a.Who, a.Sure = "dns-here", "Имя сайта не находит только DNS этого компьютера", Me, Seen
+		if p.Level != report.OK {
+			a.Text, a.Who, a.Sure = "DNS этого компьютера имени сайта не нашел, но и по адресу из публичного DNS сайт не открылся", Nobody, Unknown
+		}
 		a.Facts = append(a.Facts, "По публичному DNS: "+p.Text)
 		a.Todo = []Step{{"сбросить память DNS", "tim dns flush"}, {"посмотреть, у кого он спрашивает", "tim dns servers"}}
 		return a, false
@@ -217,31 +282,51 @@ func noAddress(v Views, a Answer) (Answer, bool) {
 	return a, false
 }
 
-// certificate: срок и имя видны всем. Чужой издатель, которого не видит другой путь, - подмена на пути к этому компьютеру.
+// certificate: что не так с сертификатом и у кого. Подмену называем, только если неизвестен издатель, а другой дорогой к
+// тому же серверу сертификат хороший: срок и имя подводят и сам сервер, когда их за одним адресом несколько.
 func certificate(v Views, a Answer, now time.Time) (Answer, bool) {
-	leaf := v.First.Leaf
+	leaf, peer := v.First.Leaf, v.First.Peer
 	named := leaf.VerifyHostname(v.First.Host) == nil
 	issuer := ui.Plain(leaf.Issuer.CommonName)
-	// Другой путь что-то доказывает, только если рукопожатие на нем прошло: молчание о сертификате не говорит.
-	switch other := v.Direct != nil && (v.Direct.Stop == "" || v.Direct.Stop == reach.HTTP) || v.Public != nil && v.Public.GoodCert; {
-	case other:
-		a.Key, a.Text, a.Who, a.Sure = "cert-here", "Сертификат сайта подменяют на пути к этому компьютеру", Me, Seen
-		a.Facts = append(a.Facts, "Показан сертификат, который выпустил "+issuer+", по другому пути сертификат в порядке")
+	good := v.Public != nil && v.Public.GoodCert
+	later := good && v.Public.Peer == peer
+	aside := v.Direct != nil && (v.Direct.Stop == "" || v.Direct.Stop == reach.HTTP) && v.Direct.Peer == peer
+	known := v.Public != nil && len(v.Public.Addrs) > 0 && sameAddr(v)
+	who := Nobody
+	if known {
+		who = All
+	}
+	switch {
+	case !named && !known:
+		a.Facts = append(a.Facts, "По адресу "+peer+" показан сертификат, который выпустил "+issuer)
+		a.Key, a.Text = "portal", "Вместо сайта ответил кто-то с чужим сертификатом: так выглядит и страница входа в сеть"
 		return a, false
 	case now.After(leaf.NotAfter):
-		a.Key, a.Text, a.Who, a.Sure = "cert-expired", "Сертификат просрочен: действовал до "+leaf.NotAfter.Local().Format("02.01.2006"), All, Seen
+		a.Key, a.Text, a.Who, a.Sure = "cert-expired", "Сертификат просрочен: действовал до "+leaf.NotAfter.Local().Format("02.01.2006"), who, Seen
 	case now.Before(leaf.NotBefore):
-		a.Key, a.Text, a.Who, a.Sure = "cert-early", "Сертификат начнет действовать только "+leaf.NotBefore.Local().Format("02.01.2006"), All, Seen
+		a.Key, a.Text = "cert-early", "Сертификат начнет действовать только "+leaf.NotBefore.Local().Format("02.01.2006")+": чаще всего это отстают часы компьютера"
 	case !named:
-		a.Key, a.Text, a.Who, a.Sure = "cert-name", "Сертификат выдан на другое имя", All, Seen
+		a.Key, a.Text, a.Who, a.Sure = "cert-name", "Сертификат выдан на другое имя", who, Seen
+	case aside && !later:
+		a.Key, a.Text, a.Who, a.Sure = "cert-here", "Сертификат сайта подменяют на пути к этому компьютеру", Me, Seen
+		a.Facts = append(a.Facts, "Показан сертификат, который выпустил "+issuer+", мимо VPN сертификат в порядке")
+		return a, false
 	default:
 		a.Key, a.Text, a.Sure = "cert-unknown", "Сертификат выпустил неизвестный центр: "+issuer, Seen
 		a.Facts = append(a.Facts, "У кого еще так, неизвестно: такое бывает и от подмены в своей сети")
 	}
-	if a.Who == All {
+	switch {
+	case later || aside:
+		a.Open, a.Who = true, Part
+		a.Facts = append(a.Facts, "По тому же адресу через несколько секунд сертификат был в порядке: похоже, серверов за ним несколько")
+	case good:
+		a.Who = Part
+		a.Facts = append(a.Facts, "Так по адресу "+peer+", а по адресу "+v.Public.Peer+" сертификат в порядке")
+	}
+	if a.Who != Nobody && !a.Open {
 		a.Letter = letter(a, badCert, oneoff.Verdict{Key: a.Key}.Plain)
 	}
-	return a, a.Key == "cert-expired" || a.Key == "cert-name"
+	return a, a.Key != "cert-unknown"
 }
 
 // sameAddr: публичный DNS называет хотя бы один из адресов, с которыми соединялся этот компьютер.

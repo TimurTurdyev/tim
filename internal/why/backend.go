@@ -15,37 +15,98 @@ var digits = regexp.MustCompile(`(\d)\.?(\d+)`)
 
 // backend: по адресу addr никто не отвечает - чей он и что с ним стало.
 func (j *judge) backend(addr string) bool {
-	if pool := j.w.Pools[addr]; len(pool) > 0 { // в журнале бывает имя upstream вместо адреса
-		addr = pool[0]
-		if i := slices.IndexFunc(pool, func(a string) bool { return j.silent(a) }); i >= 0 {
-			addr = pool[i]
-		}
-	}
 	if !j.here(addr) {
-		if _, err := netip.ParseAddrPort(addr); err != nil {
-			return j.say("silent", "nginx не нашел ни одного живого сервера за "+addr)
-		}
 		return j.say("upstream", "nginx не достучался до "+addr+", что там - отсюда не видно")
 	}
 	unit := j.unitOf(addr)
+	at := slices.IndexFunc(j.w.Backends, func(b srvinfo.WhyBackend) bool { return b.Addr == addr })
+	listens := at >= 0 && j.w.Backends[at].State == "listen" && (j.w.Units[unit] == "" || j.w.Units[unit] == "active")
 	switch b, ok := j.boxAt(addr); {
+	case listens && (!ok || b.State != "restarting"):
+		return j.say("silent", "По адресу "+strings.TrimPrefix(addr, "unix:")+" никто не отвечал, а сейчас там уже слушают: приложение перезапускается или только что поднялось")
 	case !ok:
-	case b.State != "exited" && (b.State != "created" || unit == ""), b.State == "exited" && j.stoppedThen(b):
+	case b.State != "exited" && (b.State != "created" || unit == ""), j.fell(b):
 		return j.box(b)
+	case b.State == "exited" && j.lastGood().IsZero():
+		j.fact("С этим портом есть контейнер " + b.Name + ", остановился он в " + stamp(b.Finished, j.a.Asked) + ", а когда начался сбой, не видно")
 	case b.State == "exited":
 		j.fact("С этим портом есть контейнер " + b.Name + ", но остановился он не к началу сбоя, а в " + stamp(b.Finished, j.a.Asked))
 	}
+	path, sock := strings.CutPrefix(addr, "unix:")
+	if sock && unit != "" && j.w.Units[unit] == "active" && at >= 0 && j.w.Backends[at].Socket == "no" {
+		name := strings.TrimSuffix(unit, ".service")
+		j.remote("посмотреть, какие сокеты есть", "ss -xlp", "")
+		return j.say("silent", "Сокета "+path+" нет, хотя "+name+" работает: в его настройке указан другой")
+	}
+	if e, ok := j.fall("docker.service"); ok && unit == "" && !sock && j.w.Units["docker.service"] != "active" {
+		j.remote("запустить", "systemctl start", "docker")
+		return j.say("silent", "По адресу "+path+" никто не отвечает, а docker "+happens[e.Kind]+" в "+stamp(e.At, j.a.Asked))
+	}
 	if unit == "" {
-		return j.say("silent", "По адресу "+strings.TrimPrefix(addr, "unix:")+" никто не отвечает")
+		return j.say("silent", "По адресу "+path+" никто не отвечает")
 	}
 	return j.unit(unit)
+}
+
+// fell: контейнер остановился к началу сбоя. Или его запускали уже во время сбоя, и он остановился снова.
+func (j *judge) fell(b srvinfo.WhyBox) bool {
+	from := j.began()
+	return b.State == "exited" && (j.then(b.Finished) || !from.IsZero() && b.Started.After(from))
+}
+
+// fall: остановка или падение службы к началу сбоя, даже если потом ее пробовали поднять. Остановку systemd пишет в конце,
+// а отвечать служба перестает раньше.
+func (j *judge) fall(unit string) (srvinfo.WhyEvent, bool) {
+	from := j.began()
+	i := slices.IndexFunc(j.w.Events, func(e srvinfo.WhyEvent) bool {
+		return e.Unit == unit && e.Kind != srvinfo.Started && (j.then(e.At) || !from.IsZero() && e.At.After(from) && e.At.Sub(from) <= 90*time.Second)
+	})
+	if i < 0 {
+		return srvinfo.WhyEvent{}, false
+	}
+	return j.w.Events[i], true
+}
+
+// peers: адреса того же приложения. В журнале бывает имя upstream вместо адреса, а localhost - это сразу два адреса.
+func (j *judge) peers(addr string) (out []string) {
+	host, port := split(addr)
+	for _, b := range j.w.Backends {
+		h, p := split(b.Addr)
+		same := b.Addr == addr || h == addr || p == port && loop(h) && loop(host)
+		for name, pool := range j.w.Pools {
+			same = same || slices.Contains(pool, b.Addr) && (name == addr || slices.Contains(pool, addr))
+		}
+		if same {
+			out = append(out, b.Addr)
+		}
+	}
+	return out
+}
+
+func loop(host string) bool {
+	return host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.")
+}
+
+// spared: на addr никого нет, но рядом то же приложение слушает, и nginx ушел бы туда.
+func (j *judge) spared(addr string) bool {
+	return j.silent(addr) && slices.ContainsFunc(j.peers(addr), func(a string) bool {
+		return slices.ContainsFunc(j.w.Backends, func(b srvinfo.WhyBackend) bool { return b.Addr == a && b.State == "listen" })
+	})
+}
+
+// dead: nginx отдает запросы только туда, где никто не слушает; первый такой адрес.
+func (j *judge) dead() string {
+	if len(j.w.Backends) == 0 || slices.ContainsFunc(j.w.Backends, func(b srvinfo.WhyBackend) bool { return b.State != "silent" }) {
+		return ""
+	}
+	return j.w.Backends[0].Addr
 }
 
 func (j *judge) unit(unit string) bool {
 	name, state := strings.TrimSuffix(unit, ".service"), j.w.Units[unit]
 	look := func() {
 		if srvinfo.UnitName(name) {
-			j.todo("посмотреть его журнал", "tim server "+j.alias+" --run unit "+name)
+			j.todo("посмотреть его журнал", "tim server "+j.Alias+" --run unit "+name)
 		}
 	}
 	e, stale := j.last(unit)
@@ -62,7 +123,7 @@ func (j *judge) unit(unit string) bool {
 		if killed {
 			j.fact(k.Text)
 		}
-		j.todo("кого еще останавливало ядро", "tim server "+j.alias+" --run oom")
+		j.todo("кого еще останавливало ядро", "tim server "+j.Alias+" --run oom")
 		if killed && k.Limit {
 			return j.say("memory", "Не запущен "+name+": превысил свой предел памяти, и ядро его остановило")
 		}
@@ -99,26 +160,6 @@ func (j *judge) holdsPort(port string) (best srvinfo.WhyBox, ok bool) {
 	return best, ok
 }
 
-// stoppedThen: контейнер остановился между последним хорошим ответом и первой ошибкой, значит, он и работал до сбоя.
-func (j *judge) stoppedThen(b srvinfo.WhyBox) bool {
-	const slack = 10 * time.Second
-	from := time.Time{}
-	if j.a.Outage != nil {
-		from = j.a.Outage.From
-	} else {
-		for _, e := range j.w.Errors {
-			if e.Addr != "" && (from.IsZero() || e.First.Before(from)) {
-				from = e.First
-			}
-		}
-	}
-	good := j.lastGood()
-	if good.IsZero() {
-		good = j.w.Now.Add(-24 * time.Hour)
-	}
-	return !b.Finished.IsZero() && !from.IsZero() && !b.Finished.After(from.Add(slack)) && !b.Finished.Before(good.Add(-slack))
-}
-
 func (j *judge) box(b srvinfo.WhyBox) bool {
 	k, killed := j.killed(b.ID)
 	switch {
@@ -134,10 +175,8 @@ func (j *judge) box(b srvinfo.WhyBox) bool {
 	case b.Finished.IsZero():
 		j.remote("запустить", "docker start", b.Name)
 		return j.say("down", "Контейнер "+b.Name+" создан, но не запускался")
-	case b.Memory || killed && b.Finished.Sub(k.At).Abs() < 10*time.Second:
-		if killed {
-			j.fact(k.Text)
-		}
+	case killed && b.Finished.Sub(k.At).Abs() < slack:
+		j.fact(k.Text)
 		j.remote("запустить", "docker start", b.Name)
 		return j.say("memory", "Не запущен контейнер "+b.Name+": ему не хватило памяти, и ядро его остановило")
 	}
@@ -198,6 +237,9 @@ func (j *judge) unitOf(addr string) string {
 	if slices.Contains(known, base+".service") {
 		return base + ".service"
 	}
+	if !strings.Contains(sock, "php") && !strings.Contains(sock, "fpm") { // puma и gunicorn тоже слушают сокеты
+		return ""
+	}
 	fpm := slices.DeleteFunc(known, func(u string) bool { return !strings.Contains(u, "fpm") })
 	if v := digits.FindStringSubmatch(sock); v != nil {
 		fpm = slices.DeleteFunc(fpm, func(u string) bool { m := digits.FindStringSubmatch(u); return m == nil || m[1]+m[2] != v[1]+v[2] })
@@ -211,8 +253,24 @@ func (j *judge) unitOf(addr string) string {
 // here: адрес этой же машины или контейнера на ней.
 func (j *judge) here(addr string) bool {
 	host, _ := split(addr)
-	return strings.HasPrefix(addr, "unix:") || strings.HasPrefix(host, "127.") || host == "localhost" || host == "::1" || slices.Contains(j.w.Addrs, host) ||
+	return strings.HasPrefix(addr, "unix:") || loop(host) || slices.Contains(j.w.Addrs, host) || j.bridged(host) ||
 		slices.ContainsFunc(j.w.Boxes, func(b srvinfo.WhyBox) bool { return slices.Contains(b.Addrs, host) })
+}
+
+// bridged: адрес из сети контейнеров. У остановленного контейнера своего адреса уже нет, остается только мост docker.
+func (j *judge) bridged(host string) bool {
+	a, err := netip.ParseAddr(host)
+	if err != nil || !a.Is4() || len(j.w.Boxes) == 0 {
+		return false
+	}
+	return slices.ContainsFunc(j.w.Addrs, func(s string) bool {
+		b, err := netip.ParseAddr(s)
+		if err != nil || !b.Is4() || !b.IsPrivate() {
+			return false
+		}
+		x, y := a.As4(), b.As4()
+		return y[0] == 172 && y[2] == 0 && y[3] == 1 && x[0] == y[0] && x[1] == y[1]
+	})
 }
 
 // split: у сокета порта нет.

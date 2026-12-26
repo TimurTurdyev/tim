@@ -249,6 +249,19 @@ func (l *Look) public() []netip.Addr {
 // Addrs: внешние адреса имени, как их назвал публичный DNS.
 func (l *Look) Addrs() []netip.Addr { return l.public() }
 
+// Located: про адреса публичный DNS уже ответил.
+func (l *Look) Located() bool {
+	return l.record("A").State != Asking && l.record("AAAA").State != Asking
+}
+
+// Peer: адрес, с которым соединилась проверка.
+func (l *Look) Peer() string {
+	if l.web == nil {
+		return ""
+	}
+	return l.web.Peer
+}
+
 func certOf(web *reach.Result) *Cert {
 	if web.Leaf == nil {
 		return nil

@@ -8,10 +8,12 @@ import (
 	"net/url"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/TimurTurdyev/tim/internal/bindif"
+	"github.com/TimurTurdyev/tim/internal/hostsfile"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/netinfo"
 	"github.com/TimurTurdyev/tim/internal/oneoff"
@@ -19,11 +21,14 @@ import (
 	"github.com/TimurTurdyev/tim/internal/servers"
 	"github.com/TimurTurdyev/tim/internal/srvinfo"
 	"github.com/TimurTurdyev/tim/internal/why"
+	"github.com/TimurTurdyev/tim/report"
 )
 
 const (
 	// whyHops: сколько раз идти за перенаправлением внутри сайта.
 	whyHops = 3
+	// whyPause: сколько ждать перед второй попыткой после обрыва.
+	whyPause = time.Second
 	// whyChoice: сколько серверов предложить на выбор.
 	whyChoice = 8
 )
@@ -58,7 +63,7 @@ func Why(ctx context.Context, host, server string, tell func(string)) (why.Answe
 	}
 	tell("сервер " + home.Alias + ": читаю журналы")
 	blocked := r.Stop == reach.TCP || r.Stop == reach.TLS && r.Leaf == nil
-	w, err := servers.AskWhy(ctx, home, srvinfo.WhyAsk{Site: r.Host, Page: page, Status: r.Status, Blocked: blocked})
+	w, err := servers.AskWhy(ctx, home, srvinfo.WhyAsk{Site: r.Host, Page: page, Status: r.Status, Blocked: blocked, BadCert: r.Leaf != nil && r.Stop == reach.TLS})
 	if ctx.Err() != nil {
 		return why.Answer{}, ctx.Err()
 	}
@@ -69,16 +74,23 @@ func Why(ctx context.Context, host, server string, tell func(string)) (why.Answe
 			silent = blocked && inspect.TimedOut(r.Err) && t.Silent()
 			reason = "на " + home.Alias + " не зайти, " + t.Text
 		}
+		if silent && v.Offline() {
+			return why.NoNet(a), nil
+		}
 		a = why.NoServer(a, r, reason, silent)
 		a.Server = home.Alias
 		return a, nil
 	}
-	a = why.Inside(a, r, w, home.Alias)
+	took := a.Asked.Sub(r.Started)
+	if w.Spent >= 0 {
+		took = time.Since(r.Started) - w.Spent
+	}
+	a = why.Inside(a, r, w, why.Visit{Alias: home.Alias, Login: servers.AddrsOf(ctx, home.Alias), Took: took})
 	switch {
 	case a.Key == "no-site":
 		servers.ForgetHome(r.Host, home.Alias)
 		a = elsewhere(a, servers.OtherThan(home.Alias))
-	case a.Key == "moved":
+	case a.Key == "moved", a.Key == "not-here":
 		a = elsewhere(a, servers.OtherThan(home.Alias))
 	case a.Reached:
 		servers.KeepHome(r.Host, home.Alias)
@@ -88,20 +100,49 @@ func Why(ctx context.Context, host, server string, tell func(string)) (why.Answe
 
 // elsewhere: где еще может быть сайт.
 func elsewhere(a why.Answer, aliases []string) why.Answer {
-	for _, c := range aliases[:min(whyChoice, len(aliases))] {
+	n := min(whyChoice, len(aliases))
+	for _, c := range aliases[:n] {
 		a.Todo = append(a.Todo, why.Step{Text: "если он на " + c, Command: "tim why " + a.Site + " --server " + c})
+	}
+	if n < len(aliases) {
+		a.Facts = append(a.Facts, "Так же с --server можно назвать и другой: "+strings.Join(aliases[n:], ", "))
 	}
 	return a
 }
 
-// lookAround: взгляды снаружи. Главная часто только отправляет на www или на свою же страницу, смотрим уже ее.
-func lookAround(ctx context.Context, host string, tell func(string)) (v why.Views, page string) {
+// follow: первый взгляд. Главная часто только отправляет на www или на свою же страницу, смотрим уже ее.
+func follow(ctx context.Context, host string, tell func(string)) (v why.Views, page string) {
 	page = "/"
-	first, cookie := reach.Run(ctx, host, reach.Options{}), false
+	retried := false
+	ask := func(host, page string) *reach.Result {
+		r := reach.Run(ctx, host, reach.Options{Path: page})
+		if retried || !why.Broken(r) || ctx.Err() != nil {
+			return r
+		}
+		retried = true
+		tell("снаружи: " + r.Text + ", пробую еще раз")
+		select {
+		case <-ctx.Done():
+		case <-time.After(whyPause):
+		}
+		again := reach.Run(ctx, host, reach.Options{Path: page})
+		if ctx.Err() != nil {
+			return r
+		}
+		if !why.Broken(again) {
+			v.Blip = r.Text
+		}
+		return again
+	}
+	first, cookie := ask(host, page), false
 	been := map[string]bool{host + page: true}
 	for hop := 0; ctx.Err() == nil; hop++ {
 		to := ownHost(host, first)
-		if to == "" || first.Next == "" {
+		if to == "" {
+			break
+		}
+		if first.Next == "" { // своя страница, а повторить ее адрес нельзя
+			v.Long = true
 			break
 		}
 		cookie = cookie || first.Cookie
@@ -111,38 +152,71 @@ func lookAround(ctx context.Context, host string, tell func(string)) (v why.View
 		}
 		page = first.Next
 		been[to+page] = true
-		first = reach.Run(ctx, to, reach.Options{Path: page})
+		first = ask(to, page)
 	}
-	asked := first.Host
 	v.Site, v.First = host, first
+	return v, page
+}
+
+// lookAround: взгляды снаружи - обычный, через публичный DNS и мимо VPN.
+func lookAround(ctx context.Context, host string, tell func(string)) (v why.Views, page string) {
+	v, page = follow(ctx, host, tell)
+	first, asked := v.First, v.First.Host
+	v.Pinned = pinned(asked)
 	tell("снаружи: " + first.Text)
 	if first.Stop == "" && first.Status < 400 || first.Proxy || ctx.Err() != nil {
 		return v, page
 	}
 	direct := directDial(first)
 	var wg sync.WaitGroup
+	known := make(chan []netip.Addr, 1)
 	wg.Go(func() {
-		if l, ok := oneoff.Run(ctx, asked, func(oneoff.Look) {}); ok {
-			v.Public = &why.Public{Verdict: l.Verdict, Addrs: l.Addrs(), GoodCert: l.Cert != nil && l.Cert.Good}
+		defer close(known)
+		told := false
+		if l, ok := oneoff.Run(ctx, asked, func(l oneoff.Look) {
+			if !told && l.Located() {
+				told = true
+				known <- l.Addrs()
+			}
+		}); ok {
+			v.Public = &why.Public{Verdict: l.Verdict, Addrs: l.Addrs(), Peer: l.Peer(), GoodCert: l.Cert != nil && l.Cert.Good}
 		}
 	})
 	if direct != nil && len(first.Addrs) > 0 {
 		wg.Go(func() {
-			list := make([]netip.Addr, 0, len(first.Addrs))
-			for _, s := range first.Addrs {
-				if a, err := netip.ParseAddr(s); err == nil {
-					list = append(list, a)
-				}
+			// VPN бывает со своим DNS и отвечает внутренним адресом, а мимо него нужен внешний.
+			list := <-known
+			if len(list) == 0 {
+				list = addrsIn(why.Views{First: first})
+			} else if a, err := netip.ParseAddr(first.Peer); err == nil && slices.Contains(list, a) {
+				list = []netip.Addr{a} // у сайта несколько адресов, а сравнивать надо дорогу к одному
 			}
 			v.Direct = reach.Run(ctx, asked, reach.Options{Path: page, Dial: direct, Lookup: func(context.Context, string) ([]netip.Addr, error) { return list, nil }})
 		})
 	}
 	wg.Wait()
+	v.Inner = page != "/"
+	if p := v.Public; first.Stop == reach.DNS && p != nil && len(p.Addrs) > 0 && p.Verdict.Level != report.OK && ctx.Err() == nil {
+		// Свой DNS молчит, но сайт сломан и без этого: разбираем его по адресу из публичного.
+		if r := reach.Run(ctx, asked, reach.Options{Path: page, Lookup: func(context.Context, string) ([]netip.Addr, error) { return p.Addrs, nil }}); r.Stop != "" || r.Status >= 400 {
+			v.First, v.NoName = r, true
+		}
+	}
 	if v.Direct != nil && v.Direct.Stop == "" && v.Direct.Status < 400 && ctx.Err() == nil {
 		tell("мимо VPN открывается, проверяю еще раз через него")
 		v.Again = reach.Run(ctx, asked, reach.Options{Path: page})
 	}
 	return v, page
+}
+
+// pinned: адрес имени задан в файле hosts этого компьютера.
+func pinned(host string) bool {
+	text, _, err := hostsfile.Load()
+	return err == nil && slices.ContainsFunc(strings.Split(text, "\n"), func(l string) bool {
+		l, _, _ = strings.Cut(l, "#")
+		f := strings.Fields(strings.ToLower(l))
+		return len(f) > 1 && slices.Contains(f[1:], host)
+	})
 }
 
 // ownHost: куда отправил ответ, если это то же имя, с www или без.

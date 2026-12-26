@@ -1,10 +1,13 @@
 package why
 
 import (
+	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/reach"
 	"github.com/TimurTurdyev/tim/internal/srvinfo"
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
@@ -12,49 +15,159 @@ import (
 // history: журнал короче этого не скажет, бывает ли на сайте такая тишина обычно.
 const history = 30 * time.Minute
 
-// webs: кто может держать 443, кроме контейнера.
-var webs = []string{"nginx", "apache2", "httpd", "caddy", "haproxy", "angie"}
+// day: за сколько скрипт читает журналы.
+const day = 24 * time.Hour
+
+// webs: кто может держать 443.
+var webs = []string{"nginx", "apache2", "httpd", "caddy", "haproxy", "angie", "docker"}
+
+// heavy: с такой ошибкой nginx не принимает новых соединений.
+var heavy = regexp.MustCompile(`\[(?:crit|alert|emerg)\]|worker_connections|Too many open files`)
 
 // webDown: с сайтом не соединиться, и 443 на сервере никто не слушает.
 func (j *judge) webDown() bool {
 	j.a.Who = All
-	if j.w.Nginx {
-		return j.say("no-https", "nginx работает, но порт 443 не слушает: https на нем не настроен")
-	}
-	unit, e, many := "", srvinfo.WhyEvent{}, false
+	unit, e := "", srvinfo.WhyEvent{}
 	for _, n := range webs {
 		if state := j.w.Units[n+".service"]; state == "" || state == "active" {
 			continue
 		}
-		x, _ := j.last(n + ".service")
-		if x.Kind == srvinfo.Started {
-			x = srvinfo.WhyEvent{}
-		}
-		many = many || unit != ""
-		if unit == "" || x.At.After(e.At) {
+		if x, _ := j.last(n + ".service"); x.Kind == srvinfo.Started || !j.then(x.At) {
+			j.fact(n + " не запущен")
+		} else if unit == "" || x.At.After(e.At) {
 			unit, e = n, x
 		}
 	}
-	if b, ok := j.holdsPort("443"); ok && b.State != "running" && (unit == "" || b.Finished.After(e.At)) {
+	if b, ok := j.holdsPort("443"); ok && b.Finished.After(e.At) && (b.State == "restarting" || j.fell(b)) {
 		return j.box(b)
 	}
-	switch at := e.At; {
-	case unit == "" || many && at.IsZero():
-		return j.say("no-https", "На сервере никто не слушает порт 443")
-	case at.IsZero():
-		j.say("web-down", "Не запущен "+unit+": порт 443 никто не слушает")
-	case unit == "nginx" && j.w.Emerg.Text != "" && (e.Kind == srvinfo.StartFailed || e.Kind == srvinfo.Failed) && at.Sub(j.w.Emerg.At).Abs() < 15*time.Second:
-		j.since(at)
-		j.a.Proof = &Proof{Line: srvinfo.Redact(j.w.Emerg.Text), Source: "журнал nginx", At: j.w.Emerg.At}
+	l := j.log()
+	if unit == "" && j.w.Nginx {
+		for _, s := range j.others() { // 443 мог держать и тот, о ком tim не знает
+			j.fact(s)
+		}
+		if j.w.Block == "exact" || l != nil && l.Seen > 0 {
+			return j.say("no-443", "nginx работает, но порт 443 на сервере больше никто не слушает")
+		}
+		return j.say("no-https", "nginx работает, но порт 443 не слушает: https на нем не настроен")
+	}
+	if unit == "" {
+		return j.say("web-down", "На сервере никто не слушает порт 443")
+	}
+	blank := j.lastGood().IsZero()
+	if j.fallen(unit, e, "порт 443 никто не слушает"); j.w.Nginx && blank {
+		j.a.Sure = Near // ответов сайта журнал не помнит, и держал ли 443 именно он, не видно
+		return true
+	}
+	j.since(e.At)
+	return true
+}
+
+// fallen: служба unit остановилась или не запустилась; so - что из этого следует.
+func (j *judge) fallen(unit string, e srvinfo.WhyEvent, so string) bool {
+	if emerg := j.w.Emerg; unit == "nginx" && emerg.Text != "" && (e.Kind == srvinfo.StartFailed || e.Kind == srvinfo.Failed) && e.At.Sub(emerg.At).Abs() < slack {
+		j.a.Proof = &Proof{Line: srvinfo.Redact(emerg.Text), Source: "журнал nginx", At: emerg.At}
 		j.remote("проверить настройку", "nginx -t", "")
 		return j.say("web-conf", "nginx не запустился: не принимает свою настройку")
-	default:
-		j.since(at)
-		j.a.Proof = &Proof{Line: e.Unit + " " + happens[e.Kind], Source: "журнал системы", At: at}
-		j.say("web-down", "Веб-сервер "+unit+" "+happens[e.Kind]+": порт 443 никто не слушает")
 	}
+	j.a.Proof = &Proof{Line: e.Unit + " " + happens[e.Kind], Source: "журнал системы", At: e.At}
 	j.remote("запустить", "systemctl start", unit)
+	if unit != "docker" {
+		unit = "Веб-сервер " + unit
+	}
+	return j.say("web-down", unit+" "+happens[e.Kind]+": "+so)
+}
+
+// asleep: ошибку отдает кто-то впереди, а nginx, в котором настроен сайт, остановился. Был ли он за ним, не видно,
+// поэтому это только похоже на причину.
+func (j *judge) asleep(by string) bool {
+	e, _ := j.last("nginx.service")
+	state := j.w.Units["nginx.service"]
+	if by != "" && by != "haproxy" { // caddy или docker могли его заменить
+		return false
+	}
+	if j.w.Nginx || state == "" || state == "active" || j.kind == code && j.r.Status < 500 || len(j.w.Names) == 0 || j.w.Block == "default" ||
+		e.Kind == "" || e.Kind == srvinfo.Started || j.w.Now.Sub(e.At) > day || !j.then(e.At) {
+		return false
+	}
+	j.fallen("nginx", e, "этот сайт настроен в нем, а ошибку отдает кто-то перед ним")
+	j.a.Sure = Near
 	return true
+}
+
+// away: сайт открывали по адресу, которого у этого сервера нет. known=false - сверить не с чем.
+func (j *judge) away() (addr string, known bool) {
+	have := slices.Clone(j.Login)
+	for _, s := range j.w.Addrs {
+		if a, err := netip.ParseAddr(s); err == nil {
+			have = append(have, a.Unmap())
+		}
+	}
+	to := j.r.Addrs
+	if j.r.Peer != "" {
+		to = []string{j.r.Peer}
+	}
+	for _, s := range to {
+		a, err := netip.ParseAddr(s)
+		if a = a.Unmap(); err != nil {
+			continue
+		}
+		if slices.Contains(have, a) {
+			return "", true
+		}
+		if slices.ContainsFunc(have, func(h netip.Addr) bool { return outer(h) && h.Is4() == a.Is4() }) {
+			addr, known = s, true
+		}
+	}
+	return addr, known
+}
+
+// outer: адрес виден из интернета. 100.64.0.0/10 раздают провайдеры и сети вроде Tailscale.
+func outer(a netip.Addr) bool {
+	return a.IsGlobalUnicast() && !a.IsPrivate() && !netip.MustParsePrefix("100.64.0.0/10").Contains(a)
+}
+
+// closed: с сайтом не соединиться. Сначала сверяем адрес: журналы чужой машины об этом ничего не скажут.
+func (j *judge) closed(silent bool) bool {
+	if addr, _ := j.away(); addr != "" {
+		return j.unsure("not-here", "У сервера "+j.Alias+" нет адреса "+addr+", на который ведет сайт: похоже, соединение принимает другая машина")
+	}
+	if j.a.Open {
+		return j.unsure("flaky", "Сайт открывается не всегда: одна попытка соединиться не прошла, другая прошла")
+	}
+	switch {
+	case j.r.Stop == reach.TLS:
+		return j.handshake()
+	case silent:
+		return j.webDown()
+	}
+	return j.unreached()
+}
+
+// handshake: порт отвечает, а рукопожатие не проходит. По журналу запросов такое не разобрать: старые соединения живут и дальше.
+func (j *judge) handshake() bool {
+	for _, e := range j.w.Errors {
+		if heavy.MatchString(e.Text) && j.w.Now.Sub(e.Last) < fresh {
+			j.fact("В журнале ошибок nginx: " + named(e))
+			break
+		}
+	}
+	if l := j.log(); l != nil && l.Seen > 0 && !j.w.SoftLog {
+		j.fact("Последний чужой запрос по https дошел в " + stamp(l.SeenTil, j.a.Asked))
+	}
+	j.todo("проверить по шагам отсюда", "tim site steps "+j.r.Host)
+	return j.unsure("handshake", "Сервер принимает соединение, а защищенное рукопожатие на нем не проходит")
+}
+
+// others: службы, о которых tim ничего не знает, остановленные к началу сбоя.
+func (j *judge) others() (out []string) {
+	for _, x := range j.w.Events {
+		name := strings.TrimSuffix(x.Unit, ".service")
+		if e, _ := j.last(x.Unit); e == x && x.Kind != srvinfo.Started && !slices.Contains(webs, name) && j.then(x.At) && len(out) < 2 {
+			out = append(out, name+" "+happens[x.Kind]+" в "+stamp(x.At, j.a.Asked))
+		}
+	}
+	return out
 }
 
 // since: сайт недоступен с at. Ответов с ошибкой при этом нет, считать нечего.
@@ -64,6 +177,25 @@ func (j *judge) since(at time.Time) {
 
 // renewed: срок вышел у того, что показывает nginx, а на диске уже новый.
 func (j *judge) renewed() bool {
+	if j.w.PortBy != "nginx" { // сертификат показал кто-то другой, и настройка nginx о нем не говорит
+		return j.a.Key != ""
+	}
+	switch addr, known := j.away(); {
+	case addr != "":
+		j.fact("У сервера " + j.Alias + " нет адреса " + addr + ", с которого пришел этот сертификат: его показала другая машина")
+		return j.a.Key != ""
+	case !known:
+		j.fact("Этот сертификат пришел с адреса " + j.r.Peer + ", а есть ли такой у сервера " + j.Alias + ", не видно")
+		return j.a.Key != ""
+	}
+	if l := j.r.Leaf; l != nil && (j.a.Key == "cert-expired" || j.a.Key == "cert-early") && !j.w.Now.Before(l.NotBefore) && !j.w.Now.After(l.NotAfter) {
+		j.a.Letter, j.a.Sure, j.a.Who = "", Near, Me
+		j.a.Key, j.a.Text = "clock", "По часам сервера сертификат действует: похоже, неверно идут часы этого компьютера"
+		return true
+	}
+	if j.a.Open || j.a.Key == "cert-early" {
+		return true
+	}
 	i := slices.IndexFunc(j.w.Certs, func(c srvinfo.WhyCert) bool {
 		return j.r.Leaf != nil && c.Till.After(j.w.Now) && c.Till.Sub(j.r.Leaf.NotAfter).Abs() > time.Hour
 	})
@@ -87,19 +219,21 @@ func (j *judge) renewed() bool {
 func (j *judge) unreached() bool {
 	if len(j.w.Bans) > 0 {
 		j.a.Who = Me
-		j.todo("кого и за что забанили", "tim server "+j.alias+" --attacks")
+		j.todo("кого и за что забанили", "tim server "+j.Alias+" --attacks")
 		j.a.Proof = &Proof{Line: "твой адрес запрещает " + strings.Join(j.w.Bans, " и "), Source: "правила доступа", At: j.w.Now}
 		return j.say("ban", "Сервер не пускает твой адрес: его запрещает "+j.w.Bans[0])
 	}
 	if l := j.log(); l != nil && l.Seen > 0 {
 		silence := j.w.Now.Sub(l.SeenTil)
-		j.fact("Последний чужой запрос дошел в " + stamp(l.SeenTil, j.a.Asked))
+		if !j.w.SoftLog {
+			j.fact("Последний чужой запрос по https дошел в " + stamp(l.SeenTil, j.a.Asked))
+		}
 		switch {
-		case !j.w.Shared && silence <= j.took+3*time.Second:
+		case !j.w.Shared && silence <= j.Took+3*time.Second:
 			j.a.Who = Me
 			j.todo("проверить по шагам отсюда", "tim site steps "+j.r.Host)
 			return j.say("here-only", "Отсюда с сайтом не соединиться, а другим сервер отвечает")
-		case l.Recent >= 100 && l.SeenTil.Sub(l.SeenFrom) >= history && silence > max(3*l.Gap, 10*time.Second):
+		case !j.w.SoftLog && l.Recent >= 100 && l.SeenTil.Sub(l.SeenFrom) >= history && silence > max(3*l.Gap, 10*time.Second):
 			j.a.Proof = &Proof{Line: "запросы шли без пауз дольше " + ui.Short(max(l.Gap, time.Second)) + ", теперь тишина " + ui.Short(silence), Source: l.Path, At: l.SeenTil}
 			j.a.Who = Others
 			j.since(l.SeenTil)

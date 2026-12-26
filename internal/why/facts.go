@@ -2,6 +2,7 @@ package why
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +11,11 @@ import (
 	"github.com/TimurTurdyev/tim/internal/srvinfo"
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
+
+var anyNumber = regexp.MustCompile(`[0-9]+`)
+
+// appKind: класс исключения, вид ошибки PHP или код базы.
+var appKind = regexp.MustCompile(`PHP (?:Fatal|Parse) error(?::\s+Uncaught [\w\\]+)?|PHP (?:Warning|Notice|Deprecated)|SQLSTATE\[\w+\]`)
 
 func (j *judge) neighbors() {
 	o := j.a.Outage
@@ -117,20 +123,49 @@ func (j *judge) facts() {
 			break
 		}
 	}
-	if a.Key != "moved" && a.Key != "no-site" && (j.kind == code || j.kind == hang || j.kind == cut) {
-		other := 0
+	if a.Key != "moved" && a.Key != "no-site" && !j.fine() && (j.kind == code || j.kind == hang || j.kind == cut) {
+		var others []string
+		own := slices.ContainsFunc(w.Errors, func(e srvinfo.WhyError) bool { return e.Mine && e.App })
 		for _, e := range w.Errors {
 			// закрытое правилом чаще всего ищут сканеры, к поломке это не относится
-			if !e.Mine && w.Now.Sub(e.Last) < fresh && (a.Proof == nil || e.Text != a.Proof.Line) && !strings.Contains(e.Text, "forbidden by rule") && other < 2 {
-				to := ""
-				if e.Addr != "" && strings.HasSuffix(e.Text, "upstream") {
-					to = " " + strings.TrimPrefix(e.Addr, "unix:")
-				}
-				a.Facts = append(a.Facts, "На сайте есть и другая ошибка, "+ui.Count(e.Count, "раз", "раза", "раз")+" за сутки: "+e.Text+to)
-				other++
+			if e.Mine || w.Now.Sub(e.Last) >= fresh || a.Proof != nil && alike(e.Text, a.Proof.Line) || strings.Contains(e.Text, "forbidden by rule") {
+				continue
+			}
+			text := named(e)
+			if own && e.App && !appKind.MatchString(e.Text) {
+				continue // тот же безымянный вид, что и у ошибки на наш запрос
+			}
+			if !slices.ContainsFunc(others, func(s string) bool { return strings.HasSuffix(s, ": "+text) }) && len(others) < 2 {
+				others = append(others, "На сайте есть и другая ошибка, "+ui.Count(e.Count, "раз", "раза", "раз")+" за сутки: "+text)
 			}
 		}
+		a.Facts = append(a.Facts, others...)
 	}
+}
+
+// alike: одна и та же ошибка, разные в ней только числа.
+func alike(a, b string) bool {
+	return anyNumber.ReplaceAllString(a, "") == anyNumber.ReplaceAllString(b, "")
+}
+
+// kindOf: ошибка словами для показа. Сообщение приложения бывает и с чужими данными, поэтому от него остается только вид.
+func kindOf(e srvinfo.WhyError) string {
+	if !e.App {
+		return e.Text
+	}
+	if m := appKind.FindString(e.Text); m != "" {
+		return m
+	}
+	return "сообщение приложения"
+}
+
+// named: то же с адресом приложения, если речь о нем.
+func named(e srvinfo.WhyError) string {
+	text := kindOf(e)
+	if e.Addr != "" && strings.HasSuffix(text, "upstream") {
+		text += " " + strings.TrimPrefix(e.Addr, "unix:")
+	}
+	return text
 }
 
 func aptWords(s string) string {

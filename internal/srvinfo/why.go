@@ -1,10 +1,6 @@
 package srvinfo
 
 import (
-	"cmp"
-	"context"
-	_ "embed"
-	"errors"
 	"path"
 	"regexp"
 	"slices"
@@ -12,15 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/TimurTurdyev/tim/internal/shellq"
-	"github.com/TimurTurdyev/tim/internal/sshx"
 	"github.com/TimurTurdyev/tim/internal/ui"
-)
-
-const (
-	// WhyLimit: сколько ждать один заход "почему" вместе с соединением. Сам скрипт укладывается в 25 с.
-	WhyLimit = 40 * time.Second
-	whySince = 24 * time.Hour
 )
 
 // Что скрипт видит в журнале systemd.
@@ -45,8 +33,11 @@ const (
 	HighOnly = "level"   // пишутся только самые тяжелые ошибки
 )
 
-// WhyErrors: так в Unread назван журнал ошибок, до которого дело не дошло.
-const WhyErrors = "журнал ошибок nginx"
+// WhyRequests и WhyErrors: так в Unread названы журналы nginx, дальше бывает путь.
+const (
+	WhyRequests = "журнал запросов"
+	WhyErrors   = "журнал ошибок nginx"
+)
 
 // Main и Any: чьи ответы посчитаны - главной или любых страниц.
 const (
@@ -54,19 +45,17 @@ const (
 	Any  = "p"
 )
 
-//go:embed why.sh
-var whyScript string
-
 var (
 	ported   = regexp.MustCompile(`:\d+$`)
 	whyParts = []string{"clock", "load", "web", "conf", "disk", "log", "errors", "up", "units", "apt", "site", "docker"}
-	whyNames = map[string]string{"conf": "настройки nginx", "disk": "место на дисках", "log": "журнал запросов", "errors": WhyErrors,
+	whyNames = map[string]string{"conf": "настройки nginx", "disk": "место на дисках", "log": WhyRequests, "errors": WhyErrors,
 		"up": "приложение за nginx", "units": "журнал системы", "apt": "история apt", "site": "папка сайта", "docker": "docker"}
 )
 
 // Why: что сервер знает об одном сайте прямо сейчас.
 type Why struct {
 	Now, Boot time.Time
+	Spent     time.Duration // сколько работал скрипт; меньше нуля - не договорил
 	Zone      *time.Location
 	NoSudo    bool
 
@@ -80,7 +69,7 @@ type Why struct {
 	PortBy   string   // кто держит 443
 	Emerg    WhyNote  // почему nginx не запустился
 	Conf     string   // files - прочитан целиком; part, none - нет
-	Block    string   // как nginx узнал сайт: exact, wild, regex или default - своего блока нет
+	Block    string   // как nginx узнал сайт: exact, wild, regex; default - своего блока нет, plain - он есть, но без https
 	Names    []string
 	Shared   bool                // журнал запросов общий с другими сайтами
 	SoftLog  bool                // в журнал запросов попадает не все или не сразу
@@ -122,13 +111,15 @@ func (d WhyDisk) Full() bool { return d.Free <= 1<<20 || d.Inodes == 0 }
 type WhyLog struct {
 	Path              string
 	Lines, Strange    int // Strange - строки в чужом формате
-	Seen              int // запросов от людей за сутки, без проверок самого сервера
+	Seen              int // запросов по https от чужих внешних адресов за сутки
 	SeenFrom, SeenTil time.Time
 	Recent            int                  // из них за последние 3 часа
 	Gap               time.Duration        // и самая долгая пауза между ними
 	Good              map[string]time.Time // последний хороший ответ: Main и Any
-	Own               int                  // запросов самого tim
-	OwnLast           time.Time
+	Own               int                  // запросов самого tim, к любым страницам и сайтам этого журнала
+	OwnLast, OwnHit   time.Time            // последний и последний с тем же исходом, что виден снаружи
+	OwnCode           int                  // чем ответили на последний
+	Nameless          bool                 // в журнале не пишут, какой программой пришли: своего запроса там не узнать
 	Outages           []WhyOutage
 	Who               map[string]WhyWho
 }
@@ -152,12 +143,14 @@ type WhyWho struct {
 	Shared    bool
 }
 
-// WhyError: одинаковые строки журнала ошибок. Mine - ее вызвал запрос tim.
+// WhyError: одинаковые строки журнала ошибок. Mine - ее вызвал запрос tim, App - текст написал не nginx, а приложение.
+// Whole - строка до чистки: по ней только ищут причину, показывать ее нельзя.
 type WhyError struct {
 	First, Last time.Time
 	Count       int
-	Mine        bool
+	Mine, App   bool
 	Text, Addr  string
+	Whole       string `json:"-"`
 }
 
 // WhyBackend: куда nginx отдает запросы.
@@ -188,41 +181,11 @@ type WhyApt struct {
 type WhyBox struct {
 	ID, Name, State   string
 	Started, Finished time.Time
-	Memory            bool
 	Code              int
 	Ports, Addrs      []string
 }
 
 type WhyUnread struct{ What, Why string }
-
-// WhyAsk: о чем спросить сервер. Page - страница, которую открывали; Status - чем она ответила, 0 - не ответила;
-// Blocked - соединиться не вышло.
-type WhyAsk struct {
-	Site, Page string
-	Status     int
-	Blocked    bool
-}
-
-// WhyScript: скрипт под вопрос a.
-func WhyScript(a WhyAsk) string {
-	net := "0"
-	if a.Blocked {
-		net = "1"
-	}
-	return "SITE=" + shellq.Quote(a.Site) + "\nPAGE=" + shellq.Quote(cmp.Or(a.Page, "/")) + "\nSINCE=" + strconv.Itoa(int(whySince.Seconds())) + "\nCODE=" + strconv.Itoa(a.Status) + "\nNET=" + net + "\n" + whyScript
-}
-
-// AskWhy: один заход только для чтения. Ошибка - *Trouble или отмена; оборванный на середине ответ ошибкой не считается.
-func AskWhy(ctx context.Context, q *sshx.Quiet, alias string, to sshx.Target, script string) (Why, error) {
-	out, said, err := q.Read(ctx, WhyLimit, script, alias, to)
-	if errors.Is(err, context.Canceled) {
-		return Why{}, err
-	}
-	if !strings.Contains(out, "@@web\n") {
-		return Why{}, troubleOf(false, WhyLimit, said, err)
-	}
-	return ParseWhy(out), nil
-}
 
 func fields(line string, n int) []string {
 	f := strings.Split(line, "|")
@@ -263,6 +226,10 @@ func ParseWhy(out string) Why {
 		}
 	}
 	w.clock(first(sec["clock"]))
+	w.Spent = -1
+	if l := first(sec["spent"]); l != "" {
+		w.Spent = time.Duration(number(l)) * time.Second
+	}
 	mem := fields(first(sec["load"]), 4)
 	w.Load, _ = strconv.ParseFloat(mem[0], 64)
 	w.Cores, w.MemTotal, w.MemFree = number(mem[1]), int64(number(mem[2]))*1024, int64(number(mem[3]))*1024
@@ -402,7 +369,7 @@ func (w *Why) logs(lines []string) {
 			w.Logs = append(w.Logs, WhyLog{Path: plain(f[1]), Lines: number(f[2]), Strange: number(f[3]), Who: map[string]WhyWho{}, Good: map[string]time.Time{}})
 			cur = &w.Logs[len(w.Logs)-1]
 			if cur.Lines > 0 && !cur.Readable() {
-				w.Unread = append(w.Unread, WhyUnread{cur.Path, "format"})
+				w.Unread = append(w.Unread, WhyUnread{WhyRequests + " " + cur.Path, "format"})
 			}
 			continue
 		}
@@ -416,7 +383,7 @@ func (w *Why) logs(lines []string) {
 		case "good":
 			cur.Good[f[1]] = moment(f[2])
 		case "own":
-			cur.Own, cur.OwnLast = number(f[1]), moment(f[2])
+			cur.Own, cur.OwnLast, cur.OwnHit, cur.OwnCode, cur.Nameless = number(f[1]), moment(f[2]), moment(f[3]), number(f[4]), f[5] == "1"
 		case "o":
 			cur.Outages = append(cur.Outages, WhyOutage{Of: f[1], From: moment(f[2]), Last: moment(f[3]), Bad: number(f[4]), Inside: number(f[5]), Before: moment(f[6]),
 				After: number(f[7]), LastOK: moment(f[8]), Codes: strings.TrimSpace(f[9])})
@@ -431,11 +398,11 @@ func (w *Why) errors(lines []string) {
 		if at, ok := strings.CutPrefix(l, "cut|"); ok {
 			w.CutAt = moment(at)
 		}
-		f := strings.SplitN(l, "|", 6)
-		if len(f) < 6 || f[0] != "e" {
+		f := strings.SplitN(l, "|", 7)
+		if len(f) < 7 || f[0] != "e" {
 			continue
 		}
-		text, addr := f[5], ""
+		text, addr := f[6], ""
 		if i := strings.LastIndex(text, " -> "); i >= 0 {
 			text, addr = text[:i], text[i+4:]
 		}
@@ -448,7 +415,7 @@ func (w *Why) errors(lines []string) {
 		} else {
 			addr, _, _ = strings.Cut(addr, "/")
 		}
-		w.Errors = append(w.Errors, WhyError{First: moment(f[1]), Last: moment(f[2]), Count: number(f[3]), Mine: f[4] == "1", Text: plain(Redact(text)), Addr: plain(addr)})
+		w.Errors = append(w.Errors, WhyError{First: moment(f[1]), Last: moment(f[2]), Count: number(f[3]), Mine: f[4] == "1", App: f[5] == "1", Text: plain(masked(text, f[5] == "1")), Addr: plain(addr), Whole: plain(text)})
 	}
 }
 
@@ -482,9 +449,9 @@ func (w *Why) boxes(lines []string) {
 		return t
 	}
 	for _, l := range lines {
-		if f := fields(l, 11); f[0] == "x" {
+		if f := fields(l, 9); f[0] == "x" {
 			w.Boxes = append(w.Boxes, WhyBox{ID: plain(f[1]), Name: strings.TrimPrefix(plain(f[2]), "/"), State: plain(f[3]), Started: stamp(f[4]), Finished: stamp(f[5]),
-				Memory: f[6] == "true", Code: number(f[7]), Ports: strings.Fields(plain(f[9])), Addrs: strings.Fields(plain(f[10]))})
+				Code: number(f[6]), Ports: strings.Fields(plain(f[7])), Addrs: strings.Fields(plain(f[8]))})
 		}
 	}
 }

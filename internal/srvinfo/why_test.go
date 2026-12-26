@@ -17,7 +17,7 @@ const whyAnswer = `@@clock
 0.70|2|8000000|4000000|0|0
 @@web
 nginx|yes
-ip|192.0.2.17 10.0.0.5 
+ip|192.0.2.17 10.0.0.5
 443|listen|nginx
 @@conf
 conf|files
@@ -35,14 +35,14 @@ logs|/
 @@log
 log|/var/log/nginx/shop.access.log|607|0
 seen|604|1798238637|1798238712|580|7
-own|3|1798238713|502
+own|3|1798238713|1798238711|502|0
 good|r|1798238640
-o|r|1798238642|1798238712|140|2|1798238640|0|1798238640|502:140 
+o|r|1798238642|1798238712|140|2|1798238640|0|1798238640|502:140
 who|r|4|1|0
 @@errors
 src|/var/log/nginx/shop.error.log|ok
-e|1798238642|1798238713|143|1|[crit] connect() to unix:/run/php/php8.2-fpm.sock failed (2: No such file or directory) while connecting to upstream -> fastcgi://unix:/run/php/php8.2-fpm.sock:
-e|1798238637|1798238712|151|0|[error] connect() failed while connecting to upstream -> http://127.0.0.1:6001/ws
+e|1798238642|1798238713|143|1|0|[crit] connect() to unix:/run/php/php8.2-fpm.sock failed (2: No such file or directory) while connecting to upstream -> fastcgi://unix:/run/php/php8.2-fpm.sock:
+e|1798238637|1798238712|151|0|0|[error] connect() failed while connecting to upstream -> http://127.0.0.1:6001/ws
 cut|1798238700
 @@up
 g|app|127.0.0.1:3000 192.0.2.40
@@ -54,6 +54,8 @@ src|журнал системы|timeout
 @@apt
 @@site
 @@docker
+@@spent
+3
 @@end
 `
 
@@ -69,7 +71,7 @@ func TestParseWhy(t *testing.T) {
 	if e := w.Errors[0]; !e.Mine || e.Addr != "unix:/run/php/php8.2-fpm.sock" || w.Errors[1].Addr != "127.0.0.1:6001" {
 		t.Errorf("адреса приложений: %+v", w.Errors)
 	}
-	if l := w.Logs[0]; l.Recent != 580 || l.Gap != 7*time.Second || l.Good[Main].Unix() != 1798238640 || w.Block != "exact" || w.CutAt.Unix() != 1798238700 {
+	if l := w.Logs[0]; l.Recent != 580 || l.Gap != 7*time.Second || l.Good[Main].Unix() != 1798238640 || l.OwnHit.Unix() != 1798238711 || l.OwnCode != 502 || l.Nameless || w.Block != "exact" || w.CutAt.Unix() != 1798238700 {
 		t.Errorf("журнал и блок: %+v, %s, %v", l, w.Block, w.CutAt)
 	}
 	if got := strings.Join(w.Pools["app"], " "); got != "127.0.0.1:3000 192.0.2.40:80" || len(w.Addrs) != 2 {
@@ -77,6 +79,9 @@ func TestParseWhy(t *testing.T) {
 	}
 	if w.Disks[0].Full() || !w.Disks[1].Full() || w.Disks[0].Inodes >= 0 {
 		t.Errorf("диски: %+v", w.Disks)
+	}
+	if w.Spent != 3*time.Second {
+		t.Errorf("скрипт работал %v", w.Spent)
 	}
 	if len(w.Unread) != 1 || w.Unread[0] != (WhyUnread{"журнал системы", TimedOut}) {
 		t.Errorf("не прочитано: %+v", w.Unread)
@@ -94,7 +99,7 @@ func TestParseWhyCut(t *testing.T) {
 	if !got[WhyErrors] || !got["docker"] || !got["журнал системы"] || got["журнал запросов"] || got["настройки nginx"] {
 		t.Errorf("не прочитано: %v", w.Unread)
 	}
-	if len(w.Logs) != 1 || len(w.Names) != 1 {
+	if len(w.Logs) != 1 || len(w.Names) != 1 || w.Spent >= 0 {
 		t.Errorf("прочитанное потеряно: %+v", w)
 	}
 }
@@ -102,16 +107,70 @@ func TestParseWhyCut(t *testing.T) {
 func TestRedact(t *testing.T) {
 	for in, want := range map[string]string{
 		"PHP Fatal error: Uncaught PDOException: denied in /a.php:3 Stack trace: #0 /a.php(3): PDO->__construct('mysql:', 'u', 'S3cretPass')": "PHP Fatal error: Uncaught PDOException: denied in /a.php:3",
-		"mysqli_connect('db', 'u', 'S3cretPass') failed":              "mysqli_connect(...) failed",
-		"Uncaught Error in /a.php:1 #0 /a.php(3): f('S3cretPass":      "Uncaught Error in /a.php:1",
-		"a.php(12): fetch('redis://user:S3cretPass@10.0.0.5:6379/0')": "a.php(12): fetch(...)",
-		"cURL error 7 for https://api.example.com/v1?key=S3cretPass":  "cURL error 7 for https://api.example.com",
-		"dsn mysql://root:S3cretPa":                                   "dsn mysql://root",
-		"bad config password=S3cretPass in /a.php":                    "bad config password=*** in /a.php",
+		"mysqli_connect('db', 'u', 'S3cretPass') failed":                                                        "mysqli_connect(...) failed",
+		"Uncaught Error in /a.php:1 #0 /a.php(3): f('S3cretPass":                                                "Uncaught Error in /a.php:1",
+		"a.php(12): fetch('redis://user:S3cretPass@10.0.0.5:6379/0')":                                           "a.php(12): fetch(...)",
+		"cURL error 7 for https://api.example.com/v1?key=S3cretPass":                                            "cURL error 7 for https://api.example.com",
+		"dsn mysql://root:S3cretPa":                                                                             "dsn mysql://root",
+		"bad config password=S3cretPass in /a.php":                                                              "bad config password=*** in /a.php",
+		`DB_PASSWORD=S3cret&Pass`:                                                                               "DB_PASSWORD=***",
+		`'password' => 'S3cret, Pass'`:                                                                          "'password' => ***",
+		`{"password":"S3cretPass"}`:                                                                             `{"password":***}`,
+		"Authorization: Bearer S3cretPassS3cretPass1 sent":                                                      "Authorization: Bearer *** sent",
+		"POST bot7012345678:S3cretPass failed":                                                                  "POST bot7012345678:*** failed",
+		"[1045] Access denied for user 'shop' (using password: YES)":                                            "[1045] Access denied for user 'shop' (using password: YES)",
+		`PHP Parse error:  syntax error, unexpected identifier "S3cretPass", expecting ")" in /a.php on line 3`: "PHP Parse error:  syntax error in /a.php on line 3",
+		"Encountered unexpected whitespace at [S3cret Pass word]. in /a.php:1":                                  "Encountered unexpected whitespace at [***]. in /a.php:1",
+		"WordPress database error Duplicate entry 'ivan@example.com' for key 'email' for query INSERT INTO wp_users VALUES ('S3cretPass')":   "WordPress database error Duplicate entry for key 'email'",
+		`Uncaught TypeError: mysqli_query(): Argument #1 ($mysql) must be of type mysqli, false given in /a.php:4 #0 {main}`:                 `Uncaught TypeError: mysqli_query(): Argument #1 ($mysql) must be of type mysqli, false given in /a.php:4`,
+		`Uncaught Error: Undefined constant "S3cretPa55" in /wp-config.php:3`:                                                                `Uncaught Error: Undefined constant "***" in /wp-config.php:3`,
+		`Uncaught Error: Undefined constant "App\\Mode::Fast" in /a.php:3`:                                                                   `Uncaught Error: Undefined constant "App\\Mode::Fast" in /a.php:3`,
+		"Use of undefined constant S3cretPa55 - assumed 'S3cretPa55' (this will throw an Error) in /a.php on line 3":                         "Use of undefined constant *** in /a.php on line 3",
+		`A value containing spaces must be surrounded by quotes in "/var/www/.env" at line 7. ...D=S3cret Pass... in /vendor/Dotenv.php:560`: `A value containing spaces must be surrounded by quotes in "/var/www/.env" at line 7. in /vendor/Dotenv.php:560`,
+		"Call to undefined method App\\ApiToken::findActive() in /a.php:3":                                                                   "Call to undefined method App\\ApiToken::findActive() in /a.php:3",
+		"Authorization: Bearer 12 S3cretPassS3cretPass1 in /a.php:1":                                                                         "Authorization: Bearer *** in /a.php:1",
+		"header Authorization: Basic S3cret=":                                                                               "header Authorization: Basic ***",
+		"X-Api-Key: S3cretPass rejected":                                                                                    "X-Api-Key: *** rejected",
+		"Could not get access token: Connection refused in /a.php:3":                                                        "Could not get access token: Connection refused in /a.php:3",
+		"Uncaught App\\TokenException: cURL error 6: Could not resolve host in /a.php:3":                                    "Uncaught App\\TokenException: cURL error 6: Could not resolve host in /a.php:3",
+		`missing "=" after "S3cretPass" in connection info string`:                                                          `missing "=" after "***" in connection info string`,
+		`while executing 'UPDATE u SET p = ?' with params ["S3cretPass", 5]: SQLSTATE[42S22]: Column not found`:             `while executing 'UPDATE u SET p = ?' with params ***: SQLSTATE[42S22]: Column not found`,
+		`right syntax to use near 'S3cretPass')' at line 1`:                                                                 `right syntax to use near *** at line 1`,
+		`APP_KEY=base64:S3cretPass= in /a.php:3`:                                                                            `APP_KEY=*** in /a.php:3`,
+		`body {\"password\":\"S3cretPass\"} in /a.php:3`:                                                                    `body {\"password\":***} in /a.php:3`,
+		`bad DB password "S3cretPass" in /a.php:3`:                                                                          `bad DB password "***" in /a.php:3`,
+		`DSN mysql:host=db;password=Qw;S3cretPass in /a.php:3`:                                                              `DSN mysql:host=db;password=*** in /a.php:3`,
+		`at line 14 (near "db_password: @S3cretPass") in /a.php`:                                                            `at line 14 (near "***") in /a.php`,
+		`Cookie: PHPSESSID=S3cretPass; a=1 in /a.php:3`:                                                                     `Cookie: *** in /a.php:3`,
+		`sent invalid header: "Set-Cookie: sid=S3cretPass\x0a"`:                                                             `sent invalid header: "Set-Cookie: ***`,
+		`Undefined array key "password" in /a.php:3`:                                                                        `Undefined array key "password" in /a.php:3`,
+		`Key (email)=(ivan@example.com) already exists.`:                                                                    `Key (email)=*** already exists.`,
+		`[client 192.0.2.88] ModSecurity: Access denied with code 403 (phase 2). Value: ivan [id "949110"] [data "S3cret"]`: `ModSecurity: Access denied with code 403 [id "949110"]`,
+		"Connection refused (Connection: mysql, SQL: select * from users where token = S3cretPass)":                         "Connection refused",
 	} {
 		if got := Redact(in); got != want {
 			t.Errorf("%q, жду %q", got, want)
 		}
+	}
+}
+
+// Приметы людей убираем только из сообщений приложения: в строках самого nginx адрес - это адрес приложения.
+func TestMasked(t *testing.T) {
+	for in, want := range map[string]string{
+		"PHP Fatal error: visitor 192.0.2.88 alice@example.org Stack trace: HIDDEN": "PHP Fatal error: visitor *** ***",
+		"order of +7 (900) 123-45-67 by card 2200123412341234 failed":               "order of *** by card *** failed",
+		"call 8 (900) 123-45-67 back":                                               "call *** back",
+		"visitor 2001:db8::17 at 12:00:05":                                          "visitor *** at 12:00:05",
+		"Allowed memory size of 134217728 bytes exhausted in /a.php:3":              "Allowed memory size of 134217728 bytes exhausted in /a.php:3",
+		"Call to undefined method DB::tabel() in /a.php:3":                          "Call to undefined method DB::tabel() in /a.php:3",
+		"Connection refused 127.0.0.1:3306, 10.0.0.5:6379":                          "Connection refused 127.0.0.1:3306, 10.0.0.5:6379",
+	} {
+		if got := masked(in, true); got != want {
+			t.Errorf("%q, жду %q", got, want)
+		}
+	}
+	if in := "connect() failed (111: Connection refused) to 192.0.2.88"; masked(in, false) != in {
+		t.Errorf("тронута строка nginx: %q", masked(in, false))
 	}
 }
 
@@ -203,11 +262,30 @@ func TestWhyFaults(t *testing.T) {
 	if w.CutAt.Unix() != whyNow-1 {
 		t.Errorf("обрезанная запись не отмечена: %v", w.CutAt)
 	}
+	// Блок по умолчанию принадлежит соседу: наша ошибка в нем - наша, а чужие - нет.
+	both := line(1, "192.0.2.9", "b.test", "/", refused) + line(1, "192.0.2.30", "b.test", "/", "чужая у соседа")
+	if out := digest(t, "echo @@errors; AU='b.test '; faults", both); !strings.Contains(out, "|1|0|[error] "+refused) || strings.Contains(out, "соседа") {
+		t.Errorf("блок соседа: %s", out)
+	}
+	// Имя с обратной чертой, ", server:" в тексте PHP, рукопожатие с приложением и одна ошибка у двух адресов.
+	odd := line(2, "192.0.2.9", `~^(www\.)?shop\.example\.com$`, "/", "FastCGI sent in stderr: \"PHP message: PHP Fatal error:  Uncaught Error: LDAP failed, server: ldap.test\" while reading response header from upstream") +
+		line(2, "192.0.2.9", `~^(www\.)?shop\.example\.com$`, "/", "SSL_do_handshake() failed while SSL handshaking to upstream") +
+		strings.Replace(line(9000, "192.0.2.30", "shop.example.com", "/ws", "нет"), "fastcgi://unix:/run/php.sock:", "http://127.0.0.1:6001/ws", 1) +
+		strings.Replace(line(3, "192.0.2.30", "shop.example.com", "/", "нет"), "fastcgi://unix:/run/php.sock:", "http://127.0.0.1:3000/", 1)
+	out = digest(t, `echo @@errors; HU='shop.example.com ~^(www\.)?shop\.example\.com$'; faults`, odd)
+	for _, want := range []string{"|1|1|[error] PHP Fatal error:  Uncaught Error: LDAP failed, server: ldap.test", "|1|0|[error] SSL_do_handshake() failed while SSL handshaking to upstream", "|1|0|0|[error] нет -> http://127.0.0.1:3000/"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("нет %q:\n%s", want, out)
+		}
+	}
 	got := map[string]int{}
 	for _, e := range w.Errors {
 		who := "чужая "
 		if e.Mine {
 			who = "наша "
+		}
+		if e.App != strings.Contains(e.Text, "FastCGI") && e.App != strings.Contains(e.Text, "PHP") {
+			t.Errorf("чей текст, перепутано: %+v", e)
 		}
 		got[who+e.Text] = e.Count
 	}
@@ -229,17 +307,69 @@ func TestWhySeen(t *testing.T) {
 		ago   int
 		ip    string
 		agent string
-	}{{4000, "192.0.2.30", "Mozilla"}, {3000, "192.0.2.31", "Mozilla"}, {60, "127.0.0.1", "check"}, {50, "192.0.2.17", "check"}, {40, "10.0.0.8", "probe"}, {3, "192.0.2.9", "Mozilla/5.0 (Macintosh) tim"}} {
+	}{{4000, "192.0.2.30", "Mozilla"}, {3000, "192.0.2.31", "Mozilla"}, {60, "127.0.0.1", "check"}, {50, "192.0.2.17", "check"}, {40, "10.0.0.8", "probe"}, {6, "198.51.100.7", "Mozilla"}, {3, "192.0.2.9", "Mozilla/5.0 (Macintosh) tim"}} {
 		log += fmt.Sprintf("%s - - [%s] \"GET / HTTP/2.0\" 200 5 \"-\" \"%s\"\n", v.ip, stampAgo(v.ago), v.agent)
 	}
-	l := ParseWhy(digest(t, "echo; echo @@log; outages /a.log", log) + "\n@@end\n").Logs[0]
-	if l.Seen != 2 || whyNow-int(l.SeenTil.Unix()) != 3000 || l.Gap != 1000*time.Second || l.Own != 1 {
+	// Редирект с 80 и чужое рукопожатие приходят по HTTP/1.1 или без него: о 443 они ничего не говорят.
+	log += fmt.Sprintf("192.0.2.33 - - [%s] \"GET / HTTP/1.1\" 301 5 \"-\" \"Mozilla\"\n192.0.2.33 - - [%s] \"\\x16\\x03\" 400 5 \"-\" \"-\"\n", stampAgo(2), stampAgo(1))
+	l := ParseWhy(digest(t, "echo; echo @@log; CODE=200; outages /a.log", log) + "\n@@end\n").Logs[0]
+	if l.Seen != 2 || whyNow-int(l.SeenTil.Unix()) != 3000 || l.Gap != 1000*time.Second || l.Own != 1 || l.OwnHit.IsZero() {
 		t.Errorf("%+v", l)
+	}
+	if l = ParseWhy(digest(t, "echo; echo @@log; outages /a.log", log) + "\n@@end\n").Logs[0]; !l.OwnHit.IsZero() || l.OwnCode != 200 {
+		t.Errorf("ответ 200 принят за виденный снаружи 502: %+v", l)
+	}
+	w := ParseWhy(digest(t, "echo; echo @@log; { cat; printf '\\n\\001late\\n'; } | outages /a.log", log) + "\n@@end\n")
+	if len(w.Logs) != 0 || len(w.Unread) != 1 || w.Unread[0].Why != TimedOut {
+		t.Errorf("обрезанный журнал выдан за целый: %+v, %v", w.Logs, w.Unread)
+	}
+	// Утром сайт проверял через tim кто-то еще: его адрес не наш.
+	day := fmt.Sprintf("192.0.2.88 - - [%s] \"GET / HTTP/2.0\" 200 5 \"-\" \"Mozilla/5.0 (Macintosh) tim\"\n", stampAgo(9*3600)) + log
+	if out := digest(t, "outages /a.log", day); strings.Contains(out, "me|192.0.2.88") || !strings.Contains(out, "me|192.0.2.9\n") {
+		t.Errorf("наши адреса: %s", out)
+	}
+	lang := strings.ReplaceAll(log, "GET / ", "GET /index.php?lang=ru ")
+	if l = ParseWhy(digest(t, "echo; echo @@log; CODE=200; PAGE='/index.php?lang=ru'; outages /a.log", lang) + "\n@@end\n").Logs[0]; l.OwnHit.IsZero() || len(l.Outages) != 2 {
+		t.Errorf("страница с параметрами: %+v", l)
+	}
+	odd := strings.ReplaceAll(log, " - - [", " - - [shop] [")
+	if l = ParseWhy(digest(t, "echo; echo @@log; outages /a.log", odd) + "\n@@end\n").Logs[0]; l.Own != 1 || l.Strange != 0 {
+		t.Errorf("скобка перед временем: %+v", l)
+	}
+}
+
+func TestWhyBans(t *testing.T) {
+	const self = "198.51.100.7"
+	for name, c := range map[string]struct {
+		rules string
+		want  bool
+	}{
+		"адрес в INPUT":                   {"-P INPUT ACCEPT\n-A INPUT -s " + self + "/32 -j DROP\n", true},
+		"только на 443":                   {"-A INPUT -s " + self + "/32 -p tcp -m multiport --dports 80,443 -j REJECT --reject-with tcp-reset\n", true},
+		"почтовая цепочка":                {"-A INPUT -p tcp -m multiport --dports 110,143,993 -j f2b-dovecot\n-A f2b-dovecot -s " + self + "/32 -j REJECT\n", false},
+		"веб-цепочка":                     {"-A f2b-web -s " + self + "/32 -j REJECT\n-A INPUT -p tcp -m multiport --dports 80,443 -j f2b-web\n", true},
+		"всех, кроме меня":                {"-A INPUT ! -s " + self + "/32 -p tcp --dport 443 -j DROP\n", false},
+		"другой адрес, начало то же":      {"-A INPUT -s " + self + "7/32 -j DROP\n", false},
+		"цепочка ни к чему не подключена": {"-A old -s " + self + "/32 -j DROP\n", false},
+		"новые соединения открыты раньше": {"-A INPUT -p tcp -m state --state NEW -m tcp --dport 443 -j ACCEPT\n-A INPUT -s " + self + "/32 -j DROP\n", false},
+		"всем закрыто, не только мне":     {"-A INPUT -j DROP\n-A INPUT -s " + self + "/32 -j DROP\n", false},
+		"мешает только ping":              {"-A INPUT -s " + self + "/32 -p icmp -j DROP\n", false},
+		"запись в журнал":                 {"-A INPUT -s " + self + "/32 -j LOG --log-prefix \"drop \"\n", false},
+		"слово в пояснении":               {"-A INPUT -s " + self + "/32 -m comment --comment \"do not drop\" -j ACCEPT\n", false},
+		"запрет с пояснением":             {"-A INPUT -i lo -j ACCEPT\n-A INPUT -s " + self + "/32 -m comment --comment \"scan bot\" -j DROP\n", true},
+		"nft со счетчиком":                {"table ip filter {\n\tchain INPUT {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tip saddr " + self + " counter packets 9 bytes 540 drop comment \"bot\"\n\t}\n}\n", true},
+		"443 открыт раньше запрета":       {"-A INPUT -p tcp --dport 443 -j ACCEPT\n-A INPUT -s " + self + "/32 -j DROP\n", false},
+		"nft":        {"table inet f {\n\tchain in {\n\t\ttype filter hook input priority 0; policy accept;\n\t\ttcp dport { 80, 443 } ip saddr { 192.0.2.1, " + self + " } drop\n\t}\n}\n", true},
+		"nft, почта": {"table inet f {\n\tchain in {\n\t\ttype filter hook input priority 0;\n\t\ttcp dport 25 ip saddr " + self + " drop\n\t}\n}\n", false},
+	} {
+		if got := strings.Contains(digest(t, "bans", c.rules), "ban|"); got != c.want {
+			t.Errorf("%s: %v, жду %v", name, got, c.want)
+		}
 	}
 }
 
 // blockOf подает разбору скрипта готовые файлы nginx: имя - текст.
-func blockOf(t *testing.T, site string, files map[string]string, inc string) string {
+func blockOf(t *testing.T, site, net string, files map[string]string, inc string) string {
 	t.Helper()
 	_, rest, _ := strings.Cut(whyScript, "# Выбираем блок server")
 	_, rest, _ = strings.Cut(rest, "\n")
@@ -251,7 +381,7 @@ func blockOf(t *testing.T, site string, files map[string]string, inc string) str
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		text += "\x01file " + name + "\n" + files[name] + "\n"
 	}
-	out, err := runner.OutputStdin(text+inc, "sh", "-c", "export LC_ALL=C; C=$(cat); SITE="+site+"; CONF=/etc/nginx/nginx.conf; DIR=/etc/nginx; PR=/usr/share/nginx; DA=/var/log/nginx/access.log; DE=/var/log/nginx/error.log\n"+code+"\nprintf '%s\\n' \"$N\"")
+	out, err := runner.OutputStdin(text+inc, "sh", "-c", "export LC_ALL=C; C=$(cat); SITE="+site+"; NET="+net+"; CONF=/etc/nginx/nginx.conf; DIR=/etc/nginx; PR=/usr/share/nginx; DA=/var/log/nginx/access.log; DE=/var/log/nginx/error.log\n"+code+"\nprintf '%s\\n' \"$N\"")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,6 +390,7 @@ func blockOf(t *testing.T, site string, files map[string]string, inc string) str
 
 func TestWhyBlock(t *testing.T) {
 	const site = "shop.example.com"
+	onlyPlain := `server { listen 80; server_name shop.example.com; access_log /l/80.log; } server { listen 443 ssl; server_name b.test; access_log /l/b.log; }`
 	for name, c := range map[string]struct{ conf, want string }{
 		"имя _ и нет других": {`server { listen 443 ssl default_server; server_name _; root /var/www/a; access_log /l/a.log; error_log /l/e.log; }`,
 			"block default\nname _\nroot /var/www/a\naccess_log /l/a.log\nerror_log /l/e.log error"},
@@ -269,20 +400,56 @@ func TestWhyBlock(t *testing.T) {
 			"block regex\nname ~^(www\\.)?shop\\.example\\.com$\naccess_log /l/r.log\nerror_log /var/log/nginx/error.log error"},
 		"маска подлиннее": {`server { listen 443 ssl; server_name *.com; } server { listen 443 ssl; server_name .example.com; access_log /l/$server_name.log; }`,
 			"block wild\nname example.com\naccess_log /l/example.com.log\nerror_log /var/log/nginx/error.log error"},
-		"имя есть только на 80": {`server { listen 80; server_name shop.example.com; access_log /l/80.log; } server { listen 443 ssl; server_name b.test; access_log /l/b.log; }`,
-			"block default\nname b.test\naccess_log /l/b.log\nerror_log /var/log/nginx/error.log error"},
+		"на 80 только перенаправление": {`server { listen 80; server_name shop.example.com; return 301 https://$host$request_uri; } server { listen 443 ssl default_server; server_name _; access_log /l/a.log; }`,
+			"block default\nname _\naccess_log /l/a.log\nerror_log /var/log/nginx/error.log error"},
+		"у блока на 80 одна старая ссылка ведет на https": {`server { listen 80; server_name a.test; } server { listen 80; server_name shop.example.com; rewrite ^/news/(.*)$ https://news.test/$1 permanent; location / { proxy_pass http://127.0.0.1:3000; } access_log /l/80.log; }`,
+			"block exact\nname shop.example.com\naccess_log /l/80.log\nerror_log /var/log/nginx/error.log error\nproxy_pass http://127.0.0.1:3000"},
+		"сосед с общим журналом закрыт на 503": {`server { listen 443 ssl; server_name shop.example.com; } server { listen 443 ssl; server_name b.test; return 503; }`,
+			"block exact\nname shop.example.com\naccess_log /var/log/nginx/access.log\nerror_log /var/log/nginx/error.log error\ncommon"},
+		"то же имя на 8443 и на 443": {`server { listen 8443 ssl; server_name shop.example.com; access_log /l/admin.log; } server { listen 443 ssl; server_name shop.example.com; access_log /l/a.log; error_log off; }`,
+			"block exact\nname shop.example.com\naccess_log /l/a.log\nerror_log /usr/share/nginx/off error"},
+		"на 443 чужая маска, а имя на 80": {`server { listen 80; server_name shop.example.com; access_log /l/80.log; } server { listen 443 ssl; server_name *.example.com; access_log /l/w.log; }`,
+			"block wild\nname *.example.com\nalso shop.example.com\naccess_log /l/w.log\nerror_log /var/log/nginx/error.log error"},
+		"имя есть только на 80, https принимает другой": {onlyPlain,
+			"block plain\nname shop.example.com\nalso b.test\naccess_log /l/80.log\nerror_log /var/log/nginx/error.log error"},
 		"общий журнал, иконка без журнала": {`access_log /l/all.log; server { listen 443 ssl; server_name shop.example.com; root /var/www/a; location = /favicon.ico { access_log off; } location = /50x.html { root /usr/share/nginx/html; } } server { listen 443 ssl; server_name b.test; location / { return 200; } }`,
 			"block exact\nname shop.example.com\nroot /var/www/a\naccess_log /l/all.log\nerror_log /var/log/nginx/error.log error\ncommon"},
 		"журнал с задержкой и в syslog": {`server { listen 443 ssl; server_name shop.example.com; access_log /l/a.log combined buffer=32k; access_log syslog:server=192.0.2.5; error_log /l/e.log crit; }`,
 			"block exact\nname shop.example.com\naccess_log /l/a.log soft\naccess_log syslog:server=192.0.2.5\nerror_log /l/e.log crit"},
-		"приложение по имени": {`upstream app { server 127.0.0.1:3000 weight=2; server unix:/run/app.sock backup; } server { listen 443 ssl; server_name shop.example.com; location / { proxy_pass http://app/x; } }`,
+		"приложение по имени": {`upstream app { server 127.0.0.1:3000 weight=2; server 127.0.0.1:3009 down; server unix:/run/app.sock backup; } server { listen 443 ssl; server_name shop.example.com; location / { proxy_pass http://app/x; } }`,
 			"block exact\nname shop.example.com\naccess_log /var/log/nginx/access.log\nerror_log /var/log/nginx/error.log error\nproxy_pass http://app/x\nup app 127.0.0.1:3000 unix:/run/app.sock"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := blockOf(t, site, map[string]string{"/etc/nginx/nginx.conf": "http { include sites/*; }", "/etc/nginx/sites/a": c.conf}, "\x01inc /etc/nginx/sites/* /etc/nginx/sites/a\n")
+			got := blockOf(t, site, "0", map[string]string{"/etc/nginx/nginx.conf": "http { include sites/*; }", "/etc/nginx/sites/a": c.conf}, "\x01inc /etc/nginx/sites/* /etc/nginx/sites/a\n")
 			if got != c.want {
 				t.Errorf("%s\nжду\n%s", got, c.want)
 			}
 		})
+	}
+	if got := blockOf(t, site, "2", map[string]string{"/etc/nginx/nginx.conf": "http { " + onlyPlain + " }"}, ""); !strings.HasPrefix(got, "block default\nname b.test\n") {
+		t.Errorf("чужой сертификат показал блок по умолчанию, а назван %s", got)
+	}
+}
+
+// localhost - это два адреса, и приложение на 0.0.0.0 слушает только один из них.
+func TestWhyUp(t *testing.T) {
+	_, code, _ := strings.Cut(whyScript, "\necho @@up\n")
+	code, _, ok := strings.Cut(code, "\necho @@units")
+	if !ok {
+		t.Fatal("в скрипте нет раздела up")
+	}
+	out, err := runner.OutputStdin("", "sh", "-c", `S=; TO=; IPS=192.0.2.17; SOCKS='LISTEN 0 9 0.0.0.0:3000 0.0.0.0:*'
+N='proxy_pass http://localhost:3000
+proxy_pass http://app/x
+up app 127.0.0.1:3000 192.0.2.40'
+ER='e|1|1|1|1|0|x -> http://[::1]:3000/
+e|1|1|1|1|0|no live upstreams -> http://localhost/'
+`+code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "l|localhost:3000|-|listen||\ng|app|127.0.0.1:3000 192.0.2.40\nl|127.0.0.1:3000|-|listen||\nl|192.0.2.40:80|-|unknown||\nl|[::1]:3000|-|silent||\n"
+	if out != want {
+		t.Errorf("%s\nжду\n%s", out, want)
 	}
 }

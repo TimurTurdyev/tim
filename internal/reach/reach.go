@@ -84,7 +84,7 @@ type Result struct {
 	CertTill time.Time    `json:"cert_until,omitzero"`
 	Status   int          `json:"status,omitempty"`
 	Redirect string       `json:"redirect,omitempty"` // куда отправил ответ, без пути и параметров
-	Next     string       `json:"-"`                  // страница, на которую он отправил, если ее путь простой и без параметров
+	Next     string       `json:"-"`                  // страница, на которую он отправил, если в ее адресе нет ничего необычного
 	Cookie   bool         `json:"-"`                  // ответ ставил cookie
 	Proxy    bool         `json:"proxy,omitempty"`    // для адреса задан прокси, запроса не было
 

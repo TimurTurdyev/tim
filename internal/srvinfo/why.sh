@@ -1,10 +1,12 @@
-# Что на сервере происходит с одним сайтом. Только чтение, без временных файлов. SITE, PAGE, SINCE, NET и CODE задает tim.
+# Что на сервере происходит с одним сайтом. Только чтение, без временных файлов. SITE, PAGE, SINCE, CODE и NET задает tim.
+# NET: 0 - TLS прошел, 1 - не соединиться, 2 - не принят сертификат.
 export LC_ALL=C PATH="$PATH:/usr/sbin:/sbin"
 S=; if [ "$(id -u)" != 0 ]; then sudo -n true 2>/dev/null && S="sudo -n" || echo @@nosudo; fi
 NOW=$(date +%s); FROM=$((NOW - SINCE)); OFF=$(date +%z); SELF=${SSH_CLIENT%% *}
-if command -v timeout >/dev/null 2>&1; then TO="timeout 4" LONG="timeout 20"; else TO='' LONG=''; fi
+if command -v timeout >/dev/null 2>&1; then TO="timeout 4"; else TO=''; fi
 NICE="nice -n 10"
-late() { if [ $(($(date +%s) - NOW)) -gt 25 ]; then echo "src|$1|late"; return 0; fi; return 1; }
+left() { echo $((25 - $(date +%s) + NOW)); }
+late() { [ "$(left)" -gt 0 ] && return 1; echo "src|$1|late"; }
 # state <путь>: можно ли читать. Канал или /dev/stdout читать нельзя: такое чтение не кончится.
 state() {
   if [ -f "$1" ] || { [ -n "$S" ] && $S test -f "$1" 2>/dev/null; }; then
@@ -12,14 +14,17 @@ state() {
   elif [ -e "$1" ]; then echo special
   elif [ -x "$(dirname "$1")" ] || [ -n "$S" ]; then echo none; else echo denied; fi
 }
-rd() { [ "$(state "$1")" = ok ] || return 0; if [ -r "$1" ]; then $LONG $NICE tail -c "$2" "$1"; else $S $LONG $NICE tail -c "$2" "$1"; fi 2>/dev/null; }
+# tail отдает старое первым: если время вышло, пропало самое свежее, и об этом говорит метка \001late.
+rd() { [ "$(state "$1")" = ok ] || return 0; LONG=; if [ -n "$TO" ]; then LONG=$(left); [ "$LONG" -gt 0 ] || { printf '\n\001late\n'; return 0; }; LONG="timeout $LONG"; fi
+  if [ -r "$1" ]; then $LONG $NICE tail -c "$2" "$1"; else $S $LONG $NICE tail -c "$2" "$1"; fi 2>/dev/null; case $? in 124|137|143) printf '\n\001late\n';; esac; }
 size() { { stat -c %s "$1" || $S stat -c %s "$1"; } 2>/dev/null || echo 0; }
 CIV='function civ(y,m,d){y+=0;m+=0;d+=0;if(m<3){y--;m+=12} return 365*y+int(y/4)-int(y/100)+int(y/400)+int((153*(m-3)+2)/5)+d-719469}
 function tz(o){return (substr(o,1,1)=="-"?-1:1)*(substr(o,2,2)*3600+substr(o,4,2)*60)}
 function clean(s){gsub(/[\001-\037\177|]/," ",s); return s}'
 
 # outages <имя>: журнал запросов со входа - в сбои и посетителей
-outages() { $NICE awk -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v PAGE="$PAGE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" "$CIV"'
+outages() { PAGE="$PAGE" $NICE awk -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" "$CIV"'
+BEGIN{ PAGE=ENVIRON["PAGE"] }
 # j: r - ответы открытой страницы, p - ответы любых страниц. Сбой кончился, когда после него пошли хорошие ответы.
 function flush(j,  c,q,z){ if(!g[j]) return; z=""; for(c in C){ split(c,q,SUBSEP); if(q[1]==j && q[2]==g[j]) z=z q[3] ":" C[c] " " }
   O[j,g[j]]="o|" j "|" from[j] "|" last[j] "|" nb[j] "|" gi[j]+0 "|" before[j]+0 "|" gs[j]+0 "|" lg[j]+0 "|" z }
@@ -36,80 +41,117 @@ function saw(j,  q){
   } else if(c ~ /^2/){ run[j]=0; lg[j]=s; if(g[j]){gs[j]++; keep(G,j SUBSEP g[j] SUBSEP ip)} } }
 function count(X,j,  x,q,k){ k=0; for(x in X){ split(x,q,SUBSEP); if(q[1]==j && q[2]==g[j] && (sh || !(q[3] in me))) k++ } return k }
 function inner(a){ return a ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|f[cd])/ }
-BEGIN{ split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",a," "); for(i in a) M[a[i]]=i; k=split(IPS,a," "); for(i=1;i<=k;i++) mine[a[i]]; lan=inner(SELF) }
-{ all++; our=($0 ~ /\(Macintosh\) tim"|tim-audit/); i=index($1,"["); c=substr($3,2,3)
+BEGIN{ split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",a," "); for(i in a) M[a[i]]=i; k=split(IPS,a," "); for(i=1;i<=k;i++) mine[a[i]]; mine[SELF]; PP=tolower(PAGE); sub(/\?.*/,"",PP) }
+$0=="\001late"{ late=1; next }
+{ late=0; all++; if(NF<6) short++; our=($0 ~ /\(Macintosh\) tim"|tim-audit/); i=match($1,/\[[0-9][0-9]\/[A-Z][a-z][a-z]\/[0-9][0-9][0-9][0-9]:/); c=substr($3,2,3)
   split($1,w," "); ip=w[1]; if(ip !~ /^([0-9.]+|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$/) ip=w[2]; if(our) me[ip]
   if(!i || c !~ /^[1-5][0-9][0-9]$/){bad++; next}
   k=substr($1,i+1,17)
   if(k!=pk){pk=k; t=civ(substr(k,8,4),M[substr(k,4,3)],substr(k,1,2))*86400+substr(k,13,2)*3600+substr(k,16,2)*60-tz(substr($1,i+22,5))}
   s=t+substr($1,i+19,2); if(s<FROM) next
-  if(our){own++; ol=s; oc=c; next}
+  split($2,rq," "); if(our){own++; ol=s; oc=c; if(s>=NOW-120) near[ip]; if(rq[2]==PAGE && (c==CODE || !CODE && (c==499 || c==444))) hit=s; next}
   # Проверки самого сервера ничего не говорят о том, пускает ли он людей.
-  if(ip ~ /^127\./ || ip=="::1" || (ip in mine)) next
+  if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) next
   if(s>NOW-900 && U[ip]<4){ k=ip SUBSEP substr($0,length($0)-60); if(!(k in UA) && kept<30000){keep(UA,k); U[ip]++} }
-  if(lan || !inner(ip)){ seen++; if(!sf)sf=s; if(s>NOW-10800){ n3++; if(sl && s-sl>gap) gap=s-sl } sl=s }
-  split($2,rq," "); p=tolower(rq[2])
+  # Что 443 открыт для людей, доказывает только HTTP/2: по HTTP/1.1 ходят и на 80, и балансировщик изнутри.
+  if($2 ~ / HTTP\/2/ && !inner(ip) && !(ip in mine)){ seen++; if(!sf)sf=s; if(s>NOW-10800){ n3++; if(sl && s-sl>gap) gap=s-sl } sl=s }
+  p=tolower(rq[2])
   if(p ~ /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|txt|xml|mp4|webm|pdf|zip)(\?|$)/) next
-  saw("p"); sub(/\?.*/,"",p); if(p==tolower(PAGE)) saw("r")
+  saw("p"); sub(/\?.*/,"",p); if(p==PP) saw("r")
 }
-END{ print "log|" FILE "|" all+0 "|" bad+0; print "seen|" seen+0 "|" sf+0 "|" sl+0 "|" n3+0 "|" gap+0; print "own|" own+0 "|" ol+0 "|" oc+0
-  for(i in me){ print "me|" i; if(U[i]>=4) sh=1 }
+END{ if(late){ print "src|журнал запросов " FILE "|timeout"; exit }
+  print "log|" FILE "|" all+0 "|" bad+0; print "seen|" seen+0 "|" sf+0 "|" sl+0 "|" n3+0 "|" gap+0; print "own|" own+0 "|" ol+0 "|" hit+0 "|" oc+0 "|" (short*2>all)
+  for(i in near) print "me|" i; for(i in me) if(U[i]>=4) sh=1
   split("r p",J," "); for(k=1;k<=2;k++){ j=J[k]; if(lg[j]) print "good|" j "|" lg[j]; flush(j); for(i=(g[j]>4?g[j]-3:1);i<=g[j];i++) print O[j,i]; if(g[j]) print "who|" j "|" count(B,j) "|" count(G,j) "|" sh+0 } }'; }
 # faults: журнал ошибок со входа - в разные ошибки со счетом. Имена наших блоков в HU, "_" - блок без имени.
-faults() { $NICE awk -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v H=" $HU " -v ME=" $ME " -v PAGE="$PAGE" "$CIV"'
-function add(m,u,t,mine,  q){ m=substr(m,1,260); q=(mine?"m":"o") substr(m,1,200); gsub(/[0-9]+/,"N",q)
-  if(!(q in n)){ if(++d>300){split("",n);split("",a);split("",w);split("",z);split("",y);d=1} a[q]=t } w[q]=clean(m u); y[q]=mine; n[q]++; z[q]=t }
-function rec(m,  t,sv,cl,i,k,u,x,P,some,mine){ if(m=="") return
+# Имена идут через окружение: в -v awk разбирает обратную косую черту, а она бывает в регулярном имени.
+faults() { H=" $HU " AU=" $AU " ME=" $ME " PAGE="$PAGE" $NICE awk -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v NET="$NET" "$CIV"'
+BEGIN{ H=ENVIRON["H"]; AU=ENVIRON["AU"]; ME=ENVIRON["ME"]; PAGE=ENVIRON["PAGE"] }
+function add(m,u,t,mine,app,  q){ m=substr(m,1,260); q=(mine?"m":"o") substr(m,1,200); gsub(/[0-9]+/,"N",q); if(match(u,/:\/\/(unix:[^:]*|[^\/]*)/)) q=q substr(u,RSTART,RLENGTH)
+  if(!(q in n)){ if(++d>300){split("",n);split("",a);split("",w);split("",z);split("",y);d=1} a[q]=t } w[q]=clean(m u); y[q]=mine "|" app; n[q]++; z[q]=t }
+function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r){ if(m=="") return
   t=civ(substr(m,1,4),substr(m,6,2),substr(m,9,2))*86400+substr(m,12,2)*3600+substr(m,15,2)*60+substr(m,18,2)-tz(OFF); if(t<FROM) return
   if(m ~ /open\(\) "[^"]*" failed \(2:/) return
-  if(match(m,/, client: [^,]*/)) cl=substr(m,RSTART+10,RLENGTH-10)
+  # r - что дописал сам nginx: клиент, сервер, запрос. Раньше в записи бывает любой текст приложения.
+  if(match(m,/, client: [^, ]+, server: /) || match(m,/, client: [^, ]+$/)){ r=substr(m,RSTART); m=substr(m,1,RSTART-1); cl=substr(r,11); sub(/,.*/,"",cl) }
   else { if(length(m)>=2000) cut=t; if(m !~ /^[^\[]*\[(crit|alert|emerg)\]/) return } # длинную запись nginx обрезает, и чья она - не видно
-  if(match(m,/, server: [^,]*/)){ sv=substr(m,RSTART+10,RLENGTH-10); if(!index(H," " (sv==""?"_":sv) " ")) return }
-  mine=(t>=NOW-120 && cl!="" && index(ME," " cl " ") && index(m,"request: \"GET " PAGE " ")) ? 1 : 0
+  hand=(m ~ /while SSL handshaking$/)
+  if(match(r,/, server: [^,]*/)){ sv=" " (RLENGTH>10?substr(r,RSTART+10,RLENGTH-10):"_") " "; if(!hand && !index(H,sv)){ if(!index(AU,sv)) return; next_=1 } }
+  mine=(t>=NOW-120 && cl!="" && index(ME," " cl " ") && (hand || index(r,"request: \"GET " PAGE " "))) ? 1 : 0
+  if(next_ && !mine) return # это блок соседнего сайта, и чужие ошибки в нем не о нас
+  if(hand && (!mine || NET!=1)) return # чужие рукопожатия о сайте не говорят: в них нет имени
   sub(/^[^\[]*/,"",m); sub(/\] [0-9#]+: /,"] ",m); sub(/\*[0-9]+ /,"",m)
-  i=index(m,", client: "); if(i){ if(match(m,/, upstream: "[^"]*"/)) u=" -> " substr(m,RSTART+13,RLENGTH-14); m=substr(m,1,i-1) }
+  if(match(r,/, upstream: "[^"]*"/)) u=" -> " substr(r,RSTART+13,RLENGTH-14)
   sub(/\?.*/,"",u); sub(/"? while reading (response header|upstream).*/,"",m)
-  if(!(i=index(m,"FastCGI sent in stderr: \""))){ add(m,u,t,mine); return }
+  if(!(i=index(m,"FastCGI sent in stderr: \""))){ add(m,u,t,mine,0); return }
   # Ответ PHP бывает разрезан на записи: кусок без своего начала - это хвост трассы, его не показываем.
   x=substr(m,i+25); k=split(x,P,/PHP message: /); some=0
   for(i=1;i<=k;i++){ x=P[i]; if(i==1 && !match(x,/PHP (Fatal|Parse) error/)) continue; if(i==1) x=substr(x,RSTART)
-    sub(/ Stack trace:.*/,"",x); sub(/ #[0-9]+ .*/,"",x); sub(/[; "]+$/,"",x); if(x=="") continue
-    if(!some || x ~ /PHP (Fatal|Parse) error|No space left|SQLSTATE|mysqli|HY000|Redis/){ add("[error] " x,u,t,mine); some=1 } }
-  if(!some) add("[error] FastCGI sent in stderr",u,t,mine) }
+    sub(/ Stack trace:.*/,"",x); sub(/ #[0-9]+ ([\/{\[]|[a-z]+:\/\/).*/,"",x); sub(/[; "]+$/,"",x); if(x=="") continue
+    if(!some || x ~ /PHP (Fatal|Parse) error|No space left|SQLSTATE|mysqli|HY000|Redis/){ add("[error] " x,u,t,mine,1); some=1 } }
+  if(!some) add("[error] FastCGI sent in stderr",u,t,mine,1) }
+$0=="\001late"{ late=1; next }
 /^[0-9][0-9][0-9][0-9]\/[0-9][0-9]\/[0-9][0-9] [0-9:]* \[[a-z]*\] [0-9]*#[0-9]*: /{ rec(b); b=$0; next }
 { if(b!="" && length(b)<6000) b=b " " $0 }
-END{ rec(b); if(cut) print "cut|" cut; for(q in n) print "e|" a[q] "|" z[q] "|" n[q] "|" y[q] "|" w[q] }'; }
+END{ rec(b); if(late) print "src|журнал ошибок nginx|timeout"; if(cut) print "cut|" cut; for(q in n) print "e|" a[q] "|" z[q] "|" n[q] "|" y[q] "|" w[q] }'; }
+# bans: правила iptables -S или nft со входа. Адрес запрещен, только если правило относится к 443 и до него доходит очередь.
+bans() { awk -v IP="$SELF" '
+function web(l,  p,k,i,q,z){ if(!match(l,/dports? /)) return 1
+  p=substr(l,RSTART+RLENGTH); sub(/ (-|[a-z]).*/,"",p); k=split(p,q,/[ ,{}]+/); for(i=1;i<=k;i++){ if(split(q[i],z,/[:-]/)==2 ? (z[1]+0<=443 && z[2]+0>=443) : q[i]=="443") return 1 } return 0 }
+function him(l,  k,i,q){ if(!match(l,/ -s |saddr /)) return 0; l=substr(l,RSTART+RLENGTH)
+  sub(/^\{/,"",l) ? sub(/\}.*/,"",l) : sub(/ .*/,"",l); k=split(l,q,/[ ,]+/); for(i=1;i<=k;i++) if(q[i]==IP || q[i]==IP "/32" || q[i]==IP "/128") return 1; return 0 }
+# act: что делает правило, если условий, кроме адреса, tcp, порта и нового соединения, в нем нет. Иначе пусто: о чем оно, мы не знаем.
+function act(l,  w,k){ gsub(/"[^"]*"/,"Q",l); gsub(/ -m (tcp|multiport|comment|state|conntrack)/,"",l); gsub(/ (--)?comment [^ ]+/,"",l)
+  gsub(/ (--ctstate|--state|ct state) (\{[^}]*(NEW|new)[^}]*\}|[^ ]*(NEW|new)[^ ]*)/,"",l); gsub(/ -p tcp| --reject-with [^ ]+| --dports? [^ ]+| -s [^ ]+/,"",l)
+  gsub(/ tcp dport (\{[^}]*\}|[^ ]+)/,"",l); gsub(/ ip6? saddr (\{[^}]*\}|[^ ]+)/,"",l); gsub(/ meta l4proto tcp| ip protocol tcp| counter packets [0-9]+ bytes [0-9]+| counter/,"",l); sub(/ reject with .*/," reject",l)
+  k=split(l,w," "); if(k==1 && w[1] ~ /^(drop|reject|accept|return)$/) return toupper(w[1]); if(k==2 && w[1] ~ /^(-j|-g|jump|goto)$/) return w[2]; return "" }
+function rule(c,l){ n++; C[n]=c; L[n]=" " l " " }
+# walk: проход по цепочке сверху вниз. 1 - адрес запрещен, 2 - судьба решена раньше, и не из-за адреса.
+function walk(c,deep,  i,r,a,own){ if(deep>6) return 0
+  for(i=1;i<=n;i++) if(C[i]==c && web(L[i])){ a=act(L[i]); own=him(L[i]); if(a=="" || !own && L[i] ~ / -s |saddr /) continue
+    if(a=="DROP" || a=="REJECT") return own ? 1 : 2; if(a=="ACCEPT") return 2; if(a=="RETURN") return 0
+    r=walk(a,deep+1); if(r) return r } return 0 }
+$1=="-A"{ x=$2; $1="";$2=""; rule(x,$0); next }
+$1=="chain"{ ch=$2; next }
+/hook (input|prerouting)/{ on[ch]=1; next }
+ch!="" && /(drop|reject|accept|jump|goto|return)/{ $1=$1; rule(ch,$0) }
+END{ on["INPUT"]=1; for(c in on) if(walk(c,0)==1){ print "ban|файрвол"; exit } }'; }
 
 echo @@clock; echo "$NOW|$OFF|$(awk '/^btime/{print $2}' /proc/stat 2>/dev/null)"
 echo @@load; echo "$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)|$(nproc 2>/dev/null)|$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^SwapTotal:/{s=$2} /^SwapFree:/{f=$2} END{print t "|" a "|" s "|" f}' /proc/meminfo 2>/dev/null)"
 
 echo @@web
-NG=; CMD=; INBOX='docker|containerd|kubepods|libpod|crio'
+SOCKS=; if command -v ss >/dev/null 2>&1; then
+  SOCKS=$($TO $S ss -tlnpH 2>/dev/null); [ -n "$SOCKS" ] || SOCKS=$($TO ss -tlnH 2>/dev/null)
+fi
+W=$(printf '%s\n' "$SOCKS" | awk '$4 ~ /:443$/')
+NG=; CMD=; BIN=; INBOX='docker|containerd|kubepods|libpod|crio'
 grep -qE "$INBOX" /proc/self/cgroup 2>/dev/null && INBOX='^$'
 for p in /proc/[0-9]*; do
   { read -r c < "$p/comm"; } 2>/dev/null || continue
   [ "$c" = nginx ] || continue
   # nginx из контейнера виден и здесь, но настройки и журналы у него свои.
   grep -qE "$INBOX" "$p/cgroup" 2>/dev/null && continue
-  NG=1; c=$(tr '\000' ' ' < "$p/cmdline" 2>/dev/null); case $c in *master*) CMD=$c; break;; esac
+  NG=1; c=$(tr '\000' ' ' < "$p/cmdline" 2>/dev/null); case $c in *master*) ;; *) continue;; esac
+  # Имя и командную строку подделает любой. Верим процессу root, у которого и сам файл - nginx, а путь берем только у файла.
+  [ "$(stat -c %u "$p" 2>/dev/null)" = 0 ] || continue
+  x=$($S readlink "$p/exe" 2>/dev/null); x=${x% (deleted)}; case $x in */nginx) ;; *) continue;; esac
+  own=; case $W in *"pid=${p#/proc/},"*) own=1;; esac
+  [ -z "$BIN" ] || [ -n "$own" ] || continue
+  CMD=$c; BIN=$x; [ -z "$own" ] || break
 done
 echo "nginx|${NG:+yes}"
 IPS=$({ hostname -I || ip -o addr | awk '{sub(/\/.*/,"",$4); print $4}'; } 2>/dev/null | tr '\n' ' ')
 echo "ip|$IPS"
-SOCKS=; if command -v ss >/dev/null 2>&1; then
-  SOCKS=$($TO $S ss -tlnpH 2>/dev/null); [ -n "$SOCKS" ] || SOCKS=$($TO ss -tlnH 2>/dev/null)
-fi
-if [ -n "$SOCKS" ]; then
-  W=$(printf '%s\n' "$SOCKS" | awk '$4 ~ /:443$/')
-  echo "443|$([ -n "$W" ] && echo listen || echo silent)|$(printf '%s' "$W" | sed -n 's/.*(("\([^"]*\)".*/\1/p' | head -1)"
+if [ -n "$SOCKS" ]; then echo "443|$([ -n "$W" ] && echo listen || echo silent)|$(printf '%s' "$W" | sed -n 's/.*(("\([^"]*\)".*/\1/p' | head -1)"
 else echo "443|unknown|"; fi
 
 echo @@conf
 # nginx -T здесь не годится: он создает недостающие журналы и pid. Файлы читаем сами, по include.
 CONF=; PRE=$(printf '%s' "$CMD" | sed -n 's/.* -p *\([^ ]*\).*/\1/p'); c=$(printf '%s' "$CMD" | sed -n 's/.* -c *\([^ ]*\).*/\1/p'); case $c in ''|/*) ;; *) c="$PRE/$c";; esac
-x=$(printf '%s' "$CMD" | sed -n 's/.*process \(\/[^ ]*\)\/sbin\/nginx.*/\1/p')
+x=${BIN%/sbin/nginx}; [ "$x" != "$BIN" ] || x=
 built() { printf '%s\n' "$V" | tr ' ' '\n' | sed -n "s/^--$1=//p" | head -1; }
-V=$($TO "$(command -v "${x:+$x/sbin/}nginx" || echo /www/server/nginx/sbin/nginx)" -V 2>&1)
+V=$($TO "$(command -v "${BIN:-nginx}" || command -v nginx || echo /www/server/nginx/sbin/nginx)" -V 2>&1)
 for f in "$c" "$(built conf-path)" "${x:+$x/conf/nginx.conf}" /etc/nginx/nginx.conf /usr/local/nginx/conf/nginx.conf /usr/local/openresty/nginx/conf/nginx.conf /www/server/nginx/conf/nginx.conf /usr/local/etc/nginx/nginx.conf; do
   [ -n "$f" ] && { [ -f "$f" ] || $S test -f "$f"; } 2>/dev/null && { CONF=$f; break; }
 done
@@ -117,27 +159,32 @@ DIR=$(dirname "${CONF:-/etc/nginx/x}")
 PR=${PRE:-$(built prefix)}; PR=${PR:-$(dirname "$DIR")}; PR=${PR%/}
 DA=$(built http-log-path); DE=$(built error-log-path); DA=${DA:-$PR/logs/access.log}; DE=${DE:-$PR/logs/error.log}
 # Строка с \001 - наша: из какого файла текст и что нашлось по каждому include.
-PUT='FNR==1{print "\001file " FILENAME} {print}'
+PUT='FNR==1{print "\001file " FILENAME} {sub(/\r$/,""); print}'
 grab() {
   if [ -n "$S" ]; then $TO $S awk "$PUT" "$@" 2>/dev/null; return; fi
   r=; for f; do if [ -r "$f" ]; then r="$r $f"; else printf '\001unread %s\n' "$f"; fi; done
   [ -z "$r" ] || $TO awk "$PUT" $r 2>/dev/null
 }
-expand() { $TO $S sh -c 'for p; do r=; for f in $p; do [ -f "$f" ] && r="$r $f"; done; printf "\001inc %s%s\n" "$p" "$r"; done' sh "$@" 2>/dev/null; }
+# Закрытой бывает и папка выше по пути: тогда звездочка ничего не находит, и это не значит, что файлов нет.
+expand() { $TO $S sh -c 'for p; do r=; d=${p%/*}; up=1
+  while [ -n "$d" ] && [ -n "$up" ]; do for x in $d; do [ -d "$x" ] || continue; up=; { [ -r "$x" ] && [ -x "$x" ]; } || { printf "\001unread %s\n" "$p"; break; }; done; d=${d%/*}; done
+  for f in $p; do [ -f "$f" ] && r="$r $f"; done; printf "\001inc %s%s\n" "$p" "$r"; done' sh "$@" 2>/dev/null; }
 C=; n=0; level=$CONF; set -f
 while [ -n "$level" ] && [ $n -lt 6 ]; do n=$((n+1))
   T=$(grab $level); C="$C
 $T"
   P=$(printf '%s\n' "$T" | awk -v D="$DIR" '{ if(match($0,/(^|[ \t;{}])#/)) $0=substr($0,1,RSTART+RLENGTH-2); while(match($0,/(^|[ \t;{}])include[ \t]+[^;]+;/)){ x=substr($0,RSTART,RLENGTH); $0=substr($0,RSTART+RLENGTH); sub(/^.?include[ \t]+/,"",x); sub(/^ *include[ \t]+/,"",x); gsub(/[;"\047 \t]/,"",x); if(x !~ /^\//) x=D "/" x; if(!s[x]++) print x } }')
   [ -n "$P" ] || break
-  I=$(expand $P); level=$(printf '%s\n%s\n' "$C" "$I" | awk '$1=="\001file"{s[$2]=1; next} $1=="\001inc"{for(i=3;i<=NF;i++) if(!s[$i]++) print $i}' | head -800)
+  I=$(expand $P); all=$(printf '%s\n%s\n' "$C" "$I" | awk '$1=="\001file"{s[$2]=1; next} $1=="\001inc"{for(i=3;i<=NF;i++) o[++n]=$i} END{for(i=1;i<=n;i++) if(!s[o[i]]++) print o[i]}')
+  level=$(printf '%s\n' "$all" | head -2000); [ "$(printf '%s\n' "$all" | wc -l)" -le 2000 ] || I="$I
+$(printf '\001unread many')"
   C="$C
 $I"
 done; set +f
 HOW=none; [ -z "$CONF" ] || HOW=files; case $C in *"$(printf '\001unread')"*) HOW=part;; esac
 echo "conf|$HOW"; [ "$HOW" != none ] || [ -z "$NG" ] || { echo "src|настройки nginx|none"; echo "src|журнал ошибок nginx|none"; }
 # Выбираем блок server так же, как сам nginx: точное имя, маска, регулярное выражение, иначе блок по умолчанию.
-N=$(printf '%s\n' "$C" | awk -v H="$SITE" -v MAIN="$CONF" -v DIR="$DIR" -v PR="$PR" -v DA="$DA" -v DE="$DE" '
+N=$(printf '%s\n' "$C" | awk -v H="$SITE" -v NET="$NET" -v MAIN="$CONF" -v DIR="$DIR" -v PR="$PR" -v DA="$DA" -v DE="$DE" '
 function emit(e){ gsub(/[ \t]+/," ",cur); sub(/^ /,"",cur); sub(/ $/,"",cur); if(cur!="" || e=="}"){ n=++N[F]; T[F,n]=cur; E[F,n]=e } cur="" }
 function feed(l,  c,p,prev){
   while(l!=""){
@@ -164,32 +211,34 @@ function class(w){ if(w==H || w=="." H) return 4000; if(substr(w,1,2)=="*." && w
   if(substr(w,length(w)-1)==".*" && index(H,substr(w,1,length(w)-1))==1) return 2000+length(w); if(substr(w,1,1)=="~" && rx(w)) return 1000; return 0 }
 function logs(k,w,  i,f){ if(bare(w[2])=="off") return "off"; f=""; for(i=3;i<=k;i++) if(w[i] ~ /^(buffer=|gzip|flush=|if=)/) f=" soft"; return bare(w[2]) f }
 function path(x){ return x ~ /^(\/|off$|syslog:|stderr$|memory:|\$)/ ? x : PR "/" x }
-function shut(  i,k,w,c,t){ b++; first=""; c=0; k=split(names,w," "); for(i=1;i<=k;i++){ w[i]=tolower(bare(w[i])); if(i==1){ first=w[i]; sub(/^\./,"",first) } t=class(w[i]); if(t>c) c=t }
+function shut(  i,k,w,c,t){ b++; if(quiet<0) quiet=(pass==""); first=""; c=0; k=split(names,w," "); for(i=1;i<=k;i++){ w[i]=tolower(bare(w[i])); if(i==1){ first=w[i]; sub(/^\./,"",first) } t=class(w[i]); if(t>c) c=t }
   Bc[b]=c; Bt[b]=tls; Bd[b]=def; Bn[b]=first; Bq[b]=quiet; Br[b]=val(root!=""?root:lroot); Bs[b]=pass; Bk[b]=certs; Bv[b]=soft
   Ba[b]=valued(acc); Be[b]=err; srv=0 }
 function valued(s,  l,w,k,n,i,r){ r=""; n=split(s,l,"\n"); for(i=1;i<n;i++){ k=split(l[i],w," "); r=r path(val(w[1])) (k>1?" " w[2]:"") "\n" } return r }
 function open(){ srv=depth; names=""; tls=0; def=0; quiet=0; root=""; lroot=""; acc=""; err=""; pass=""; certs=""; soft=0; split("",V) }
-function level(k,w){ return path(val(w[2])) " " (k>2?w[3]:"error") }
+function level(k,w,  x){ x=val(w[2]); return path(x=="off"?PR "/off":x) " " (k>2?w[3]:"error") }
 function walk(f,d,  i,k,w,t,e,v,m,fl,x,loc){ if(d>8) return
   for(i=1;i<=N[f];i++){ t=T[f,i]; e=E[f,i]; k=split(t,w," ")
     if(e=="}"){ if(srv && srv==depth) shut(); if(depth>0){ctx[depth]=""; depth--} continue }
     if(e=="{"){ ctx[++depth]=t; if(w[1]=="server" && k==1 && !srv && ctx[1] !~ /^stream/) open(); continue }
     if(w[1]=="include"){ v=bare(w[2]); if(v !~ /^\//) v=DIR "/" v; m=split(INC[v],fl," "); for(x=1;x<=m;x++) walk(fl[x],d+1); continue }
-    if(ctx[depth] ~ /^upstream /){ if(w[1]=="server"){ split(ctx[depth],fl," "); UP[fl[2]]=UP[fl[2]] " " w[2] } continue }
+    if(ctx[depth] ~ /^upstream /){ if(w[1]=="server" && t !~ / down( |$)/){ split(ctx[depth],fl," "); UP[fl[2]]=UP[fl[2]] " " w[2] } continue }
     if(!srv){ if(w[1]=="access_log" && ctx[depth]=="http") HA=HA logs(k,w) "\n"; if(w[1]=="error_log"){ if(ctx[depth]=="http") HE=level(k,w); else if(!depth) ME=level(k,w) } continue }
     if(w[1] ~ /^(fastcgi|proxy|uwsgi)_pass$/){ pass=pass w[1] " " val(w[2]) "\n"; continue }
     if(depth==srv){
-      if(w[1]=="listen"){ if(t ~ /(^| |:)443( |$)| ssl( |$)/) tls=1; if(t ~ / default(_server)?( |$)/) def=1 }
+      if(w[1]=="listen"){ if(t ~ /( |:)443( |$)/) tls=2; else if(!tls && t ~ / ssl( |$)/) tls=1; if(t ~ / default(_server)?( |$)/) def=1 }
       else if(w[1]=="server_name") names=names " " substr(t,13)
       else if(w[1]=="set") V[substr(w[2],2)]=val(w[3])
       else if(w[1]=="root") root=w[2]
       else if(w[1]=="access_log") acc=acc logs(k,w) "\n"
       else if(w[1]=="error_log") err=level(k,w)
       else if(w[1]=="ssl_certificate") certs=certs "ssl_certificate " val(w[2]) "\n"
-      else if(w[1]=="return" && w[2] !~ /^2/) quiet=1
-    } else { loc=ctx[depth]; if(w[1]=="root" && loc=="location /") lroot=w[2]; if(w[1]=="access_log" && (loc=="location /" || loc ~ /php/)) soft=1 } } }
-function pick(tlsOnly,  i,m){ m=0; for(i=1;i<=b;i++) if((!tlsOnly || Bt[i]) && Bc[i]>(m?Bc[m]:0)) m=i; return m }
-function base(tlsOnly,  i,m){ m=0; for(i=1;i<=b;i++) if(!tlsOnly || Bt[i]){ if(Bd[i]) return i; if(!m) m=i } return m }
+      else if(w[1]=="return" && w[2] !~ /^2/) quiet=(w[2] ~ /^5/ ? 2 : 1)
+      else if(w[1]=="rewrite" && w[2] ~ /^\^?\/?(\(\.\*\)|\.\*)?\$?$/ && w[3] ~ /^"?https:/) quiet=1
+    } else { loc=ctx[depth]; if(!quiet && w[1]=="return" && loc=="location /" && (w[2] ~ /^"?https:/ || w[3] ~ /^"?https:/)) quiet=-1; if(w[1]=="root" && loc=="location /") lroot=w[2]; if(w[1]=="access_log" && (loc=="location /" || loc ~ /php/)) soft=1 } } }
+# lo: 2 - только блоки на 443, 1 - любые с ssl, 0 - все; busy - без тех, что лишь отправляют на https.
+function pick(lo,busy,  i,m){ m=0; for(i=1;i<=b;i++) if(Bt[i]>=lo && !(busy && Bq[i]) && Bc[i]>(m?Bc[m]:0)) m=i; return m }
+function base(lo,  i,m){ m=0; for(i=1;i<=b;i++) if(Bt[i]>=lo){ if(Bd[i]) return i; if(!m) m=i } return m }
 function out(l){ if(l!="" && !O[l]++) print l }
 function list(s,  w,k,i){ k=split(s,w,"\n"); for(i=1;i<k;i++) out(w[i]) }
 BEGIN{ RE="[;{}\"\047#]"; split("regex wild wild exact",K," "); K[0]="default" }
@@ -198,22 +247,26 @@ $1=="\001inc"{ v=$2; $1=""; $2=""; INC[v]=$0; next }
 $1=="\001unread"{ next }
 F!=""{ feed($0); if(length(cur)>20000) cur="" }
 END{ walk(MAIN,0); if(!b) exit
-  any=0; split("",V); for(i=1;i<=b;i++){ if(Bt[i]) any=1; first=Bn[i]; if(Ba[i]=="") Ba[i]=valued(HA!=""?HA:DA "\n") }
-  m=pick(any); if(!m) m=base(any); if(!m) exit
-  out("block " K[int(Bc[m]/1000)]); out("name " (Bn[m]==""?"_":Bn[m])); for(i=1;i<=b;i++) if(Bc[m] && Bc[i]==Bc[m]) out("name " Bn[i])
+  any=0; split("",V); for(i=1;i<=b;i++){ if(Bt[i]>any) any=Bt[i]; first=Bn[i]; if(Ba[i]=="") Ba[i]=valued(HA!=""?HA:DA "\n") }
+  # Сайт бывает только на 80: тогда https за него принимает кто-то впереди, и имя важнее блока по умолчанию. Блок, который
+  # лишь отправляет на https, сайтом не считается.
+  m=pick(any,0); front=0; if(!m && !NET){ m=pick(0,1); front=m } if(!m) m=base(any); if(!m) exit
+  out("block " (front?"plain":K[int(Bc[m]/1000)])); out("name " (Bn[m]==""?"_":Bn[m])); for(i=1;i<=b;i++) if(Bc[m] && Bc[i]==Bc[m]) out("name " Bn[i])
+  if(front && any){ i=base(any); out("also " (Bn[i]==""?"_":Bn[i])) }
+  if(!front && any && !NET){ i=pick(0,1); if(i && Bc[i]>Bc[m]) out("also " Bn[i]) } # CDN ходит и на 80, а там имя точнее
   if(Br[m] ~ /^\//) out("root " Br[m])
   k=split(Ba[m],w,"\n"); for(i=1;i<k;i++) out("access_log " w[i] (Bv[m] && w[i] !~ / soft$/ ? " soft" : ""))
   out("error_log " (Be[m]!=""?Be[m]:(HE!=""?HE:(ME!=""?ME:DE " error"))))
-  for(i=1;i<=b;i++) if(i!=m && !Bq[i] && Bc[i]<Bc[m]+!Bc[m]){ z="\n" Ba[i]; for(j=1;j<k;j++){ split(w[j],q," "); if(q[1] ~ /^\// && (index(z,"\n" q[1] "\n") || index(z,"\n" q[1] " "))) out("common") } }
+  for(i=1;i<=b;i++) if(i!=m && Bq[i]!=1 && Bc[i]<Bc[m]+!Bc[m]){ z="\n" Ba[i]; for(j=1;j<k;j++){ split(w[j],q," "); if(q[1] ~ /^\// && (index(z,"\n" q[1] "\n") || index(z,"\n" q[1] " "))) out("common") } }
   list(Bk[m]); list(Bs[m]); for(v in UP) out("up " v UP[v]) }')
 # Часть файлов закрыта, и нужного блока среди открытых нет: чужой блок за него не выдаем.
-case "$HOW $N" in "part block default"*) N=; echo "src|журнал ошибок nginx|denied";; esac
+case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок nginx|denied";; esac
 [ "$HOW" != part ] || echo "src|настройки nginx|denied"
 printf '%s\n' "$N"
 get() { printf '%s\n' "$N" | awk -v K="$1" '$1==K && $2 ~ /^\//{print $2}'; }
 A=$(get access_log); E=$(get error_log); ROOT=$(get root | head -1)
 case "$N" in *"access_log off"*) echo "src|журнал запросов|off";; *"access_log syslog"*) echo "src|журнал запросов|syslog";; esac
-case "$N" in *"error_log syslog"*) echo "src|журнал ошибок nginx|syslog";; *"error_log stderr"*) echo "src|журнал ошибок nginx|special";; *"error_log "*" crit"*|*"error_log "*" alert"*|*"error_log "*" emerg"*) echo "src|журнал ошибок nginx|level";; esac
+case "$N" in *"error_log syslog"*) echo "src|журнал ошибок nginx|syslog";; *"error_log stderr"*|*"error_log memory:"*) echo "src|журнал ошибок nginx|special";; *"error_log "*" crit"*|*"error_log "*" alert"*|*"error_log "*" emerg"*) echo "src|журнал ошибок nginx|level";; esac
 printf '%s\n' "$N" | awk '$1=="ssl_certificate" && $2 ~ /^\//{print $2}' | while read -r c; do
   T=$($TO $S openssl x509 -enddate -noout -in "$c" 2>/dev/null | cut -d= -f2); [ -z "$T" ] || echo "cert $c $(date -d "$T" +%s 2>/dev/null)"
 done
@@ -228,8 +281,8 @@ for d in $DIRS; do echo "logs|$($TO df -kP "$d" 2>/dev/null | awk 'NR==2{print $
 echo @@log
 ME=$SELF
 for f in $A; do
-  late "$f" && break
-  st=$(state "$f"); [ "$st" = ok ] || { echo "src|$f|$st"; continue; }
+  late "журнал запросов" && break
+  st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал запросов $f|$st"; continue; }
   R=$({ [ "$(size "$f")" -ge 67108864 ] || { [ -e "$f.1" ] && rd "$f.1" 33554432; }; rd "$f" 67108864; } | outages "$f")
   ME="$ME $(printf '%s\n' "$R" | sed -n 's/^me|//p' | tr '\n' ' ')"
   printf '%s\n' "$R" | grep -v '^me|'
@@ -239,18 +292,19 @@ echo @@errors
 # В error.log пояса нет, а nginx живет с тем, с каким запустился: берем из журнала запросов.
 NOFF=$(for f in $A; do rd "$f" 4096 | tail -n 1; done | sed -n 's/^[^[]*\[[^ ]* \([+-][0-9]\{4\}\)\].*/\1/p' | head -1)
 HU=$(printf '%s\n' "$N" | awk '$1=="name"{printf "%s ",$2} $1=="block" && $2=="default"{printf "_ "}')
-ER=$(for f in $E; do st=$(state "$f"); echo "src|$f|$st"; [ "$st" = ok ] || continue
-rd "$f" 8388608 | faults | sort -t'|' -k5,5nr -k3,3nr | head -20
+AU=$(printf '%s\n' "$N" | awk '$1=="also"{printf "%s ",$2}')
+ER=$(for f in $E; do st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал ошибок nginx $f|$st"; continue; }
+R=$(rd "$f" 8388608 | faults); printf '%s\n' "$R" | grep -v '^e|'; printf '%s\n' "$R" | grep '^e|' | sort -t'|' -k5,5nr -k3,3nr | head -20
 done)
 printf '%s\n' "$ER"
 
 echo @@up
 UX=$($TO $S ss -xlpnH 2>/dev/null)
 # Имя из upstream разворачиваем в адреса, свои адреса сервера проверяем как 127.0.0.1.
-{ printf '%s\n' "$N" | awk '$1=="up"{print} $1 ~ /_pass$/{print "to " $2}'; printf '%s\n' "$ER" | sed -n 's/^e|.* -> \([a-z]*:\/\/[^ ]*\)$/to \1/p'; } |
+{ printf '%s\n' "$N" | awk '$1=="up"{print} $1 ~ /_pass$/{to=to "to " $2 "\n"} END{printf "%s",to}'; printf '%s\n' "$ER" | sed -n 's/^e|.* -> \([a-z]*:\/\/[^ ]*\)$/er \1/p'; } |
 awk 'function out(x){ if(x !~ /^unix:/ && x !~ /:[0-9]+$/) x=x ":80"; if(!s[x]++) print "a|" x }
 $1=="up"{ for(i=3;i<=NF;i++) U[$2]=U[$2] " " $i; next }
-{ a=$2; sub(/^[a-z]*:\/\//,"",a); if(a ~ /^unix:/) sub(/:$/,"",a); else sub(/[\/$].*/,"",a); if(a ~ /^unix:[^:]*:/){ match(a,/^unix:[^:]*/); a=substr(a,1,RLENGTH) } if(a=="") next
+{ a=$2; sub(/^[a-z]*:\/\//,"",a); if(a ~ /^unix:/) sub(/:$/,"",a); else sub(/[\/$].*/,"",a); if(a ~ /^unix:[^:]*:/){ match(a,/^unix:[^:]*/); a=substr(a,1,RLENGTH) } if(a=="" || $1=="er" && !(a in U) && a !~ /^unix:|:[0-9]+$/) next
   if(a in U){ if(!s["g" a]++) print "g|" a "|" substr(U[a],2); k=split(U[a],q," "); for(i=1;i<=k;i++) out(q[i]) } else out(a) }' | head -20 | while IFS='|' read -r k u more; do
   [ "$k" = a ] || { echo "$k|$u|$more"; continue; }
   have=-; w=; st=unknown; host=${u%:*}
@@ -259,7 +313,7 @@ $1=="up"{ for(i=3;i<=NF;i++) U[$2]=U[$2] " " $i; next }
     if [ -n "$UX" ]; then st=silent; w=$(printf '%s\n' "$UX" | awk -v b="/${real##*/}" 'substr($5,length($5)-length(b)+1)==b' | while read -r l; do
       p=$(echo "$l" | awk '{print $5}'); [ "$(readlink -f "$p" 2>/dev/null || echo "$p")" = "$real" ] && echo "$l"; done | head -1); fi;;
   *) case " localhost 127.0.0.1 [::1] $IPS" in *" $host "*) if [ -n "$SOCKS" ]; then st=silent
-      w=$(printf '%s\n' "$SOCKS" | awk -v h="$host" -v p=":${u##*:}" '{a=$4; if(substr(a,length(a)-length(p)+1)!=p) next; a=substr(a,1,length(a)-length(p)); sub(/%.*/,"",a)} a=="*" || a=="0.0.0.0" || a=="[::]" || a==h || h=="localhost" && (a=="127.0.0.1" || a=="[::1]"){print; exit}'); fi;; esac;;
+      w=$(printf '%s\n' "$SOCKS" | awk -v h="$host" -v p=":${u##*:}" '{a=$4; if(substr(a,length(a)-length(p)+1)!=p) next; a=substr(a,1,length(a)-length(p)); sub(/%.*/,"",a)} a=="*" || a=="0.0.0.0" && h !~ /^\[/ || a=="[::]" || a==h || h=="localhost" && (a=="127.0.0.1" || a=="[::1]"){print; exit}'); fi;; esac;;
   esac
   [ -z "$w" ] || st=listen
   pid=$(echo "$w" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)
@@ -300,20 +354,27 @@ fi
 
 echo @@site
 if [ -n "$ROOT" ]; then
-  for f in "$ROOT/.maintenance" "$ROOT/../storage/framework/down" "$ROOT/storage/framework/down"; do T=$($TO $S stat -c %Y "$f" 2>/dev/null) && echo "maint|$T|$f"; done
+  # WordPress сам забывает о своем режиме через 10 минут, а файл остается.
+  T=; [ "$(state "$ROOT/.maintenance")" != ok ] || T=$($TO $S head -c 4096 "$ROOT/.maintenance" 2>/dev/null | sed -n 's/.*upgrading *= *\([0-9]\{9,\}\).*/\1/p' | head -1); M=$ROOT/.maintenance; [ $((NOW - ${T:-$NOW})) -lt 600 ] || M=
+  for f in "$M" "$ROOT/../storage/framework/down" "$ROOT/storage/framework/down"; do T=$($TO $S stat -c %Y "$f" 2>/dev/null) && echo "maint|$T|$f"; done
   for d in "$ROOT/../storage/logs" "$ROOT/storage/logs" "$ROOT/../var/log" "$ROOT/wp-content/debug.log" "$ROOT/bitrix"; do $S test -e "$d" 2>/dev/null && echo "applog|$d"; done
 fi
 if [ "$NET" = 1 ] && [ -n "$SELF" ]; then
-  command -v fail2ban-client >/dev/null 2>&1 && $TO $S fail2ban-client banned 2>/dev/null | tr '{' '\n' | grep -v "'sshd'" | grep -qwF "$SELF" && echo "ban|fail2ban"
-  # Правило с "!" или с нашим адресом как целью никого не закрывает, а чужой порт сайту не мешает.
-  { $TO $S nft list ruleset || $TO $S iptables -S; } 2>/dev/null | grep -wF "$SELF" | grep -iE 'drop|reject' | grep -vE '! -s|saddr !=|-d |daddr' | awk '!/dport/ || /(^|[^0-9])443([^0-9]|$)/{f=1} END{if(f) print "ban|файрвол"}'
+  # Почтовая или ssh-клетка сайту не мешает.
+  command -v fail2ban-client >/dev/null 2>&1 && $TO $S fail2ban-client banned 2>/dev/null | tr '{' '\n' | grep -iE "^'([^']*(nginx|apache|http|wordpress|wp-|php|recidive)|([^']*[-_])?web[-_'])" | grep -qwF "$SELF" && echo "ban|fail2ban"
+  case $SELF in *:*) R=$($TO $S ip6tables -S 2>/dev/null | bans);; *) R=$($TO $S iptables -S 2>/dev/null | bans);; esac
+  [ -n "$R" ] || R=$($TO $S nft list ruleset 2>/dev/null | bans); [ -z "$R" ] || echo "$R"
 fi
 
 echo @@docker
-if command -v docker >/dev/null 2>&1 && ! late docker; then
+# Остановленный docker не трогаем: любой вопрос к его сокету запустил бы и службу, и контейнеры.
+if ! command -v docker >/dev/null 2>&1; then :
+elif ! systemctl is-active -q docker 2>/dev/null && ! $S sh -c 'grep -qsx dockerd /proc/[0-9]*/comm' && ! docker --version 2>/dev/null | grep -qi podman; then echo "src|docker|off"
+elif ! late docker; then
   D=docker; I=$($TO $D ps -aq 2>/dev/null); r=$?
   [ $r = 0 ] || [ $r = 124 ] || [ -z "$S" ] || { D="$S docker"; I=$($TO $D ps -aq 2>/dev/null); r=$?; }
-  case $r in 0) [ -z "$I" ] || $TO $D inspect -f 'x|{{slice .ID 0 12}}|{{.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{.State.FinishedAt}}|{{.State.OOMKilled}}|{{.State.ExitCode}}|{{.RestartCount}}|{{range $p,$b := .HostConfig.PortBindings}}{{range $b}}{{.HostPort}} {{end}}{{end}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' $(echo "$I" | head -60) 2>/dev/null;;
+  case $r in 0) [ -z "$I" ] || $TO $D inspect -f 'x|{{slice .ID 0 12}}|{{.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{.State.FinishedAt}}|{{.State.ExitCode}}|{{range $p,$b := .HostConfig.PortBindings}}{{range $b}}{{.HostPort}} {{end}}{{end}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' $(echo "$I" | head -60) 2>/dev/null;;
   124) echo "src|docker|timeout";; *) if [ -n "$S" ] || [ "$(id -u)" = 0 ]; then echo "src|docker|down"; else echo "src|docker|denied"; fi;; esac
 fi
+echo @@spent; echo "$(($(date +%s) - NOW))"
 echo @@end

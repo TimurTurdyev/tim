@@ -64,6 +64,11 @@ func HomeOf(ctx context.Context, site string, addrs []netip.Addr) Home {
 	return Home{Choice: all}
 }
 
+// AddrsOf: адреса, на которые ведет вход alias.
+func AddrsOf(ctx context.Context, alias string) []netip.Addr {
+	return addrsOf(ctx, loginAt(resolve(alias)))
+}
+
 func addrsOf(ctx context.Context, login string) []netip.Addr {
 	_, host, _ := strings.Cut(login, "@")
 	if i := strings.LastIndexByte(host, ':'); i > 0 {

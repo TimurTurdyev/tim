@@ -28,8 +28,8 @@ import (
 	"github.com/TimurTurdyev/tim/report"
 )
 
-// simplePath: путь, который можно без оглядки повторить в запросе и в журнале.
-var simplePath = regexp.MustCompile(`^/[A-Za-z0-9._~/-]{0,200}$`)
+// simplePage: адрес страницы, который можно без оглядки повторить в запросе и искать в журнале.
+var simplePage = regexp.MustCompile(`^/[A-Za-z0-9._~/%-]{0,200}(?:\?[A-Za-z0-9._~/%=&+,:;@!*-]{0,300})?$`)
 
 // walk: один проход по шагам.
 type walk struct {
@@ -384,8 +384,12 @@ func (w *walk) answer(resp *http.Response, took time.Duration) {
 	w.r.Cookie = len(resp.Header.Values("Set-Cookie")) > 0
 	if loc, err := resp.Location(); err == nil && resp.StatusCode/100 == 3 {
 		w.r.Redirect = (&url.URL{Scheme: loc.Scheme, Host: loc.Host}).String()
-		if path := cmp.Or(loc.EscapedPath(), "/"); loc.RawQuery == "" && simplePath.MatchString(path) {
-			w.r.Next = path
+		page := cmp.Or(loc.EscapedPath(), "/")
+		if loc.RawQuery != "" {
+			page += "?" + loc.RawQuery
+		}
+		if simplePage.MatchString(page) {
+			w.r.Next = page
 		}
 	}
 	text, note := fmt.Sprintf("%d за %s", resp.StatusCode, ms(took)), ""

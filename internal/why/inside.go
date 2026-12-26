@@ -1,6 +1,7 @@
 package why
 
 import (
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,8 +19,8 @@ const (
 	fresh = 2 * time.Minute
 	// around: за сколько до первой ошибки смотреть соседей.
 	around = 15 * time.Minute
-	// requests: так в Unread назван журнал запросов, который nginx не пишет в файл.
-	requests = "журнал запросов"
+	// slack: на сколько расходятся записи об одном и том же в разных журналах.
+	slack = 10 * time.Second
 )
 
 var (
@@ -31,18 +32,24 @@ var (
 )
 
 type judge struct {
-	a     *Answer
-	w     srvinfo.Why
-	kind  string
-	r     *reach.Result
-	alias string
-	took  time.Duration // сколько прошло от начала проверки до захода на сервер
+	a    *Answer
+	w    srvinfo.Why
+	kind string
+	r    *reach.Result
+	Visit
 }
 
-// Inside дополняет взгляд снаружи тем, что рассказал сервер alias.
-func Inside(a Answer, r *reach.Result, w srvinfo.Why, alias string) Answer {
-	j := &judge{a: &a, w: w, kind: kind(r), r: r, alias: alias, took: a.Asked.Sub(r.Started)}
-	a.Server, a.Unread = alias, nil
+// Visit: заход на сервер. Login - куда ведет его вход, Took - сколько прошло от начала проверки снаружи до этого захода.
+type Visit struct {
+	Alias string
+	Login []netip.Addr
+	Took  time.Duration
+}
+
+// Inside дополняет взгляд снаружи тем, что рассказал сервер.
+func Inside(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Answer {
+	j := &judge{a: &a, w: w, kind: kind(r), r: r, Visit: to}
+	a.Server, a.Unread = to.Alias, nil
 	for _, u := range w.Unread {
 		a.Unread = append(a.Unread, u.What+": "+unreadWhy[u.Why])
 	}
@@ -54,17 +61,48 @@ func Inside(a Answer, r *reach.Result, w srvinfo.Why, alias string) Answer {
 		}
 		a.Asked = w.Now // дальше все время по часам сервера
 	}
+	j.w.Errors = slices.Clone(w.Errors)
+	for i, e := range w.Errors { // ошибка прошлого запуска или страницы, открытой в браузере, о нынешнем ответе не говорит
+		j.w.Errors[i].Mine = e.Mine && j.recent(e.Last)
+	}
 	a.Reached = j.reached()
 	j.outage()
 	if !j.cause() {
 		j.guess()
 	}
 	j.facts()
-	if words, ok := told[a.Key]; ok {
+	if a.Sure == Seen && j.kind != badCert && !j.tied() {
+		a.Sure, a.Who = Near, Nobody
+		j.fact("Нашего запроса в журналах сервера не видно, и адрес сайта с ним не сверен: дело может быть и не здесь")
+	}
+	key := a.Key
+	if a.Sure == Near {
+		if key != "near" && key != "clock" {
+			a.Text = "Возможная причина: " + lower(a.Text)
+		}
+		key = "near"
+	}
+	if words, ok := told[key]; ok && a.Who != Me && (a.Sure != Near || j.answered()) {
 		a.Letter = letter(a, j.kind, func() (string, string) { return words[0], words[1] })
+	}
+	served := j.served()
+	if served {
+		j.fact("Пока tim проверял, другие посетители эту страницу получали")
+	}
+	if (served || a.Open) && a.Who != Me { // клиент увидит, что сайт открыт, и письмо окажется неправдой
+		a.Letter, a.Who = "", Part
 	}
 	return a
 }
+
+// tied: улика относится к этому сайту - сервер видел наш запрос, или адрес сайта принадлежит ему.
+func (j *judge) tied() bool {
+	addr, known := j.away()
+	return j.reached() || known && addr == ""
+}
+
+// recent: это могло случиться от нынешней проверки.
+func (j *judge) recent(at time.Time) bool { return j.w.Now.Sub(at) <= j.Took+slack }
 
 func (j *judge) say(key, text string) bool {
 	j.a.Key, j.a.Text, j.a.Sure = key, text, Seen
@@ -83,7 +121,7 @@ func (j *judge) todo(text, command string) { j.a.Todo = append(j.a.Todo, Step{te
 
 // remote: команда для этого сервера, готовая к вставке. Имя юнита или контейнера пришло с сервера, поэтому проверено.
 func (j *judge) remote(text, before, name string) {
-	alias := j.alias
+	alias := j.Alias
 	if !srvinfo.UnitName(alias) {
 		alias = shellq.Quote(alias)
 	}
@@ -111,32 +149,75 @@ func (j *judge) lastGood() time.Time {
 	if l == nil || j.w.Shared {
 		return time.Time{}
 	}
-	if t := l.Good[srvinfo.Main]; !t.IsZero() {
+	if t := l.Good[srvinfo.Main]; t.After(l.Good[srvinfo.Any]) {
 		return t
 	}
 	return l.Good[srvinfo.Any]
 }
 
+// began: первая ошибка нынешнего сбоя; пусто - неизвестна.
+func (j *judge) began() (first time.Time) {
+	if j.a.Outage != nil {
+		return j.a.Outage.From
+	}
+	mine := j.mine()
+	for _, e := range j.w.Errors {
+		same := slices.ContainsFunc(mine, func(m srvinfo.WhyError) bool { return m.Text == e.Text && m.Addr == e.Addr })
+		if same && (first.IsZero() || e.First.Before(first)) {
+			first = e.First
+		}
+	}
+	return first
+}
+
+// then: событие похоже на начало сбоя - оно между последним хорошим ответом и первой ошибкой. Остальное могли
+// остановить давно и нарочно.
+func (j *judge) then(at time.Time) bool {
+	good, first := j.lastGood(), j.began()
+	if good.IsZero() {
+		good = j.w.Now.Add(-day)
+	}
+	return !at.IsZero() && !at.Before(good.Add(-slack)) && (first.IsZero() || !at.After(first.Add(slack)))
+}
+
+// served: пока tim проверял, другие получали эту же страницу, и ошибки у них редкость.
+func (j *judge) served() bool {
+	l, o := j.log(), j.a.Outage
+	return l != nil && !j.w.Shared && (o == nil || o.Good > 3*o.Bad) && j.a.Who != Me && j.answered() && l.Good[srvinfo.Main].After(j.w.Now.Add(-j.Took))
+}
+
+// answered: сайт принял запрос. Остальное в журналах веб-сервера не видно.
+func (j *judge) answered() bool {
+	return j.r.Stop != reach.TLS && (j.kind == code || j.kind == hang || j.kind == cut)
+}
+
 // outage: с какого времени и у кого. По общему журналу этого не узнать, а без ответа сайта запросов в журнале и не будет.
 func (j *judge) outage() {
 	l := j.log()
-	if l == nil || j.w.Shared || j.kind != code && j.kind != hang && j.kind != cut {
+	if l == nil || j.w.Shared || !j.answered() || (j.w.Block == "default" || j.w.Block == "plain" || j.holder() != "") && !j.reached() {
 		return
 	}
-	for _, of := range []string{srvinfo.Main, srvinfo.Any} {
-		i := -1
-		for n, o := range l.Outages {
-			if o.Of == of {
-				i = n
+	last := func(of string) (o srvinfo.WhyOutage) {
+		for _, x := range l.Outages {
+			if x.Of == of {
+				o = x
 			}
 		}
-		if i < 0 {
+		return o
+	}
+	all, good := last(srvinfo.Any), l.Good[srvinfo.Any]
+	for _, of := range []string{srvinfo.Main, srvinfo.Any} {
+		o, who := last(of), l.Who[of]
+		old := j.w.Now.Sub(o.Last) > fresh
+		switch {
+		case o.From.IsZero():
 			continue
-		}
-		o, who := l.Outages[i], l.Who[of]
 		// После давней ошибки были хорошие ответы - тот сбой кончился. А на других страницах бывает своя беда: она
 		// говорит о сайте, только если хороших ответов там нет совсем.
-		if o.After > 0 && j.w.Now.Sub(o.Last) > fresh || of == srvinfo.Any && who.Good > 0 {
+		case o.After > 0 && old, of == srvinfo.Any && who.Good > 0:
+			continue
+		// Главную открывают редко: что ее давняя ошибка прошла, видно по другим страницам.
+		case of == srvinfo.Main && good.After(o.From) && (old && good.After(o.Last) || all.From.After(o.From) && all.After == 0 && l.Who[srvinfo.Any].Good == 0):
 			continue
 		}
 		j.a.Outage = &Outage{From: o.From, Before: o.Before, Bad: o.Bad, Good: o.Inside + o.After, Codes: o.Codes}
@@ -158,35 +239,44 @@ func (j *judge) outage() {
 
 // cause: причина, у которой есть улика.
 func (j *judge) cause() bool {
-	answered, silent := j.r.Status > 0, j.w.Port == "silent" && !j.published("443")
-	if by := j.holder(); by != "" {
+	by, silent := j.holder(), j.w.Port == "silent" && !j.published("443")
+	if by != "" {
 		j.fact("443 держит " + by + ", его журналы tim не читает")
 	}
 	switch {
 	case j.kind == badCert:
 		return j.renewed()
-	case !answered && silent:
-		return j.webDown()
 	case j.r.Stop == reach.TCP || j.r.Stop == reach.TLS:
-		return j.unreached()
-	case j.w.Conf == "files" && (len(j.w.Names) == 0 || j.w.Block == "default" && j.absent()):
-		return j.unsure("no-site", "На сервере "+j.alias+" в nginx нет такого сайта")
-	case j.kind == code && j.absent():
+		return j.closed(silent)
+	case by == "" && j.w.Conf == "files" && (len(j.w.Names) == 0 || j.w.Block == "default" && j.absent()):
+		return j.unsure("no-site", "На сервере "+j.Alias+" в nginx нет такого сайта")
+	case j.asleep(by):
+		return true
+	case by == "" && j.kind == code && j.absent():
 		j.a.Outage = nil
 		j.fact("Так бывает, когда сайт отдает другой сервер, CDN или кэш")
-		return j.unsure("moved", "В журнале "+j.alias+" нашего запроса нет: похоже, ответил не он")
+		return j.unsure("moved", "В журнале "+j.Alias+" нашего запроса нет: похоже, ответил не он")
 	}
 	if silent {
 		j.fact("Порт 443 здесь никто не слушает: https принимает кто-то перед этим сервером")
 	}
-	if j.w.Block == "default" {
+	switch j.w.Block {
+	case "default":
 		j.fact("Своего блока для этого имени в nginx нет, отвечает блок по умолчанию")
+	case "plain":
+		j.fact("В nginx этот сайт есть только без https: https за него принимает кто-то другой")
+	}
+	if by != "" && !j.hit() { // чужая для сайта ошибка nginx: его блок мог остаться от прежних времен
+		return false
+	}
+	if j.signed() {
+		return true
 	}
 	if j.r.Status == 503 && len(j.w.Closed) > 0 {
 		j.a.Proof = &Proof{Line: "есть файл " + j.w.Closed[0].Text, Source: "папка сайта", At: j.w.Closed[0].At}
 		return j.say("maintenance", "Сайт переведен в режим обслуживания")
 	}
-	return j.signed() || j.space() || j.quiet()
+	return j.space() || j.quiet()
 }
 
 func (j *judge) published(port string) bool {
@@ -204,22 +294,32 @@ func (j *judge) holder() string {
 	return ""
 }
 
-// reached: наш запрос виден в журналах этого сервера.
-func (j *judge) reached() bool {
-	return len(j.mine()) > 0 || slices.ContainsFunc(j.w.Logs, func(l srvinfo.WhyLog) bool {
-		return l.Readable() && l.Own > 0 && j.w.Now.Sub(l.OwnLast) < fresh+time.Minute
+// reached: наш запрос дошел до этого сервера и кончился так же, как видно снаружи. Другой наш запрос, к соседнему сайту
+// или страницей раньше, этого не доказывает.
+func (j *judge) reached() bool { return len(j.mine()) > 0 && j.holder() == "" || j.hit() }
+
+// hit: наш запрос с тем же исходом есть в журнале запросов.
+func (j *judge) hit() bool {
+	return slices.ContainsFunc(j.w.Logs, func(l srvinfo.WhyLog) bool {
+		return l.Readable() && j.recent(l.OwnHit) && (j.w.Block != "default" || !j.w.Shared)
+	})
+}
+
+// fine: этот сервер на наш запрос ответил хорошо, хотя снаружи видна ошибка.
+func (j *judge) fine() bool {
+	return !j.w.Shared && !j.reached() && slices.ContainsFunc(j.w.Logs, func(l srvinfo.WhyLog) bool {
+		return l.Readable() && j.recent(l.OwnLast) && l.OwnCode >= 200 && l.OwnCode < 400
 	})
 }
 
 // absent: журнал запросов такой, что наш запрос был бы в нем виден, но его там нет.
 func (j *judge) absent() bool {
-	if j.reached() || j.w.Conf != "files" || j.w.SoftLog || len(j.w.Logs) == 0 || j.logsFull() != "" {
+	if j.reached() || j.w.Conf != "files" || j.w.Block == "plain" || j.w.SoftLog || len(j.w.Logs) == 0 || j.logsFull() != "" {
 		return false
 	}
-	return !slices.ContainsFunc(j.w.Logs, func(l srvinfo.WhyLog) bool { return !l.Readable() }) &&
-		!slices.ContainsFunc(j.w.Unread, func(u srvinfo.WhyUnread) bool {
-			return strings.Contains(u.What, "access") || strings.HasPrefix(u.What, requests)
-		})
+	return !slices.ContainsFunc(j.w.Logs, func(l srvinfo.WhyLog) bool {
+		return !l.Readable() || l.Nameless || l.Own > 0 && j.w.Now.Sub(l.OwnLast) < fresh+time.Minute
+	}) && !slices.ContainsFunc(j.w.Unread, func(u srvinfo.WhyUnread) bool { return strings.HasPrefix(u.What, srvinfo.WhyRequests) })
 }
 
 // mountOf: раздел, на котором лежит path.
@@ -235,17 +335,20 @@ func (j *judge) mountOf(path string) srvinfo.WhyDisk {
 
 // space: место кончилось, и своей ошибки nginx уже не записал. Полный раздел одних только журналов сайту не мешает.
 func (j *judge) space() bool {
+	if j.kind == code && j.r.Status < 500 || j.deaf() {
+		return false
+	}
 	i := slices.IndexFunc(j.w.Errors, func(e srvinfo.WhyError) bool {
-		return signs[0].re.MatchString(e.Text) && !strings.Contains(e.Text, "while logging request") && j.w.Now.Sub(e.Last) < fresh
+		return signs[0].re.MatchString(whole(e)) && !strings.Contains(e.Text, "while logging request") && j.w.Now.Sub(e.Last) < fresh
 	})
 	logs, root := j.logsFull(), j.mountOf(j.w.Root)
-	switch {
-	case i >= 0:
+	switch full := root.Mount != "" && root.Full(); {
+	case i >= 0 && full: // чужая ошибка сама по себе о нашем запросе не говорит
 		j.proof(j.w.Errors[i])
-	case logs != "" && root.Mount != "" && root.Full():
+	case logs != "" && full:
 		j.a.Proof = &Proof{Line: "на разделе " + root.Mount + " не осталось места, nginx не может дописать даже свой журнал", Source: "df", At: j.w.Now}
 	case logs != "":
-		j.todo("что занимает место", "tim server "+j.alias+" --run disk")
+		j.todo("что занимает место", "tim server "+j.Alias+" --run disk")
 		j.say("blind", "Раздел с журналами "+logs+" полон, поэтому что с сайтом, по ним не видно")
 		j.a.Sure = Unknown
 		return true
@@ -256,7 +359,7 @@ func (j *judge) space() bool {
 }
 
 func (j *judge) full(text string) bool {
-	j.todo("что занимает место", "tim server "+j.alias+" --run disk")
+	j.todo("что занимает место", "tim server "+j.Alias+" --run disk")
 	for _, d := range append([]srvinfo.WhyDisk{j.mountOf(j.w.Root)}, j.w.Disks...) {
 		if d.Mount != "" && d.Full() {
 			return j.say("space", text+": "+d.Mount)
@@ -275,19 +378,34 @@ func (j *judge) logsFull() string {
 	return ""
 }
 
+// deaf: nginx ответил, что приложения нет, и там, куда он отдает запросы, действительно никто не слушает.
+func (j *judge) deaf() bool { return j.dead() != "" && (j.r.Status == 502 || j.r.Status == 503) }
+
 // quiet: своей ошибки в журнале нет.
 func (j *judge) quiet() bool {
-	if j.blindErrors() && (j.r.Status == 502 || j.r.Status == 503) {
-		dead := slices.DeleteFunc(slices.Clone(j.w.Backends), func(b srvinfo.WhyBackend) bool { return b.State != "silent" })
-		if len(dead) > 0 && len(dead) == len(j.w.Backends) {
-			j.a.Proof = &Proof{Line: "nginx отдает запросы на " + dead[0].Addr + ", там никто не слушает", Source: "ss", At: j.w.Now}
-			return j.backend(dead[0].Addr)
-		}
+	if dead := j.dead(); j.deaf() && (j.blindErrors() || j.logsFull() != "") {
+		j.a.Proof = &Proof{Line: "nginx отдает запросы на " + dead + ", там никто не слушает", Source: "ss", At: j.w.Now}
+		return j.backend(dead)
 	}
-	if j.kind == hang && j.reached() {
+	if j.kind != hang || !j.reached() {
+		return false
+	}
+	// В журнале видно только то, что запрос дошел до nginx. До приложения он дошел, если оно здесь и слушает: там, где
+	// никто не слушает, отказ пришел бы сразу.
+	states := map[string]bool{}
+	for _, b := range j.w.Backends {
+		states[b.State] = true
+	}
+	if delete(states, "silent"); len(states) == 1 && states["listen"] {
 		return j.say("slow", "Приложение приняло запрос и не ответило за "+ui.Short(reach.Usual.HTTP))
 	}
-	return false
+	for _, b := range j.w.Backends {
+		if !j.here(b.Addr) {
+			j.fact("Приложение на другом сервере, " + b.Addr + ": отвечает ли оно, отсюда не видно")
+			break
+		}
+	}
+	return j.say("hang", "Сервер принял запрос и не ответил за "+ui.Short(reach.Usual.HTTP))
 }
 
 // guess: улики нет. Называем только то, что случилось незадолго до первой ошибки, и не говорим, что это причина.
@@ -300,10 +418,19 @@ func (j *judge) guess() {
 			j.a.Text = "Причину не нашел, но в одну секунду с первой ошибкой: " + n.Text
 		}
 	}
-	switch mine := j.mine(); {
-	case len(mine) > 0:
-		j.proof(mine[0])
+	mine := j.mine()
+	own := slices.IndexFunc(mine, func(e srvinfo.WhyError) bool { return !e.App && signOf(e) < 0 })
+	app := slices.IndexFunc(mine, func(e srvinfo.WhyError) bool { return e.App })
+	switch {
+	case own >= 0 && j.reached():
+		j.proof(mine[own])
 		j.a.Text = "Причину не знаю, но nginx записал ошибку на наш же запрос"
+	case app >= 0: // само сообщение не показываем: в него пишут что угодно, вплоть до паролей
+		j.fact("На наш запрос приложение записало в журнал ошибок nginx: " + kindOf(mine[app]))
+		j.todo("прочитать его", "tim server "+j.Alias+" --run errors")
+	case len(mine) > 0:
+	case j.fine():
+		j.fact("Этот сервер ответил tim без ошибки: ее отдал другой сервер, или она уже прошла")
 	case j.kind != code:
 	case !j.reached():
 		j.fact("Свой запрос в журналах сервера tim не узнал")
@@ -322,6 +449,10 @@ func NoServer(a Answer, r *reach.Result, reason string, dead bool) Answer {
 		return a
 	}
 	a.Key, a.Text, a.Sure = "no-server", r.Text+". Дальше не вижу: "+reason, Unknown
+	if a.Open {
+		a.Text, a.Who = "Сайт открывается не всегда: "+lower(a.Text), Part
+		return a
+	}
 	if dead { // письма нет: так же выглядит и сервер, который закрыт только для этого компьютера
 		a.Key, a.Text, a.Sure = "dead", "Сервер не отвечает ни сайту, ни ssh: выключен, завис или закрыт сетью", Seen
 		a.Todo = append(a.Todo, Step{"посмотреть на него в панели хостинга", ""})
