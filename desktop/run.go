@@ -52,6 +52,7 @@ var readers = []reader{
 	{"mail", "Почта домена: MX, SPF, DKIM, DMARC", "example.com", hostRe, []string{"--all"}},
 	{"audit", "Аудит сайта снаружи: файлы, заголовки, куки", "example.com", hostRe, []string{"--gentle"}},
 	{"site", "Что за сайт: IP, регистрация, сертификат, CMS", "example.com", hostRe, nil},
+	{"why", "Почему сайт не открывается", "example.com", nameRe, []string{"--server"}},
 	{"cert", "TLS-сертификат", "example.com", hostRe, nil},
 	{"dns", "Записи DNS", "example.com", hostRe, nil},
 	{"http", "Сколько отвечает сайт по фазам", "https://example.com", urlRe, []string{"-L", "--location", "--all-headers"}},

@@ -30,7 +30,7 @@ export const button = (label, ic, what, args = [], cls = "") =>
   `<button class="${cls}" data-act="${what}" data-args="${esc(JSON.stringify(args.map(String)))}">${ic && icon(ic)}${esc(label)}</button>`;
 
 /** @type {Record<string, string>} */
-const lineIcons = { domain: "globe", mail: "mail", cert: "lock", audit: "shield", server: "server", port: "plug", disk: "disk", top: "chip", hw: "chip" };
+const lineIcons = { domain: "globe", mail: "mail", cert: "lock", why: "search", audit: "shield", server: "server", port: "plug", disk: "disk", top: "chip", hw: "chip" };
 /** Значок разбора по его команде. @param {string} line */
 export const lineIcon = (line) => line.endsWith("--attacks") ? "shield" : lineIcons[line.split(" ")[0] ?? ""] ?? "report";
 
@@ -178,7 +178,8 @@ export function troubleCard(v, t, n) {
 export function siteCard(s, hide = "", n = null) {
   const list = worst(s.checks?.filter((c) => c.level === "bad" || c.level === "warn")), why = list[0]?.name ?? "";
   /** @type {Record<string, [string, string]>} */
-  const runs = { сертификат: ["Разобрать сертификат", `cert ${s.name}`], почта: [s.mail === s.name ? "Разобрать почту" : `Разобрать почту ${s.mail}`, `mail ${s.mail}`], домен: ["Разобрать домен", `domain ${s.name} --fast`] };
+  const runs = { сертификат: ["Разобрать сертификат", `cert ${s.name}`], почта: [s.mail === s.name ? "Разобрать почту" : `Разобрать почту ${s.mail}`, `mail ${s.mail}`], домен: ["Разобрать домен", `domain ${s.name} --fast`],
+    ...list.some((c) => c.name === "сайт" && c.level === "bad") ? { сайт: ["Почему не открывается", `why ${s.name}`] } : {} };
   const main = runs[why], audit = `audit ${s.name}`;
   // Проверка, на которую не ответили: без нее нельзя сказать, что все хорошо. Срок домена многие зоны не отдают вовсе.
   const missed = (s.checks ?? []).filter((c) => c.part || (c.level === "skip" && c.name !== "домен")).map((c) => c.name);

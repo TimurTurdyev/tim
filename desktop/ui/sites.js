@@ -146,7 +146,7 @@ export function monitoring(s, n) {
   /** @type {Record<string, [string, string]>} */
   const runs = { сертификат: ["Разобрать сертификат", `cert ${s.name}`], почта: [s.mail === s.name ? "Разобрать почту" : `Разобрать почту ${s.mail}`, `mail ${s.mail}`], домен: ["Разобрать домен", `domain ${s.name} --fast`] };
   const why = closed || !s.open ? "" : list.find((c) => runs[c.name])?.name ?? "", main = runs[why];
-  const have = [...Object.values(runs).map((r) => r[1]), `domain ${s.name}`, `audit ${s.name}`, `site steps ${s.name}`];
+  const have = [...Object.values(runs).map((r) => r[1]), `why ${s.name}`, `domain ${s.name}`, `audit ${s.name}`, `site steps ${s.name}`];
   const other = [...new Set(list.map((c) => commandIn(c.fix)))].filter((c) => c && !have.includes(c));
   const missed = (s.checks ?? []).filter((c) => c.part || (c.level === "skip" && c.name !== "домен")).map((c) => c.name);
   /** @param {string} cls */
@@ -158,7 +158,7 @@ export function monitoring(s, n) {
     told(n),
     list.length > 0 && h("div", { key: "causes", class: "causes sel" }, list.map((c) => cause(c, s.open?.text ?? ""))),
     !asking && !list.length && s.at > 0 && !ill(s.open?.level) && h("div", { key: "calm", class: missed.length ? "dim" : "ok" }, missed.length ? `Замечаний нет, но проверено не все: ${missed.join(", ")}` : "Замечаний нет"),
-    h("div", { key: "main", class: "side" }, closed || busy ? walk("") : main ? run(...main) : check(""), s.follow ? null : dialog("Следить", "eye", "follow", s.name)),
+    h("div", { key: "main", class: "side" }, closed && !busy ? run("Почему", `why ${s.name}`) : null, closed || busy ? walk("") : main ? run(...main) : check(""), s.follow ? null : dialog("Следить", "eye", "follow", s.name)),
     s.follow && watching(s, s.follow),
     s.steps && ladder(s, s.steps),
     h("div", { key: "more", class: "more" }, closed || busy || main ? check("") : null, closed || busy ? null : walk(""),

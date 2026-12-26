@@ -83,6 +83,20 @@ def run(c, home):
     hold("shop.invalid", "tcp", False)
     ok("история показывает проверку", wait("text('aside .log:last-child').includes('Таймаут TLS')"), js("text('aside')"))
 
+    # Закрытый сайт: ответ на "почему" открывается своей страницей, чужие команды только копируются.
+    (home / "answers").mkdir(exist_ok=True)
+    (home / "answers/why shop.invalid.json").write_text(json.dumps({"report": {"title": "shop.invalid", "verdict": {"level": "bad", "text": "Не запущен php8.2-fpm: остановлен в 10:00:07"}, "blocks": [
+        {"facts": [{"key": "у кого", "value": "не только у тебя, у других тоже"}]}, {"facts": [{"key": "клиенту", "value": "Сайт shop.invalid не открывается."}]},
+        {"facts": [{"key": "запустить", "value": "ssh prod sudo systemctl start php8.2-fpm"}]}]}}))
+    ok("у закрытого сайта есть \"Почему\"", js("text('aside [data-run=\"why shop.invalid\"]')").strip() == "Почему", js("text('aside')"))
+    click("aside [data-run='why shop.invalid']")
+    ok("ответ на своей странице", wait("text('h1') === 'why shop.invalid' && document.body.innerText.includes('остановлен в 10:00:07')"), js("text('h1')"))
+    ok("слова для клиента копируются, команда на сервер не выполняется", js("!!$('[data-act=copy][data-args*=\"Сайт shop.invalid\"]') && !!$('[data-act=copy][data-args*=\"systemctl start\"]') && !$('[data-run*=systemctl]')") is True)
+    shot("sites-why")
+    shot("sites-why-light", light=True)
+    js("window.tim.go('sites')")
+    click("[data-row='shop.invalid']")
+
     def fill(selector, value):
         js(f"(e => {{ e.value = {json.dumps(value)}; e.dispatchEvent(new Event('input', {{bubbles: true}})); return 1 }})($({json.dumps(selector)}))")
 
