@@ -44,13 +44,16 @@ function get(n,  x,q){ if(!(n in Qs)) return ""; if(Qs[n]!=cs){ cs=Qs[n]; cn=spl
   if(Qp[n]!=""){ if(index(x,Qp[n])!=1) return ""; x=substr(x,length(Qp[n])+1) }
   if(n=="ip" && Qe[n]==":") sub(/:[^:]*$/,"",x); else if(Qe[n]!="" && (q=index(x,Qe[n]))) x=substr(x,1,q-1); return x }
 function whole(v,  i){ for(i=1;i<=ns;i++) if(S[i]==v) return i; return 0 }
+# named: место слова не посчитать, но у него есть имя: rt=$request_time. tagged верит ему, только если такое имя в куске одно.
+function named(v,  i,j,k,w,e){ for(i=1;i<=ns;i++){ k=split(S[i],w," "); for(j=1;j<=k;j++){ e=index(w[j],"$" v); if(e>1 && substr(w[j],e)=="$" v && substr(w[j],1,e-1) ~ /^[A-Za-z_]+[=:]$/){ Ni=i; Np=substr(w[j],1,e-1); return 1 } } } return 0 }
+function tagged(  j,k,w,n,r){ k=split($Ni,w," "); for(j=1;j<=k;j++) if(index(w[j],Np)==1){ n++; r=substr(w[j],length(Np)+1) } return n==1?r:"" }
 BEGIN{ PAGE=ENVIRON["PAGE"]; FMT=ENVIRON["FMT"]; SITE=ENVIRON["SITE"]; way=(FMT==""?"usual":"none")
   k=split("time_iso8601 time_local zone msec remote_addr remote_port status bytes_sent body_bytes_sent request_time request_length request_method server_protocol scheme host server_port connection connection_requests pipe request_id",a," "); for(i=1;i<=k;i++) Plain[a[i]]
   while(match(FMT,/\$[{][A-Za-z0-9_]+[}]/)){ z=substr(FMT,RSTART+RLENGTH); FMT=substr(FMT,1,RSTART-1) "$" substr(FMT,RSTART+2,RLENGTH-3) (z ~ /^[A-Za-z0-9_]/ ? "\002" : "") z }
   gsub(/\$time_local/,"$time_local $zone",FMT); ns=split(FMT,S,"\"")
   if(seek("time","time_iso8601 time_local msec") && seek("ip","remote_addr") && seek("code","status") && ((Rq=whole("$request")) || seek("url","request_uri"))) way="own"
   else if(S[1] ~ /\[\$time_local \$zone\] *$/ && S[2]=="$request" && S[3] ~ /^ \$status( |$)/) way="usual"
-  if(way=="own"){ timed=seek("rt","request_time upstream_response_time"); Rf=whole("$http_referer"); seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host") } }
+  if(way=="own"){ timed=seek("rt","request_time upstream_response_time") || named("request_time"); Rf=whole("$http_referer"); seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host") } }
 function local(x,z){ zone=z; if(x!=pk){ pk=x; t=civ(substr(x,8,4),M[substr(x,4,3)],substr(x,1,2))*86400+substr(x,13,2)*3600+substr(x,16,2)*60-tz(z) } }
 # own: строка в своем формате. Посетитель может прислать что угодно, поэтому форма строки сверяется целиком.
 function own(  x,z){ if(index($0,"\\\"")){ gsub(/\\\\/,""); gsub(/\\"/,"") } if(NF!=ns) return 0; cs=0; ip=get("ip"); c=get("code"); x=get("time")
@@ -59,7 +62,7 @@ function own(  x,z){ if(index($0,"\\\"")){ gsub(/\\\\/,""); gsub(/\\"/,"") } if(
   else if(Qv["time"]=="time_local"){ z=substr(wd[Qw["time"]+1],1,5); if(x !~ /^[0-9][0-9]\/[A-Z][a-z][a-z]\/[0-9][0-9][0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ || z !~ /^[+-][0-9][0-9][0-9][0-9]$/) return 0; local(substr(x,1,17),z); s=t+substr(x,19,2) }
   else { if(x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9][+-][0-9][0-9]:[0-9][0-9]$/) return 0; zone=substr(x,20,3) substr(x,24,2)
     if(substr(x,1,16) zone!=pk){ pk=substr(x,1,16) zone; t=civ(substr(x,1,4),substr(x,6,2),substr(x,9,2))*86400+substr(x,12,2)*3600+substr(x,15,2)*60-tz(zone) } s=t+substr(x,18,2) }
-  rt=timed?get("rt"):""; rt=rt ~ /^[0-9]+[.][0-9]+$/?rt+0:""; if(Rq){ split($Rq,rq," "); url=rq[2]; h2=$Rq ~ / HTTP\/2/ } else { url=get("url"); h2=get("proto") ~ /^HTTP\/2/ }
+  rt=timed?(Ni?tagged():get("rt")):""; rt=rt ~ /^[0-9]+[.][0-9]+$/?rt+0:""; if(Rq){ split($Rq,rq," "); url=rq[2]; h2=$Rq ~ / HTTP\/2/ } else { url=get("url"); h2=get("proto") ~ /^HTTP\/2/ }
   ua=Ua?$Ua:""; if(!Ua) short++; if(!byhost) return 1
   host=tolower(get("host")); if(host=="") return 0; sub(/:[0-9]+$/,"",host); sub(/[.]$/,"",host); return 1 }
 # usual: combined, в том числе с именем сайта впереди.
@@ -148,7 +151,7 @@ $0=="\001late"{ late=1; next }
   if(alien) next
   if(s>NOW-900 && U[ip]<4){ k=ip SUBSEP (length(ua)>60?substr(ua,length(ua)-60):ua); if(!(k in UA) && kept<30000){keep(UA,k); U[ip]++} }
   if(LOST || SLOW && rt=="") next
-  p=tolower(url)
+  p=tolower(url); if(sub(/^https?:\/\/[^\/?]*/,"",p) && p !~ /^\//) p="/" p # так просят прокси и боты
   if(p ~ /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|txt|xml|mp4|webm|pdf|zip)(\?|$)/) next
   sub(/\?.*/,"",p); if((SLOW || PAST) && rt!="" && c ~ /^2/) pace()
   if(PAST){ past(); next }

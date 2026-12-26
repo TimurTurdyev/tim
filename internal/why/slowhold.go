@@ -182,21 +182,22 @@ func (j *judge) name(h *holding, top, chatty string, busy float64) {
 // line: наш запрос больше всего стоял в очереди. Говорим и о том, кто ее держит.
 func (j *judge) line(h *holding) {
 	x := j.w.Watch
-	busy, all := 0, 0
+	busy, all, held := 0, 0, 0
 	for _, q := range x.Queue {
-		busy, all = max(busy, q.Busy), max(all, q.All)
+		busy, all, held = max(busy, q.Busy), max(all, q.All), max(held, q.Held)
 	}
-	if all > 0 && busy*2 < all {
+	switch {
+	case all > 0 && held*2 > all:
 		h.key = "slow-held"
 		h.text = fmt.Sprintf("Запрос ждет очереди, хотя процессы приложения простаивают: их держат открытые соединения с %s (keepalive)", j.web())
 		h.words = [2]string{"Программы, которые собирают страницы, свободны, но сервер не передает им запросы", "поправить настройку соединений"}
 		return
-	}
-	h.key, h.text = "slow-queue", "Запрос ждет очереди: все процессы приложения заняты"
-	h.words = [2]string{"Программы, которые собирают страницы, заняты, и запросы ждут очереди", "выяснить, что их занимает"}
-	if all > 0 {
+	case all > 0 && busy >= all:
 		h.text = "Запрос ждет очереди: заняты все " + ui.Count(all, "процесс", "процесса", "процессов") + " приложения"
+	default:
+		h.text = "Запрос ждет очереди: приложение не успевает брать новые"
 	}
+	h.key, h.words = "slow-queue", [2]string{"Программы, которые собирают страницы, не успевают, и запросы ждут очереди", "выяснить, что их занимает"}
 	sum, top := 0, ""
 	for _, k := range slices.Sorted(maps.Keys(x.Busy)) {
 		if sum += x.Busy[k]; top == "" || x.Busy[k] > x.Busy[top] {
@@ -216,7 +217,7 @@ func (j *judge) line(h *holding) {
 			what = "ждут чужой сервис"
 		}
 		if what != "" {
-			h.text += ", и чаще всего они " + what
+			h.text += ". Чаще всего процессы " + what
 			j.fact(fmt.Sprintf("Чем заняты процессы: в %d проверках из %d они %s", x.Busy[top], sum, what))
 		}
 	}

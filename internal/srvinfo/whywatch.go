@@ -60,8 +60,9 @@ type WhyTick struct {
 	Faults, Switches int           // страниц с диска и добровольных переключений, тоже всего
 }
 
-// WhyQueue: очередь к процессам приложения. Busy - сколько из них заняты, All - сколько всего.
-type WhyQueue struct{ Waiting, Busy, All int }
+// WhyQueue: очередь к процессам приложения. Busy - сколько из них заняты, Held - сколько стоит без дела на открытом
+// соединении с веб-сервером, All - сколько всего; ноль - неизвестно.
+type WhyQueue struct{ Waiting, Busy, All, Held int }
 
 // WhyPool: настройка пула PHP. SlowFrom пусто - журнал медленных запросов выключен.
 type WhyPool struct {
@@ -107,7 +108,7 @@ func (w *Why) watch(lines []string) {
 			}
 			x.Ticks = append(x.Ticks, t)
 		case "q":
-			x.Queue = append(x.Queue, WhyQueue{number(f[3]), number(f[5]), number(f[6])})
+			x.Queue = append(x.Queue, WhyQueue{number(f[3]), number(f[5]), number(f[6]), number(f[7])})
 		case "b":
 			if x.Busy == nil {
 				x.Busy = map[string]int{}

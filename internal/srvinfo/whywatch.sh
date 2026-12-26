@@ -30,12 +30,16 @@ function hear(a,q,b,u,  k,x,i){ Lq[a]=q; Lb[a]=b; k=split(u,x,/"php-fpm/); if(k>
 function call(p){ if(!(p in Sc)) Sc[p]=slurp(PROC "/" p "/syscall"); split(Sc[p],Y," "); return Y[1]=="running" ? "running" : (Y[1] in Nr) ? Nr[Y[1]] : Y[1] }
 # put: конец соединения со стороны веб-сервера. Он не меняется, пока запрос ждет в очереди и пока его обрабатывают.
 function put(k,web,kind,at,  p,n){ p=P; n=NM; K[k]=web; if(!(k in Was)) Fs[k]=t; Kk[k]=kind; Kp[k]=p; Kn[k]=n; Ka[k]=at; if(kind=="work") Bz[at]++ }
-function ends(  i,j,web,c,a){ split("",Was); for(a in K) Was[a]; split("",K); split("",Ks); split("",Bz)
+function left(a){ Left[P]=a; Bz[a]++ }
+function ends(  i,j,web,c,a){ split("",Was); for(a in K) Was[a]; split("",K); split("",Ks); split("",Bz); split("",Hd); split("",Left)
+  # Веб-сервер не дождался и ушел, а процесс все еще работает над брошенным запросом.
+  for(i in Us) if(Pe[i]==0 && (Pa[i] in Lq) && worker(Us[i])) left(Pa[i])
+  for(i=1;i<=nt;i++) if(Ts[i]=="CLOSE-WAIT" && ((Tl[i] in Lq) || ("*:" port(Tl[i])) in Lq) && worker(Tu[i])) left(Tl[i])
   for(i in Us) if(Pa[i]=="*" && who(Us[i],WEB)){ web=P; j=Pe[i]; P=0; NM=""
     if(j==0){ if(Sq[i]>0) put("u" i,web,"queue",""); continue }
     if(!(j in Us) || Pa[j]=="*") continue
     if(!worker(Us[j])){ put("u" i,web,"queue",Pa[j]); continue }
-    c=call(P); if(NM ~ /^php-fpm/ && (c=="accept" || (c=="read" || c=="recv") && hex(Y[2])==FD)) continue # ждет следующего запроса
+    c=call(P); if(NM ~ /^php-fpm/ && (c=="accept" || (c=="read" || c=="recv") && hex(Y[2])==FD)){ Hd[Pa[j]]++; continue } # ждет следующего запроса
     put("u" i,web,"work",Pa[j]) }
   for(i=1;i<=nt;i++) if((Ts[i]=="ESTAB" || Ts[i]=="SYN-SENT") && who(Tu[i],WEB) && !(port(Tl[i]) in Wp)){ web=P; P=0; NM=""; a="t" Tl[i]
     if(Ts[i]=="SYN-SENT"){ put(a,web,"dial",Tr[i]); continue }
@@ -107,9 +111,10 @@ BEGIN{ WEB="^(nginx|apache2|httpd|caddy|angie|openresty)$"; Psi["io"]; Psi["memo
     else if(Rcv[cur]>=100){ on=1; for(k in K) if(K[k]==web && Fs[k]>=t-Rcv[cur]/1000-0.1 && !((k in Ks) && Kk[k]!="dial" && (Ks[k]-Rcv[cur]>100 || Rcv[cur]-Ks[k]>100))) C[k]; if(prog ~ /^(apache2|httpd)$/){ n=0; for(k in C) n++; if(!n){ C["self"]; self=web } } }
     if(self && cur){ K["self"]=web; Kk["self"]="work"; Kp["self"]=self; Kn["self"]=prog; Ka["self"]="" }
     n=0; for(k in C) if(!(k in Gone)) n++; if(n) had=1
-    if(end=="" && on && n<=12) for(k in C) if(!(k in Gone)){ row(k,t); a=Kk[k]=="queue" ? queued(k) : Ka[k]; if(a in Lq) Pl[k]=Pl[k] "q|" T "|" a "|" Lq[a] "|" Lb[a] "|" Bz[a]+0 "|" Ln[a]+0 "\n"
+    if(end=="" && on && n<=12) for(k in C) if(!(k in Gone)){ row(k,t); a=Kk[k]=="queue" ? queued(k) : Ka[k]; if(a in Lq) Pl[k]=Pl[k] "q|" T "|" a "|" Lq[a] "|" Lb[a] "|" Bz[a]+0 "|" Ln[a]+0 "|" Hd[a]+0 "\n"
       # Наш запрос стоит в очереди: смотрим, чем заняты те, кто его задерживает.
-      if(Kk[k]=="queue" && T%4==0){ m=0; for(j in K) if(Kk[j]=="work" && (Ka[j]==a) && m++<12){ s=slurp(PROC "/" Kp[j] "/stat"); sub(/^.*\) /,"",s); s=holds(Kp[j],substr(s,1,1)); split(s,z,"|"); B[z[1] "|" z[3]]++ } } }
+      if(Kk[k]=="queue" && T%4==0){ m=0; for(j in K) if(Kk[j]=="work" && Ka[j]==a) Left[Kp[j]]=a
+        for(j in Left) if(Left[j]==a && m++<12){ s=slurp(PROC "/" j "/stat"); sub(/^.*\) /,"",s); s=holds(j,substr(s,1,1)); split(s,z,"|"); B[z[1] "|" z[3]]++ } } }
     if(end=="" && t-T0>WAIT) end=on ? "ours" : "unseen"
     if(end=="") system("sleep " (on ? GAP : 0.1)) }
   t=now(); gauge(G1); n=0; for(k in C) if(!(k in Gone)){ n++; me=k }

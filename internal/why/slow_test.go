@@ -57,10 +57,13 @@ func TestSlowly(t *testing.T) {
 		"очередь за чужим сервисом": {4 * time.Second, 0, func(w *srvinfo.Why) {
 			w.Watch.Ticks, w.Watch.Busy = append(at(15, line), at(18, work)[15:]...), map[string]int{srvinfo.Outer: 60, "mysql": 9}
 			w.Watch.Queue, w.Watch.Pool = []srvinfo.WhyQueue{{Waiting: 3, Busy: 5, All: 5}}, srvinfo.WhyPool{Name: "www", Max: 5}
-		}, "slow-queue", Seen, "заняты все 5 процессов приложения, и чаще всего они ждут чужой сервис", "простаивают"},
+		}, "slow-queue", Seen, "заняты все 5 процессов приложения. Чаще всего процессы ждут чужой сервис", "простаивают"},
 		"очередь при свободных": {4 * time.Second, 0, func(w *srvinfo.Why) {
-			w.Watch.Ticks, w.Watch.Queue = at(18, line), []srvinfo.WhyQueue{{Waiting: 1, Busy: 1, All: 5}}
+			w.Watch.Ticks, w.Watch.Queue = at(18, line), []srvinfo.WhyQueue{{Waiting: 1, Busy: 1, Held: 4, All: 5}}
 		}, "slow-held", Seen, "keepalive", "заняты все"},
+		"очередь, а кто ее держит, не видно": {4 * time.Second, 0, func(w *srvinfo.Why) {
+			w.Watch.Ticks, w.Watch.Queue = at(18, line), []srvinfo.WhyQueue{{Waiting: 1, Busy: 1, All: 5}}
+		}, "slow-queue", Seen, "не успевает брать новые", "keepalive"},
 		"похожих несколько": {4 * time.Second, 0, func(w *srvinfo.Why) { w.Watch.End = srvinfo.WatchMany },
 			SlowPage, Unknown, "какой из них наш, не понять", "Страница ждет"},
 		"запрос потеряли на полпути": {8 * time.Second, 0, func(w *srvinfo.Why) { w.Watch.Ticks = at(18, mysql) },

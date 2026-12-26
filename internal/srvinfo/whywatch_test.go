@@ -135,39 +135,68 @@ func TestWhyWatch(t *testing.T) {
 	}
 }
 
+// Очередь: процесс, чей запрос веб-сервер бросил, занят, а процесс на открытом соединении без запроса - нет.
+func TestWhyWatchQueue(t *testing.T) {
+	listen := "u_str LISTEN 1 128 /run/php.sock 5 * 0 users:((\"php-fpm8.2\",pid=71,fd=6),(\"php-fpm8.2\",pid=72,fd=6),(\"php-fpm8.2\",pid=7,fd=8))\ntcp LISTEN 0 511 *:443 *:* users:((\"nginx\",pid=31,fd=6))\n"
+	alone := func(pid int) string {
+		return fmt.Sprintf("u_str ESTAB 8 0 /run/php.sock 9%d * 0 users:((\"php-fpm8.2\",pid=%d,fd=4))\n", pid, pid)
+	}
+	for name, c := range map[string]struct {
+		others, call string
+		want         WhyQueue
+	}{
+		"брошенные запросы":     {alone(71) + alone(72), "35 0x0", WhyQueue{Waiting: 1, Busy: 2, All: 2}},
+		"постоянные соединения": {php(31, 100, 71) + php(31, 200, 72), "0 0x4 0x0 0x0", WhyQueue{Waiting: 1, Held: 2, All: 2}},
+	} {
+		ticks := []string{listen + c.others}
+		for i := range 6 {
+			ticks = append(ticks, listen+c.others+client(31, "192.0.2.9:50001", 150+200*i)+php(31, 700, 0))
+		}
+		w := shots(t, "0", append(ticks, listen+c.others), func(int) map[int]string { return map[int]string{71: c.call, 72: c.call} })
+		if w.End != WatchOurs || len(w.Queue) == 0 || w.Queue[0] != c.want || (w.Busy[Asleep] > 0) != (c.want.Busy > 0) {
+			t.Errorf("%s: %s, очередь %+v, заняты %v; жду %+v", name, w.End, w.Queue, w.Busy, c.want)
+		}
+	}
+}
+
 // Время ответа из журнала запросов: с какого времени главная медленная и какие страницы дольше всех. Чужую личную страницу не называем.
 func TestWhyPace(t *testing.T) {
-	log := ""
-	add := func(ago, ip int, page, took string) {
-		log += fmt.Sprintf("%s 192.0.2.%d \"GET %s HTTP/2.0\" 200 rt=%s ut=0.010 \"Mozilla/5.0 %d\"\n", time.Unix(int64(whyNow-ago), 0).In(whyZone).Format("2006-01-02T15:04:05-07:00"), ip, page, took, ip)
-	}
-	for i := range 40 {
-		took := "0.120"
-		if i >= 25 {
-			took = "10.250"
+	for _, tail := range [][2]string{
+		{`rt=$request_time ut=$upstream_response_time`, "rt=%s ut=0.010"},
+		{`bot=$bot_class cache=$upstream_cache_status rt=$request_time ut=$upstream_response_time`, "bot=good bot cache=- rt=%s ut=0.010, 0.020"},
+	} {
+		log := ""
+		add := func(ago, ip int, page, took, agent string) {
+			log += fmt.Sprintf("%s 192.0.2.%d \"GET %s HTTP/2.0\" 200 \"%s\" %s\n", time.Unix(int64(whyNow-ago), 0).In(whyZone).Format("2006-01-02T15:04:05-07:00"), ip, page, agent, fmt.Sprintf(tail[1], took))
 		}
-		add(4000-i*100, 20+i%4, "/", took)
-		add(4000-i*100, 20+i%4, "/catalog?p=1", map[bool]string{true: "2.500", false: "0.090"}[i%4 == 0 || i%5 == 0])
-		add(4000-i*100, 77, "/orders/8812", "9.100")
-	}
-	add(2, 9, "/", "10.400")
-	log = strings.Replace(log, "\"Mozilla/5.0 9\"", "\"Mozilla/5.0 (Macintosh) tim\"", 1)
-	out := digest(t, `echo @@log; SLOW=2; CODE=200; FMT='$time_iso8601 $remote_addr "$request" $status rt=$request_time ut=$upstream_response_time "$http_user_agent"'; outages /a.log`, log)
-	w := ParseWhy(out + "\n@@end\n")
-	if len(w.Logs) != 1 || !w.Logs[0].Timed || w.Logs[0].OwnTook != 10400*time.Millisecond {
-		t.Fatalf("время ответа не прочитано: %s", out)
-	}
-	l := w.Logs[0]
-	if len(l.Slow) != 2 || l.Slow[0].Page != "/" || l.Slow[0].Slow != 15 || l.Slow[0].Asked != 40 || l.Slow[0].Worst != 10250*time.Millisecond || l.Slow[1].Page != "/catalog" {
-		t.Errorf("медленные страницы %+v\n%s", l.Slow, out)
-	}
-	for _, o := range l.Outages {
-		if began := whyNow - int(o.From.Unix()); o.Of == Main && (began != 1500 || o.Bad != 15) {
-			t.Errorf("медленная с %d с назад, раз %d; жду 1500 и 15", began, o.Bad)
+		for i := range 40 {
+			home, list := "0.120", "0.090"
+			if i >= 25 {
+				home = "10.250"
+			}
+			if i%4 == 0 || i%5 == 0 {
+				list = "2.500"
+			}
+			add(4000-i*100, 20+i%4, map[bool]string{true: "https://shop.example.com", false: "/"}[i%3 == 0], home, "Mozilla/5.0")
+			add(4000-i*100, 20+i%4, "/catalog?p=1", list, "Mozilla/5.0")
+			add(4000-i*100, 77, "/orders/8812", "9.100", "Mozilla/5.0")
+			add(4000-i*100, 20+i%4, "/forged", "9.100 rt=0.1", "Mozilla/5.0")
 		}
-	}
-	if len(l.Outages) == 0 {
-		t.Errorf("с какого времени, не видно: %s", out)
+		add(2, 9, "/", "10.400", "Mozilla/5.0 (Macintosh) tim")
+		out := digest(t, `echo @@log; SLOW=2; CODE=200; FMT='$time_iso8601 $remote_addr "$request" $status "$http_user_agent" `+tail[0]+`'; outages /a.log`, log)
+		w := ParseWhy(out + "\n@@end\n")
+		if len(w.Logs) != 1 || !w.Logs[0].Timed || w.Logs[0].OwnTook != 10400*time.Millisecond || len(w.Logs[0].Outages) == 0 {
+			t.Fatalf("%s: время ответа не прочитано: %s", tail[0], out)
+		}
+		l := w.Logs[0]
+		if len(l.Slow) != 2 || l.Slow[0].Page != "/" || l.Slow[0].Slow != 15 || l.Slow[0].Asked != 40 || l.Slow[0].Worst != 10250*time.Millisecond || l.Slow[1].Page != "/catalog" || strings.Contains(out, "8812") {
+			t.Errorf("%s: медленные страницы %+v\n%s", tail[0], l.Slow, out)
+		}
+		for _, o := range l.Outages {
+			if began := whyNow - int(o.From.Unix()); o.Of == Main && (began != 1500 || o.Bad != 15) {
+				t.Errorf("%s: медленная с %d с назад, раз %d; жду 1500 и 15", tail[0], began, o.Bad)
+			}
+		}
 	}
 }
 
