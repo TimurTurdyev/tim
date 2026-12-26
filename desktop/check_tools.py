@@ -465,8 +465,7 @@ def waiting(c, home, js, ok, wait, click, put, go, out):
         if act:
             click(act)
         else:
-            wait("!!$('[data-t=stop]')")
-            click("[data-t=stop]")
+            wait("$('[data-t=stop]') && ($('[data-t=stop]').click(), true)")
         time.sleep(1.8)
         ok(f"{what} отменяет ожидавшую копию", not clip.exists(), clip.read_text() if clip.exists() else "")
         clip.unlink(missing_ok=True)
