@@ -2,6 +2,9 @@
 // всё, что требует root, идёт через sudo -n, который без пароля не спрашивает, а отказывает.
 package srvinfo
 
+// dockerUp: движок docker работает. Без этой проверки docker ps через docker.socket запустил бы и службу, и контейнеры.
+const dockerUp = `{ systemctl is-active -q docker 2>/dev/null || $S sh -c 'grep -qsx dockerd /proc/[0-9]*/comm' || docker --version 2>/dev/null | grep -qi podman; }`
+
 // watchScript: то, что сравнивается с прошлым разом (ключи, пользователи, юниты, таймеры, крон),
 // признаки взлома, службы со старыми библиотеками и порты Docker. Чужое читается через sudo -n.
 const watchScript = `S=; sudo -n true 2>/dev/null && S="sudo -n"
@@ -24,7 +27,7 @@ ps -eo pid=,pcpu=,comm=,args= 2>/dev/null | grep -iE 'stratum\+(tcp|ssl)|xmrig|k
 $S grep -lE '(curl|wget)[^|#]*[|][[:space:]]*(ba|da)?sh|base64[[:space:]]+(-d|--decode)' /etc/crontab /etc/cron.d/* /var/spool/cron/crontabs/* /etc/systemd/system/*.service 2>/dev/null | sed 's/^/fetchsh /'
 $S ss -tlnpH 2>/dev/null | grep -E '[(]"(sh|bash|dash|zsh|nc|ncat|netcat|socat)",' | sed 's/^/shellport /'
 echo @@stale; if [ -n "$S" ] || [ "$(id -u)" = 0 ]; then $S sh -c 'for p in /proc/[0-9]*; do grep -qE "[.]so[.0-9]* [(]deleted[)]" "$p/maps" 2>/dev/null && cat "$p/comm"; done' 2>/dev/null | sort -u; else echo nosudo; fi
-echo @@docker; if command -v docker >/dev/null 2>&1; then D=docker; docker info >/dev/null 2>&1 || D="$S docker"; $D ps --format '{{.Names}}|{{.Ports}}' 2>/dev/null; fi
+echo @@docker; if command -v docker >/dev/null 2>&1 && ` + dockerUp + `; then D=docker; docker info >/dev/null 2>&1 || D="$S docker"; $D ps --format '{{.Names}}|{{.Ports}}' 2>/dev/null; fi
 `
 
 // Script печатает разделы с маркерами @@имя; разбор на нашей стороне.

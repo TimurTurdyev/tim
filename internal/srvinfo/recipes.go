@@ -66,6 +66,7 @@ echo; echo "таймеры:"; systemctl list-timers --no-pager 2>/dev/null | hea
 		post: explainCron},
 	{ID: "docker", Name: "контейнеры", Desc: "docker ps, stats, место под образы", Next: []string{"disk"},
 		script: `command -v docker >/dev/null 2>&1 || { echo "docker нет на сервере"; exit 0; }
+` + dockerUp + ` || { echo "docker на сервере остановлен"; exit 0; }
 D=docker; docker info >/dev/null 2>&1 || D="$S docker"
 $D ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' 2>&1
 echo; $D stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' 2>&1
