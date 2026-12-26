@@ -29,6 +29,7 @@ const (
 	ByPHP      = "php"
 	ByProxy    = "proxy"
 	ByPage     = "page" // файла нет, и error_page передает запрос приложению
+	ByKept     = "kept" // то же, но без знака =, и код остается прежним, что бы приложение ни ответило
 )
 
 // WhyLost: почему страницы может не быть - что говорит настройка веб-сервера и что лежит на диске.
@@ -36,14 +37,17 @@ type WhyLost struct {
 	Place       string // образец location, который отвечает за страницу; пусто - ни один
 	How         string // пусто - по настройке не понять
 	Code        int    // у ByReturn
-	If          int    // код от return, который стоит под условием: сработало ли оно, по настройке не видно
+	If          []int  // коды от return, которые стоят под условием: сработало ли оно, по настройке не видно
+	Page        string // своя страница ошибки по настройке
 	Alias       string // alias этого location
+	Folder      bool   // try_files смотрит и на папку
 	Strict      bool   // запрос идет приложению, только если файл File есть
 	OwnLog      bool   // у этого location свой журнал запросов или его нет
 	OwnErrors   bool   // то же с журналом ошибок
 	Root        WhyPath
 	File        WhyPath // что должно открыться по настройке, которая лежит на диске
 	Said        WhyPath // что искал сам веб-сервер, отвечая tim
+	NoPage      string  // самой страницы ошибки на диске тоже нет
 	Index       string  // главная страница в Root; пусто - нет ни одной из тех, что названы в настройке
 	Below       string  // она же, но в папке глубже
 	Other       string  // она же, но под именем, которого в настройке нет
@@ -86,11 +90,14 @@ func (w *Why) lost(lines []string) {
 	for _, line := range lines {
 		switch f := fields(line, 7); f[0] {
 		case "loc":
-			f = strings.SplitN(line, "|", 9) // в образце бывает и сам знак "|"
-			if len(f) < 9 {
+			f = strings.SplitN(line, "|", 10) // в образце бывает и сам знак "|"
+			if len(f) < 10 {
 				continue
 			}
-			l.How, l.Alias, l.If, l.Place = f[1], plain(f[4]), number(f[7]), plain(f[8])
+			l.How, l.Alias, l.Page, l.Place = f[1], plain(f[4]), strings.TrimPrefix(plain(f[8]), "="), plain(f[9])
+			for _, code := range strings.Fields(f[7]) {
+				l.If = append(l.If, number(code))
+			}
 			switch l.How {
 			case "?":
 				l.How = ""
@@ -98,13 +105,15 @@ func (w *Why) lost(lines []string) {
 				l.Code = number(f[2])
 			}
 			l.OwnLog, l.OwnErrors = strings.Contains(f[6], "a"), strings.Contains(f[6], "e")
-			l.Strict = strings.Contains(f[6], "s")
+			l.Strict, l.Folder = strings.Contains(f[6], "s"), strings.Contains(f[6], "d")
 		case "root":
 			l.Root = on(f[1:])
 		case "file":
 			l.File = on(f[1:])
 		case "err":
 			l.Said = on(f[1:])
+		case "nopage":
+			l.NoPage = path.Clean(ui.Plain(f[1]))
 		case "index":
 			if f[1] != "none" {
 				l.Index = plain(f[1])

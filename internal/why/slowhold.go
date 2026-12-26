@@ -17,11 +17,20 @@ const (
 	// manySwitches: столько раз в секунду процесс засыпает и просыпается, только если обменивается мелкими вопросами. Когда
 	// он ждет одного долгого ответа, переключений единицы.
 	manySwitches = 40
+	// naps: пауза в коде сайта - это один долгий сон. Кто засыпает чаще стольких раз в секунду, чего-то ждет и проверяет.
+	naps = 5
+	// sentLong: вопрос задан дольше назад - значит, это один долгий ответ, а не много коротких.
+	sentLong = 100 * time.Millisecond
 	// manyFaults: столько страниц памяти в секунду с диска читает только тот, кому памяти не хватает.
 	manyFaults = 300
+	// swapped: столько страниц вернулось из подкачки, что дело в ней, а не в случайной.
+	swapped = 500
 	// enoughTicks: по меньшему числу снимков о странице не судим.
 	enoughTicks = 3
 )
+
+// oneThread: программы, где страницы собирает один главный поток. Занят он - ждут все.
+var oneThread = []string{"node", "MainThread", "deno", "bun"}
 
 // services: как назвать службу, чьего ответа ждет страница. Второе - для письма клиенту.
 var services = map[string][2]string{
@@ -40,8 +49,8 @@ type holding struct {
 }
 
 // held: чем был занят наш запрос. Верим съемке, только если она длилась столько же, сколько ждал ответа tim.
-func (j *judge) held(t Tries) (holding, bool) {
-	x := j.w.Watch
+func (j *judge) held() (holding, bool) {
+	x, t := j.w.Watch, j.Tries
 	if x.End != srvinfo.WatchOurs || len(x.Ticks) < enoughTicks || !j.direct() {
 		return holding{}, false
 	}
@@ -56,7 +65,7 @@ func (j *judge) weigh(x srvinfo.WhyWatch) holding {
 	n, of, sample := map[string]int{}, len(x.Ticks), map[string]srvinfo.WhyTick{}
 	served := map[string]int{}
 	for _, t := range x.Ticks {
-		if t.With != "" || t.Program != "" {
+		if (t.With != "" || t.Program != "") && !slices.Contains([]string{srvinfo.Asleep, srvinfo.RedisLock, srvinfo.Locked, srvinfo.Child}, t.Doing) {
 			served[t.Doing]++
 		}
 	}
@@ -72,7 +81,12 @@ func (j *judge) weigh(x srvinfo.WhyWatch) holding {
 		if i > 0 {
 			p := x.Ticks[i-1]
 			if dt := (t.At - p.At).Seconds(); p.PID == t.PID && t.PID > 0 && dt > 0 {
-				if chatty != "" && float64(t.Switches-p.Switches)/dt > manySwitches && t.Doing != srvinfo.OnDisk {
+				switch often := float64(t.Switches-p.Switches) / dt; {
+				case t.Doing == srvinfo.Asleep && often > naps && t.With != "":
+					what = srvinfo.RedisLock
+				case t.Doing == srvinfo.Asleep && often > naps:
+					what = "naps"
+				case chatty != "" && often > manySwitches && (t.Doing == srvinfo.OnCPU || t.Doing == chatty && t.Sent < sentLong):
 					what = "many"
 				}
 			}
@@ -105,7 +119,7 @@ func (j *judge) weigh(x srvinfo.WhyWatch) holding {
 	busy := 0.0 // сколько процессора процесс получил
 	if dt > 0 {
 		busy = (last.CPU - first.CPU).Seconds() / dt
-		if x.System.SwappedBack > 0 && float64(last.Faults-first.Faults)/dt > manyFaults {
+		if x.System.SwappedBack > swapped && (x.System.Memory < 0 || x.System.Memory > 0.05) && float64(last.Faults-first.Faults)/dt > manyFaults {
 			h.key, h.text = "slow-memory", "Серверу не хватает памяти, и он держит часть ее на диске"
 			h.words, h.share = [2]string{"На сервере не хватает памяти", "освободить память или добавить ее"}, of
 			return h
@@ -133,11 +147,13 @@ func (j *judge) name(h *holding, top, chatty string, busy float64) {
 			where = "в контейнере (" + with + ")"
 		}
 		set("slow-app", "Ее собирает приложение "+where+", и чего ждет оно, отсюда не видно", "Программа, которая собирает страницы, отвечает долго", "выяснить, что ее задерживает")
+	case top == srvinfo.Dialing && t.PID == 0:
+		set("slow-dial", j.web()+" не может соединиться с приложением "+with, "Сервер не может соединиться с программой, которая собирает страницы", "проверить ее и связь с ней")
 	case top == srvinfo.Dialing:
 		set("slow-dial", "Страница не может соединиться с "+with, "Страница долго и безуспешно соединяется с другим сервисом", "проверить этот сервис и связь с ним")
 	case t.Threads > 1 && !php: // чем занят один поток из многих, снаружи не узнать
-		if busy > 0.7 {
-			set("slow-cpu", "Приложение "+app+" все это время считало, занимая процессор", "Программа, которая собирает страницы, долго считает", "найти, что она считает")
+		if busy > 0.7 && slices.Contains(oneThread, app) {
+			set("slow-cpu", "Приложение "+app+" все это время считало, и остальные запросы ждали", "Программа, которая собирает страницы, долго считает", "найти, что она считает")
 			return
 		}
 		set("slow-app", "Ее собирает приложение "+app+", и чего ждет оно, снаружи не видно", "Программа, которая собирает страницы, отвечает долго", "выяснить, что ее задерживает")
@@ -145,6 +161,10 @@ func (j *judge) name(h *holding, top, chatty string, busy float64) {
 		s := services[chatty]
 		if s[0] == "" {
 			s = [2]string{with, "другой сервис"}
+		}
+		if strings.HasPrefix(with, "/") || strings.Contains(with, " /") { // по сокету в файле не видно, когда задан вопрос
+			set("slow-many", "Страница очень много раз подряд спрашивает "+s[0]+" или получает очень большой ответ", "Страница запрашивает слишком много данных", "сократить то, что она запрашивает")
+			return
 		}
 		set("slow-many", "Страница спрашивает "+s[0]+" очень много раз подряд, помалу", "Страница очень много раз обращается за данными", "сократить число обращений")
 	case top == srvinfo.OnCPU && busy < 0.5 && j.w.Watch.System.CPU > 0.9:
@@ -157,17 +177,23 @@ func (j *judge) name(h *holding, top, chatty string, busy float64) {
 	case top == "dns":
 		set("slow-dns", "Страница ждет DNS: сервер спрашивает адрес чужого сайта у "+bareHost(with)+" и не дожидается", "Сервер долго ищет адрес другого сервиса", "проверить настройку DNS на сервере")
 	case top == srvinfo.Itself:
-		set("slow-self", "Сайт открывает сам себя и ждет своего же ответа", "Страница сайта обращается к самому сайту и ждет ответа", "убрать это обращение")
+		set("slow-self", "Страница сама открывает сайт на этом же сервере, свой или соседний, и ждет ответа", "Страница обращается к сайту на этом же сервере и долго ждет ответа", "проверить, к чему она обращается")
+	case top == srvinfo.Outer && t.Program == "" && (t.With == "" || strings.HasPrefix(t.With, "/")):
+		set("slow-service", strings.TrimSpace("Страница ждет ответа другой программы на этом же сервере "+t.With), "Страница долго ждет другую программу на сервере", "проверить ее")
 	case top == srvinfo.Outer && t.Program != "":
 		set("slow-service", "Страница ждет ответа "+t.Program+" на этом же сервере ("+t.With+")", "Страница долго ждет другую программу на сервере", "проверить ее")
 	case top == srvinfo.Outer:
 		set("slow-service", "Страница ждет ответа чужого сервиса "+with, "Страница долго ждет ответа от другого сервиса", "проверить этот сервис и связь с ним")
 	case top == srvinfo.Asleep:
 		set("slow-sleep", "В коде сайта стоит пауза", "Программа сайта сама делает паузу", "проверить, зачем она нужна")
-	case top == srvinfo.Session, top == srvinfo.RedisLock:
+	case top == "naps":
+		set("slow-wait", "Страница чего-то ждет и раз за разом это проверяет, а чего, не видно", "Страница долго чего-то ждет", "выяснить, чего")
+	case top == srvinfo.RedisLock:
+		set("slow-lock", "Страница ждет, пока другой запрос освободит замок в Redis", "Страница ждет, пока закончится другой запрос", "выяснить, какой")
+	case top == srvinfo.Session:
 		set("slow-session", "Страница ждет, пока другой запрос освободит сессию", "Страница ждет, пока закончится другой запрос", "проверить работу с сессиями")
 	case top == srvinfo.Locked:
-		set("slow-lock", "Страница ждет файл "+with+", его держит другой процесс", "Страница ждет, пока другая программа освободит файл", "выяснить, кто его держит")
+		set("slow-lock", "Страница ждет файл в папке "+with+", его держит другой процесс", "Страница ждет, пока другая программа освободит файл", "выяснить, кто его держит")
 	case top == srvinfo.Child:
 		set("slow-child", strings.TrimSpace("Страница запустила другую программу и ждет ее: "+t.Program), "Страница запускает другую программу и долго ее ждет", "проверить эту программу")
 	case top == srvinfo.OnDisk:
@@ -195,9 +221,9 @@ func (j *judge) line(h *holding) {
 	case all > 0 && busy >= all:
 		h.text = "Запрос ждет очереди: заняты все " + ui.Count(all, "процесс", "процесса", "процессов") + " приложения"
 	default:
-		h.text = "Запрос ждет очереди: приложение не успевает брать новые"
+		h.text = "Запрос стоит в очереди: приложение не берет его в работу"
 	}
-	h.key, h.words = "slow-queue", [2]string{"Программы, которые собирают страницы, не успевают, и запросы ждут очереди", "выяснить, что их занимает"}
+	h.key, h.words = "slow-queue", [2]string{"Программы, которые собирают страницы, не берут новые запросы, и те ждут очереди", "выяснить, что их занимает"}
 	sum, top := 0, ""
 	for _, k := range slices.Sorted(maps.Keys(x.Busy)) {
 		if sum += x.Busy[k]; top == "" || x.Busy[k] > x.Busy[top] {
@@ -234,7 +260,7 @@ func (h holding) seen() string {
 		who = t.Name + " " + strconv.Itoa(t.PID)
 	}
 	what := map[string]string{srvinfo.Queued: "ждет в очереди к процессам приложения", srvinfo.OnCPU: "считает", srvinfo.OnDisk: "ждет диск", srvinfo.Asleep: "стоит на паузе", srvinfo.Dialing: "соединяется",
-		srvinfo.Session: "ждет сессию", srvinfo.RedisLock: "ждет сессию в Redis", srvinfo.Locked: "ждет файл", srvinfo.Child: "ждет программу", srvinfo.ToClient: "отдает ответ"}[t.Doing]
+		srvinfo.Session: "ждет сессию", srvinfo.RedisLock: "ждет замок в Redis", srvinfo.Locked: "ждет файл в папке", srvinfo.Child: "ждет программу", srvinfo.ToClient: "отдает ответ"}[t.Doing]
 	if what == "" {
 		what = "ждет ответа"
 		if t.With+t.Program == "" {

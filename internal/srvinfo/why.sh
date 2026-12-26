@@ -28,6 +28,26 @@ size() { case $1 in journal:*) echo 0; return;; esac; { stat -c %s "$1" || $S st
 CIV='function civ(y,m,d){y+=0;m+=0;d+=0;if(m<3){y--;m+=12} return 365*y+int(y/4)-int(y/100)+int(y/400)+int((153*(m-3)+2)/5)+d-719469}
 function tz(o){return (substr(o,1,1)=="-"?-1:1)*(substr(o,2,2)*3600+substr(o,4,2)*60)}
 function clean(s){gsub(/[\001-\037\177|]/," ",s); return s}'
+# pcre: регулярка nginx словами awk; "?" - так не перевести. На чужом синтаксисе awk падает, поэтому разбираем каждый знак.
+# atom - где начался последний кусок, к нему относится {8,}: старые awk такого не знают, и кусок повторяем сами.
+PCRE='function pcre(s,  r,i,c,d,n,m,x,q,in1,dash,pr,at,g,G){ r=""; at=0; g=0; in1=0; n=length(s)
+  for(i=1;i<=n;i++){ c=substr(s,i,1); d=substr(s,i+1,1)
+    if(in1){ if(c=="]"){ if(pr=="") return "?"; r=r (dash?"-":"") "]"; in1=0; continue }
+      if(c=="["){ if(d ~ /[:.=]/) return "?"; r=r c; pr="x"; continue }
+      if(c=="\\"){ i++; if(d=="d") r=r "0-9"; else if(d=="w") r=r "A-Za-z0-9_"; else if(d=="s") r=r " \t"; else if(d=="-") dash=1; else if(d ~ /[]\\^A-Za-z0-9]/ || d=="") return "?"; else r=r d; pr=d ~ /[dws-]/ ? "class" : "x"; continue }
+      if(c=="-"){ if(pr=="" || pr=="class" || pr=="end" || d=="]"){ dash=1; if(pr=="") pr="class"; continue } if(d ~ /[\\[]/) return "?"; r=r c d; i++; pr="end"; continue }
+      if(c=="^") return "?"; r=r c; pr="x"; continue }
+    if(c=="["){ at=length(r)+1; r=r c; if(d=="^"){ r=r d; i++ } in1=1; dash=0; pr=""; continue }
+    if(c=="("){ if(d=="?"){ x=substr(s,i+2); if(substr(x,1,1)==":") i+=2; else if(match(x,/^P?<[A-Za-z_][A-Za-z_0-9]*>/)) i+=1+RLENGTH; else return "?" } G[++g]=length(r)+1; r=r c; if(substr(s,i+1,1) ~ /[|)*+?{]/) return "?"; continue }
+    if(c==")"){ if(!g || substr(r,length(r))=="|") return "?"; at=G[g--]; r=r c; continue }
+    if(c ~ /[*+?{]/){ if(!at) return "?"; if(c!="{") r=r c; else { if(!match(substr(s,i),/^[{][0-9]+(,[0-9]*)?[}]/)) return "?"; q=substr(s,i+1,RLENGTH-2); i+=RLENGTH-1; m=q; sub(/,.*/,"",q); x=substr(r,at); r=substr(r,1,at-1); if(q+0>40) return "?"
+        for(c=1;c<=q+0;c++) r=r x; if(index(m,",")){ sub(/.*,/,"",m); if(m=="") r=r x "*"; else { if(m-q>40) return "?"; for(c=q+1;c<=m+0;c++) r=r x "?" } } if(r=="") return "?" }
+      at=0; d=substr(s,i+1,1); if(d=="?") i++; else if(d ~ /[*+{]/) return "?"; continue }
+    if(c=="|"){ if(r=="" || substr(r,length(r)) ~ /[(|]/ || d=="") return "?"; r=r c; at=0; continue }
+    at=length(r)+1
+    if(c=="\\"){ i++; if(d=="d") r=r "[0-9]"; else if(d=="w") r=r "[A-Za-z0-9_]"; else if(d=="s") r=r "[ \t]"; else if(d=="D") r=r "[^0-9]"; else if(d=="W") r=r "[^A-Za-z0-9_]"; else if(d=="S") r=r "[^ \t]"; else if(d ~ /[A-Za-z0-9]/ || d=="" || d=="\\") return "?"; else r=r (d ~ /[].+*?()|${}[]/ ? "[" d "]" : d=="^" ? "\\^" : d); continue }
+    if(c ~ /[]}]/) return "?"; r=r c; if(c ~ /[\^$]/) at=0 }
+  return in1 || g || r=="" ? "?" : r }'
 
 # outages <имя>: журнал запросов со входа - в сбои и посетителей
 # FMT: log_format этого журнала, если он свой, "?" - разбирать нельзя; пусто - обычный combined. COMMON: в него пишут и соседи.
@@ -128,11 +148,11 @@ function pace(){ if(!(p in Vn)){ if(kept>=30000) return; kept++ } Vn[p]++; if(rt
 function paces(  k,x,z){ for(k=0;k<5;k++){ z=""; for(x in Vs) if(Vs[x]>=3 && Vi[x]>=3 && (z=="" || Vt[x]>Vt[z] || Vt[x]==Vt[z] && x<z)) z=x; if(z=="") return; print "pace|" Vn[z] "|" Vs[z] "|" Vt[z] "|" Vm[z] "|" Vl[z] "|" z; delete Vs[z] } }
 function inner(a){ return a ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|f[cd])/ }
 # missed: названная страница, которой нет. Регистр важен. Ссылки на нее: со своего сайта - страница, с чужого - только имя.
-function missed(  r,h,q){ if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) return; q=url; sub(/\?.*/,"",q); if(q!=PE) return; asked++; saw("r"); if(c!=404 && c!=410) return
+function missed(  r,h,q){ if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) return; q=url; sub(/\?.*/,"",q); if(whole1 ? url!=PAGE : q!=PE) return; asked++; saw("r"); if(c!=404 && c!=410) return
   r=way=="own"?(Rf?$Rf:""):$4; if(r !~ /^https?:\/\/[A-Za-z0-9.-]+(:[0-9]+)?(\/|$)/) return; sub(/^https?:\/\//,"",r); h=tolower(r); sub(/[:\/].*/,"",h); sub(/^[^\/]*/,"",r); sub(/[?#].*/,"",r)
   if(h==SITE || h=="www." SITE || "www." h==SITE){ if(r=="") r="/"; if(r==PE) return; r="ref|" r } else { if(h !~ /[.][a-z][a-z]+$/ || h ~ /[.](local|lan|internal|corp|home|test)$/) return; r="from|" h }
   if(!((r SUBSEP ip) in Fs) && kept<30000){ Fs[r SUBSEP ip]; Fn[r]++; kept++ } }
-BEGIN{ LOST=CODE==404 || CODE==410; PE=PAGE; sub(/\?.*/,"",PE); split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",a," "); for(i in a) M[a[i]]=i; k=split(IPS,a," "); for(i=1;i<=k;i++) mine[a[i]]; mine[SELF]; PP=tolower(PAGE); sub(/\?.*/,"",PP) }
+BEGIN{ LOST=CODE==404 || CODE==410; PE=PAGE; sub(/\?.*/,"",PE); whole1=index(PAGE,"?"); split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",a," "); for(i in a) M[a[i]]=i; k=split(IPS,a," "); for(i=1;i<=k;i++) mine[a[i]]; mine[SELF]; PP=tolower(PAGE); sub(/\?.*/,"",PP) }
 $0=="\001late"{ late=1; next }
 { late=0; all++; our=($0 ~ /\(Macintosh\) tim"|tim-audit/); good=way=="own"?own():way=="usual"?usual():0; if(our) me[ip]; if(!good){bad++; next}
   if(!fst) fst=s
@@ -316,7 +336,7 @@ $I"
 done; set +f
 HOW=none; [ -z "$CONF" ] || HOW=files; case $C in *"$(printf '\001unread')"*) HOW=part;; esac
 # Выбираем блок server так же, как сам nginx: точное имя, маска, регулярное выражение, иначе блок по умолчанию.
-N=$(printf '%s\n' "$C" | awk -v H="$SITE" -v NET="$NET" -v MAIN="$CONF" -v DIR="$DIR" -v PR="$PR" -v DA="$DA" -v DE="$DE" -v CODE="$CODE" '
+N=$(printf '%s\n' "$C" | awk -v H="$SITE" -v NET="$NET" -v MAIN="$CONF" -v DIR="$DIR" -v PR="$PR" -v DA="$DA" -v DE="$DE" -v CODE="$CODE" "$PCRE"'
 function emit(e){ gsub(/[ \t]+/," ",cur); sub(/^ /,"",cur); sub(/ $/,"",cur); if(cur!="" || e=="}"){ n=++N[F]; T[F,n]=cur; E[F,n]=e } cur="" }
 function feed(l,  c,p,prev){
   while(l!=""){
@@ -335,9 +355,7 @@ function val(x,  i,a,z,k){ x=bare(x)
     x=substr(x,1,a-1) k substr(x,a+z) }
   return x }
 function under(w){ return substr(w,1,1)=="." && ("." H==w || length(H)>length(w) && substr(H,length(H)-length(w)+1)==w) }
-# Регулярное имя проверяем, только если оно из простых знаков: на чужом синтаксисе awk падает.
-function rx(s,  r){ sub(/^~\*?/,"",s); gsub(/\?P?<[A-Za-z_0-9]+>|\?:/,"",s); gsub(/\\d/,"[0-9]",s); gsub(/\\w/,"[A-Za-z0-9_]",s); gsub(/\+\?/,"+",s); gsub(/\*\?/,"*",s)
-  if(s ~ /[^A-Za-z0-9^$.\\()|?+*_\[\]-]/ || s=="") return 0; return H ~ s }
+function rx(s){ sub(/^~\*?/,"",s); s=pcre(tolower(s)); return s=="?" ? 0 : H ~ s }
 # Сначала точное имя, потом маска подлиннее, потом первое подошедшее регулярное.
 function class(w){ if(w==H || w=="." H) return 4000; if(substr(w,1,2)=="*." && w!="*." H && under(substr(w,2))) return 3000+length(w)-1; if(under(w)) return 3000+length(w)
   if(substr(w,length(w)-1)==".*" && index(H,substr(w,1,length(w)-1))==1) return 2000+length(w); if(substr(w,1,1)=="~" && rx(w)) return 1000; return 0 }
@@ -359,10 +377,10 @@ function place(w,k,  p,i,q){ p=substr(T[F1,I1],10); q="-"; if(match(p,/^(\^~|~\*
   i=node(depth-1); At[depth]=++nl; locs=locs "loc " nl " " i " " q " " bare(p) "\n" }
 function node(d){ for(;d>srv;d--) if(At[d]) return At[d]; return 0 }
 function full(x){ return x ~ /^[\/$]/ ? x : PR "/" x }
-function rule(k,w,t,  x,i,c){ x=w[1]; c=""; for(i=srv+1;i<=depth;i++) if(ctx[i] ~ /^if /) c="if "
-  if(x=="return") x=c (w[2] ~ /^[0-9]+$/ ? w[2] : 302); else if(x=="try_files") x="try" substr(t,10); else if(x ~ /^(proxy|grpc|uwsgi|scgi)_pass$/) x="pass proxy"; else if(x=="fastcgi_pass") x="pass php"
+function rule(k,w,t,  x,i,c,f){ x=w[1]; c=""; f=""; for(i=srv+1;i<=depth;i++) if(ctx[i] ~ /^if /){ c="if "; if(ctx[i] !~ /^if \( ?!-[efd] \$request_filename ?\)$/) f=" if" }
+  if(x=="return") x=c (w[2] ~ /^[0-9]+$/ ? w[2] : 302); else if(x=="try_files") x="try" substr(t,10); else if(x ~ /^(proxy|grpc|uwsgi|scgi)_pass$/) x="pass proxy"; else if(x=="fastcgi_pass") x="pass php"; else if(x ~ /_pass$|^(content|access|rewrite)_by_lua|^(js_content|perl)$/ || x=="passenger_enabled" && w[2]=="on") x="pass other"
   else if(x=="alias" || x=="root" && depth>srv) x=x " " full(val(w[2])); else if(x=="index" && depth>srv) x="index" substr(t,6); 
-  else if(x=="rewrite") x="rewrite " bare(w[2]); else if(x=="error_page" && t ~ / 404 /) x="page404 " val(w[k]); else if(x=="access_log" && depth>srv) x="log"; else if(x=="error_log" && depth>srv || x=="log_not_found" && w[2]=="off") x="elog"; else if(x!="internal") return
+  else if(x=="rewrite") x="rewrite " bare(w[2]) " " bare(w[3]) " " (w[4]==""?"-":w[4]) f; else if(x=="error_page" && t ~ (" " CODE " ")){ i=w[k]; sub(/[?].*|[$]is_args.*/,"",i); x="page404 " (t ~ / =[0-9]* / ? "=" : "") val(i) } else if(x=="access_log" && depth>srv) x="log"; else if(x=="error_log" && depth>srv || x=="log_not_found" && w[2]=="off") x="elog"; else if(x!="internal") return
   if(w[1]=="return" && !c) x="return " x; locs=locs "do " node(depth) " " x "\n" }
 function level(k,w,  x){ x=val(w[2]); return path(x=="off"?PR "/off":x) " " (k>2?w[3]:"error") }
 function walk(f,d,  i,k,w,t,e,v,m,fl,x,loc){ if(d>8) return
@@ -461,12 +479,13 @@ printf '%s\n' "$ER"
 echo @@up
 UX=$($TO $S ss -xlpnH 2>/dev/null)
 # Имя из upstream разворачиваем в адреса, свои адреса сервера проверяем как 127.0.0.1.
-{ printf '%s\n' "$N" | awk '$1=="up"{print} $1 ~ /_pass$/{to=to "to " $2 "\n"} END{printf "%s",to}'; printf '%s\n' "$ER" | sed -n 's/^e|.* -> \([a-z]*:\/\/[^ ]*\)$/er \1/p'; } |
+UL=$({ printf '%s\n' "$N" | awk '$1=="up"{print} $1 ~ /_pass$/{to=to "to " $2 "\n"} END{printf "%s",to}'; printf '%s\n' "$ER" | sed -n 's/^e|.* -> \([a-z]*:\/\/[^ ]*\)$/er \1/p'; } |
 awk 'function out(x){ if(x !~ /^unix:/ && x !~ /:[0-9]+$/) x=x ":80"; if(!s[x]++) print "a|" x }
 $1=="up"{ for(i=3;i<=NF;i++) U[$2]=U[$2] " " $i; next }
 { a=$2; sub(/^[a-z]*:\/\//,"",a); if(a ~ /^unix:/) sub(/:$/,"",a); else sub(/[\/$].*/,"",a); if(a ~ /^unix:[^:]*:/){ match(a,/^unix:[^:]*/); a=substr(a,1,RLENGTH) } if(a=="" || $1=="er" && !(a in U) && a !~ /^unix:|:[0-9]+$/) next
-  if(a in U){ if(!s["g" a]++) print "g|" a "|" substr(U[a],2); k=split(U[a],q," "); for(i=1;i<=k;i++) out(q[i]) } else out(a) }' | head -20 | while IFS='|' read -r k u more; do
-  [ "$k" = a ] || { echo "$k|$u|$more"; continue; }
+  if(a in U){ if(!s["g" a]++) print "g|" a "|" substr(U[a],2); k=split(U[a],q," "); for(i=1;i<=k;i++) out(q[i]) } else out(a) }' | head -20)
+printf '%s\n' "$UL" | while IFS='|' read -r k u more; do
+  [ "$k" = a ] || { [ -z "$k" ] || echo "$k|$u|$more"; continue; }
   have=-; w=; st=unknown; host=${u%:*}
   case $u in
   unix:/*) q=${u#unix:}; real=$(readlink -f "$q" 2>/dev/null || echo "$q"); if [ -S "$q" ]; then have=yes; else have=no; fi
@@ -550,6 +569,10 @@ if [ -z "$WATCH" ]; then :
 elif [ -z "$S" ] && [ "$(id -u)" != 0 ]; then echo "src|процессы сервера|denied"
 elif [ -z "$SOCKS" ]; then echo "src|процессы сервера|none"
 elif [ "$(left)" -lt 6 ]; then echo "src|процессы сервера|late"
-else [ "$LOOK" -lt "$(left)" ] || LOOK=$(($(left) - 1)); watched "$LOOK"; fi
+else
+  APPS=$(printf '%s\n' "$UL" | sed -n 's/^a|\(unix:\)*//p' | while read -r u; do case $u in /*) u="$u $(readlink -f "$u" 2>/dev/null)";; esac; printf '%s ' "$u"; done)
+  [ -n "$APPS" ] || [ "$HOW" != files ] || APPS=-
+  [ "$LOOK" -lt "$(left)" ] || LOOK=$(($(left) - 1)); watched "$LOOK"
+fi
 echo @@spent; echo "$(($(date +%s) - NOW))"
 echo @@end

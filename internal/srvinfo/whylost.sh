@@ -1,12 +1,9 @@
 # Почему страницы нет: какой location ответил и чего не хватает на диске. Строки loc и do пишет разбор настройки nginx.
-# trace <адрес>: "loc|чем кончилось|путь или код|root|alias|index|пометки|код под условием|образец".
-# Чем: return, internal, try, file, page, php, proxy, "?" - не понять.
-trace() { URI="$1" $NICE awk '
-# rx: подходит ли адрес под регулярку. Непростую не берем: "?".
-function rx(s,ci){ if(s ~ /\(\?[^:<P]/ || s ~ /[{}]/ || s ~ /\\[^dwsWDS.\/_-]/) return "?"
-  gsub(/\?P?<[A-Za-z_0-9]+>|\?:/,"",s); gsub(/\\d/,"[0-9]",s); gsub(/\\w/,"[A-Za-z0-9_]",s); gsub(/\\s/,"[ \t]",s); if(s ~ /\\[WDS]/) return "?"
-  gsub(/\\\//,"/",s); gsub(/\\-/,"-",s); gsub(/\\_/,"_",s); gsub(/\+\?/,"+",s); gsub(/\*\?/,"*",s); if(s ~ /\?\?/ || s ~ /[+*]\+/) return "?"
-  return (ci ? tolower(URI) : URI) ~ (ci ? tolower(s) : s) }
+# trace <адрес> [2 - это внутренний переход]: "loc|чем кончилось|путь или код|root|alias|index|пометки|коды под условием|error_page|образец".
+# Чем: return, internal, try, file, page, kept, php, proxy, "?" - не понять.
+trace() { URI="$1" $NICE awk -v START="${2:-1}" -v CODE="$CODE" "$PCRE"'
+# rx: подходит ли адрес под регулярку; "?" - не понять.
+function rx(s,ci){ s=pcre(s); return s=="?" ? s : (ci ? tolower(URI) : URI) ~ (ci ? tolower(s) : s) }
 # best: точное совпадение и регулярка решают сразу (sure). Приставка - самая длинная, потом вглубь, потом регулярки этого
 # уровня по порядку, если у самой приставки нет ^~. Знак ^~ у вложенной на внешние регулярки не действует.
 function best(up,  i,m,l,r,x){ m=0; l=-1
@@ -15,32 +12,42 @@ function best(up,  i,m,l,r,x){ m=0; l=-1
   for(i=1;i<=n;i++) if(P[i]==up && K[i] ~ /^~/){ r=rx(V[i],K[i]=="~*"); if(r=="?") return "?"; if(r){ x=best(i); sure=1; return x=="?" ? x : (x?x:i) } }
   return x }
 function up(X,m){ while(m && X[m]=="") m=P[m]; return m }
-function tell(m,how,arg,  a,r){ a=up(Al,m); r=up(Rt,m); if(how ~ /^(try|file)$/ && Ep[up(Ep,m)] ~ /[.]php$|^@/) how="page"
-  print "loc|" how "|" arg "|" Rt[r] "|" (a && a>=r ? Al[a] : "") "|" Ix[up(Ix,m)] "|" (La[up(La,m)]!=""?"a":"") (Le[up(Le,m)]!=""?"e":"") (Tr[m] ~ /[$]uri\//?"d":"") (Pa[m]!="" && Tr[m] ~ / =[0-9]+$/?"s":"") "|" cond "|" (m?(K[m] ~ /^[-@]$/?"":K[m] " ") V[m]:""); exit }
-# where: какой файл ищет nginx. У alias от адреса отрезана приставка, а в регулярке от нее зависит подстановка.
-function where(m,  a,r){ a=up(Al,m); r=up(Rt,m); if(a && a>=r) return K[a] ~ /^~/ || Al[a] ~ /\$/ ? "" : Al[a] substr(URI,length(V[a])+1); return Rt[r] ~ /\$/ ? "" : Rt[r] URI }
-function moved(m,  q,k,i,r){ k=split(Rw[m],q,"\n"); for(i=1;i<k;i++){ r=rx(q[i],0); if(r) return 1 } return 0 }
+# tell: error_page со знаком = отдает решение приложению, без него код остается прежним, что бы оно ни ответило.
+function tell(m,how,arg,  a,r,e){ a=up(Al,m); r=up(Rt,m); e=Ep[up(Ep,m)]
+  if(how ~ /^(try|file)$/ || how=="return" && arg==CODE){ if(e ~ /^=(@|.*[.]php$)/) how="page"; else if(e ~ /^(@|\/index[.]php$)/) how="kept" }
+  print "loc|" how "|" arg "|" Rt[r] "|" (a && a>=r ? Al[a] : "") "|" Ix[up(Ix,m)] "|" (La[up(La,m)]!=""?"a":"") (Le[up(Le,m)]!=""?"e":"") (Tr[m] ~ /[$]uri\//?"d":"") (Pa[m]!="" && Tr[m] ~ / =[0-9]+$/?"s":"") "|" cond "|" e "|" (m?(K[m] ~ /^[-@]$/?"":K[m] " ") V[m]:""); exit }
+# where: какой файл ищет nginx. У alias от адреса отрезана приставка, а в регулярке от нее зависит подстановка. У PHP после
+# имени файла в адресе бывает продолжение: /index.php/catalog.
+function where(m,  a,r,u){ a=up(Al,m); r=up(Rt,m); u=URI; if(Pa[m]=="php" && Tr[m] !~ /[$](document_|request_)?uri/ && match(u,/[.]php\//)) u=substr(u,1,RSTART+3)
+  if(a && a>=r) return K[a] ~ /^~/ || Al[a] ~ /\$/ ? "" : Al[a] substr(u,length(V[a])+1); return Rt[r] ~ /\$/ ? "" : Rt[r] u }
+# moved: сработал ли rewrite из списка. Идем за ним, только если новый адрес назван прямо.
+function moved(list,srv,  q,k,i,r,e,x){ k=split(list,q,"\n"); for(i=1;i<k;i++){ split("",e); split(q[i],e," "); r=rx(e[1],0); if(r=="?") return r; if(!r) continue
+    x=e[2]; sub(/[?].*/,"",x); if(e[4]!="" || x !~ /^\/[^$]*$/ || e[3] ~ /^(redirect|permanent)$/ || e[3]=="break" && !srv) return "?"; URI=x; return 1 } return 0 }
 BEGIN{ URI=ENVIRON["URI"]; gsub(/\/\/+/,"/",URI) }
 $1=="loc"{ n=$2+0; P[n]=$3+0; K[n]=$4; x=$0; sub(/^loc [0-9]+ [0-9]+ [^ ]+ /,"",x); V[n]=x; next }
 $1=="do"{ m=$2+0; x=$0; sub(/^do [0-9]+ /,"",x); w=x; sub(/ .*/,"",w); sub(/^[^ ]+ ?/,"",x)
-  if(w=="if") If[m]=x; else if(w=="return") { if(Re[m]=="") Re[m]=x } else if(w=="internal") In[m]=1; else if(w=="try") Tr[m]=x; else if(w=="pass") Pa[m]=x
+  if(w=="if") If[m]=If[m] " " x; else if(w=="return") { if(Re[m]==""){ Re[m]=x; Rb[m]=Rw[m] } } else if(w=="internal") In[m]=1; else if(w=="try") Tr[m]=x; else if(w=="pass") Pa[m]=x
   else if(w=="root") Rt[m]=x; else if(w=="alias") Al[m]=x; else if(w=="index") Ix[m]=x; else if(w=="rewrite") Rw[m]=Rw[m] x "\n"; else if(w=="page404") Ep[m]=x; else if(w=="log") La[m]=1; else if(w=="elog") Le[m]=1; }
-END{ cond=If[0]; if(Re[0]!="") tell(0,"return",Re[0]); if(moved(0)) tell(0,"?","")
-  for(r=1;r<=5;r++){ if(!jump){ sure=0; m=best(0) } jump=0; if(m=="?") tell(0,"?","")
-    if(Re[m]!="") tell(m,"return",Re[m]); if(moved(m)) tell(m,"?",""); if(In[m] && r==1) tell(m,"internal",""); if(If[m]!="") cond=If[m]
+END{ cond=If[0]; if(START==1){ x=moved(Rb[0],1); if(x=="?") tell(0,x,""); if(Re[0]!="" && !x) tell(0,"return",Re[0]); if(!x && moved(Rw[0],1)=="?") tell(0,"?","") }
+  for(r=START;r<=9;r++){ if(!jump){ sure=0; m=best(0) } jump=0; if(m=="?") tell(0,"?","")
+    for(i=m;;i=P[i]){ if(Pa[i]=="other") tell(0,"?",""); if(!i) break }
+    if(m){ cond=cond If[m]; x=moved(Rb[m],0); if(x=="?") tell(0,x,""); if(Re[m]!="" && !x) tell(m,"return",Re[m]); if(!x) x=moved(Rw[m],0); if(x=="?") tell(0,x,""); if(In[m] && r==1) tell(m,"internal",""); if(x) continue }
     if(Tr[m]!=""){ k=split(Tr[m],q," "); x=q[k]
-      if(x ~ /^=/){ if(Pa[m]!="") tell(m,Pa[m],where(m)); tell(m,"try",where(m)) }
+      if(x ~ /^=/){ if(Pa[m]!="") tell(m,Pa[m],where(m)); if(k>1 && q[k-1] ~ /^\/[^$]*$/) URI=q[k-1]; tell(m,"try",where(m)) }
       if(x ~ /^@/){ m=0; for(i=1;i<=n;i++) if(K[i]=="@" && V[i]==x) m=i; if(!m) tell(0,"?",""); jump=1; continue }
       sub(/\?.*/,"",x); gsub(/\$uri/,URI,x); if(x ~ /\$/ || x !~ /^\//) tell(m,"?",""); URI=x; continue }
     if(Pa[m]!="") tell(m,Pa[m],Pa[m]=="php"?where(m):"")
     tell(m,"file",where(m)) }
   tell(0,"?","") }'; }
 is() { $S test "$1" "$2" 2>/dev/null; }
-# gone <путь>: первая часть пути, на которой он обрывается. Папка выше закрыта для нас - это не "нет файла", а "не знаю".
+# gone <путь>: первая часть пути, на которой он обрывается. Папка выше закрыта для нас, в том числе там, куда ведет ссылка, -
+# это не "нет файла", а "не знаю".
 gone() { p=; rest=${1#/}
   while [ -n "$rest" ]; do x=${rest%%/*}; case $rest in */*) rest=${rest#*/};; *) rest=;; esac; [ -n "$x" ] || continue; p=$p/$x
     is -e "$p" && continue
-    if is -L "$p"; then echo "link|$1|$p|$($S readlink "$p" 2>/dev/null)"; elif is -x "${p%/*}/" || is -f "${p%/*}"; then echo "none|$1|$p"; else echo "denied|$1|${p%/*}"; fi; return
+    if is -L "$p"; then t=$($S readlink "$p" 2>/dev/null); case $t in /*) x=$t;; *) x=${p%/*}/$t;; esac
+      [ "${2:-0}" -gt 8 ] && g=denied || g=$(gone "$x" $((${2:-0} + 1))); case $g in none*|link*) echo "link|$1|$p|$t";; *) echo "denied|$1|${x%/*}";; esac
+    elif is -x "${p%/*}/" || is -f "${p%/*}"; then echo "none|$1|$p"; else echo "denied|$1|${p%/*}"; fi; return
   done; echo "ok|$1"; }
 main() { for x in $2; do case $x in */*|*'$'*) ;; *) is -f "$1/$x" && { echo "$x"; return; };; esac; done; }
 # look <путь>: что лежит на месте страницы.
@@ -53,13 +60,13 @@ at() { $S stat -c %Z "$1" 2>/dev/null; }
 lost() {
   Q=${PAGE%%\?*}; case $Q in *%*) Q=$(printf '%b' "$(printf '%s' "$Q" | awk '{ h="0123456789abcdef"; while(match($0,/%[0-9A-Fa-f][0-9A-Fa-f]/)){ x=tolower(substr($0,RSTART+1,2)); r=r substr($0,1,RSTART-1) sprintf("\\0%03o",(index(h,substr(x,1,1))-1)*16+index(h,substr(x,2,1))-1); $0=substr($0,RSTART+3) } print r $0 }')");; esac
   case $Q in */../*|*/..|*'|'*) return;; esac
-  PLAN=$(printf '%s\n' "$N" | grep '^loc \|^do '); INDEX=index.html; R=$ROOT; F=$ROOT$Q
+  PLAN=$(printf '%s\n' "$N" | grep '^loc \|^do '); INDEX=index.html; R=$ROOT; F=$ROOT$Q; EP=
   if [ -n "$PLAN" ]; then
     L=$(printf '%s\n' "$PLAN" | trace "$Q"); part() { printf '%s' "$L" | cut -d'|' -f"$1"; }
     INDEX=$(part 6); INDEX=${INDEX:-index.html}; F=
     # У папки nginx сам открывает ее главную страницу, и отвечает уже другой location.
-    case $(part 2)$(part 7) in file*|php*|page*|try*d*) F=$(part 3); case $F in */) x=$(main "${F%/}" "$INDEX"); [ -z "$x" ] || { L=$(printf '%s\n' "$PLAN" | trace "${Q%/}/$x"); F=$(part 3); };; esac;; try*) F=$(part 3);; esac
-    R=$(part 4); echo "$L"
+    case $(part 2)$(part 7) in file*|php*|page*|kept*|try*d*) F=$(part 3); case $F in */) x=$(main "${F%/}" "$INDEX"); [ -z "$x" ] || { L=$(printf '%s\n' "$PLAN" | trace "${Q%/}/$x" 2); F=$(part 3); };; esac;; try*) F=$(part 3);; esac
+    R=$(part 4); EP=$(part 9); echo "$L"
   fi
   case $R in /*) ;; *) R=$ROOT;; esac
   if [ -n "$R" ]; then
@@ -71,10 +78,12 @@ lost() {
       is -f "$R/index.html" && $TO $S head -c 65536 "$R/index.html" 2>/dev/null | grep -qE 'id="?(app|root|__next|__nuxt)["> ]' && echo 'app|spa'
       for d in "$R/.." "$R"; do c=$d/bootstrap/cache/routes-v7.php; is -f "$c" && [ -n "$($TO $S find "$d/routes" -maxdepth 1 -name '*.php' -newer "$c" 2>/dev/null | head -1)" ] && echo routes; done;; esac
   fi
-  # E - путь, который назвал сам nginx или PHP в ответ на наш запрос.
-  E=$(printf '%s\n' "$ER" | Q="$Q" awk -F'|' 'BEGIN{ Q=ENVIRON["Q"] } $1=="e" && $5==1{ if(match($0,/(open|stat|realpath)\(\) "[^"]*" failed \((2|20):/) || match($0,/"[^"]*" is not found \((2|20):/)){ split(substr($0,RSTART,RLENGTH),q,"\""); x=q[2] } else if(match($0,/primary script: [^ ]+ \(/)) x=substr($0,RSTART+16,RLENGTH-18); else next
-    # Страницу ошибки nginx тоже ищет на диске, и о ней бывает своя строка.
-    if(length(x)>=length(Q) && substr(x,length(x)-length(Q)+1)==Q){ e=x; exit } if(e=="") e=x } END{ if(e!="") print e }')
+  # E - путь, который назвал сам nginx или PHP в ответ на наш запрос. Страницу ошибки nginx тоже ищет на диске, и о ней бывает
+  # своя строка: это не наша страница.
+  E=$(printf '%s\n' "$ER" | Q="$Q" EP="${EP#=}" awk -F'|' 'BEGIN{ Q=ENVIRON["Q"]; EP=ENVIRON["EP"] } function tail(x,q){ return q!="" && length(x)>=length(q) && substr(x,length(x)-length(q)+1)==q }
+    $1=="e" && $5==1{ if(match($0,/(open|stat|realpath)\(\) "[^"]*" failed \((2|20):/) || match($0,/"[^"]*" is not found \((2|20):/)){ split(substr($0,RSTART,RLENGTH),q,"\""); x=q[2] } else if(match($0,/primary script: [^ ]+ \(/)) x=substr($0,RSTART+16,RLENGTH-18); else next
+    if(tail(x,Q)){ if(!sure) e=x; sure=1 } else if(tail(x,EP) || x ~ /\/(40[0-9x]|error)[.]html?$/) np=x; else if(e=="") e=x } END{ if(np!="") print "nopage|" np; if(e!="") print "e|" e }')
+  case $E in nopage*) printf '%s\n' "$E" | head -1;; esac; E=$(printf '%s\n' "$E" | sed -n 's/^e|//p')
   [ -z "$F" ] || echo "file|$(look "$F")"
   case $E in /*) echo "err|$(look "$E")"; F=$E;; esac
   g=$(gone "${F:-/}"); case $g in none*) x=${g##*|}; b=${x##*/}; D=${x%/*}

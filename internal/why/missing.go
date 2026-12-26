@@ -13,8 +13,11 @@ import (
 	"github.com/TimurTurdyev/tim/internal/ui"
 )
 
+// shutDir: PHP не пускает к файлу его же настройка.
+const shutDir = "basedir"
+
 // same: чего нет на диске или в настройке, того нет ни для кого.
-var same = []string{"noroot", "nofile", "case", "noindex", "route", "stale", "stranger", "php-old", "php-blind"}
+var same = []string{"noroot", "nofile", "case", "noindex", "route", "stale", "stranger", "php-old", "php-blind", "kept"}
 
 // missing: сайт говорит, что страницы нет.
 func (j *judge) missing() bool {
@@ -37,6 +40,7 @@ func (j *judge) refused() bool {
 		return j.noScript(body.Said)
 	}
 	own := body.Own()
+	silent := l.Said.State == "" && !j.blindErrors() // веб-сервер ни о каком файле не писал, хотя написал бы
 	app := l.How == srvinfo.ByPHP || l.How == srvinfo.ByProxy || l.How == srvinfo.ByPage
 	switch {
 	case status == 429:
@@ -50,20 +54,35 @@ func (j *judge) refused() bool {
 	case l.How == srvinfo.ByInternal && status == 404:
 		j.setting("internal")
 		return j.say("route", "Адрес закрыт в настройке "+j.web()+": он только для внутренних переходов")
-	case j.stale() && (app && !own || l.File.State == srvinfo.PathOK):
+	case l.How == srvinfo.ByKept && status == 404:
+		j.setting("error_page 404 " + l.Page)
+		return j.say("kept", "Страницу собирает приложение, но "+j.web()+" отдает ее с кодом 404, какой бы она ни была: в error_page не хватает знака =")
+	case j.stale() && (app && !own || (l.How == srvinfo.ByTry || l.How == srvinfo.ByFile) && l.File.State == srvinfo.PathOK):
 		return j.unread()
+	case l.How == srvinfo.ByFile && silent && !l.OwnErrors, l.Strict && own && l.Page == "" && l.File.Missing():
+		return false // не найдя файла, nginx написал бы об этом, а страница ошибки была бы его
 	case (l.How == srvinfo.ByTry || l.How == srvinfo.ByFile || l.Strict) && status == 404 && (l.File.Missing() || l.Root.Missing() || l.Root.State == srvinfo.PathEmpty):
 		return j.noFile()
+	case l.How == srvinfo.ByTry && status == 404 && l.File.State == srvinfo.PathDir && l.Folder:
+		return j.say("nofile", "В папке этой страницы нет главного файла: "+l.File.Path)
 	case l.How == srvinfo.ByTry && status == 404 && l.File.State == srvinfo.PathDir:
 		j.setting("try_files ...")
 		return j.say("route", "Адрес ведет в папку, а в настройке "+j.web()+" try_files ищет только файл: не хватает $uri/")
-	case l.If == status && !own:
+	case slices.Contains(l.If, status) && (!own || l.Page != ""):
 		j.setting("if (...) { return " + strconv.Itoa(status) + "; }")
 		j.say("route", "Сработало условие в настройке "+j.web()+": return "+strconv.Itoa(status))
 		j.a.Sure = Near
 		return true
-	case app && (own || !j.blindErrors()), l.How == "" && own && !j.blindErrors():
-		return j.byApp(own)
+	case app && (own || !j.blindErrors()):
+		j.byApp(own)
+		if l.How == srvinfo.ByPHP && !own || slices.Contains(l.If, status) { // PHP не отдает стандартную страницу nginx
+			j.a.Sure = Near
+		}
+		return true
+	case l.How == "" && own && l.Page == "" && len(j.w.Backends) > 0 && !j.blindErrors():
+		j.byApp(own)
+		j.a.Sure = Near
+		return true
 	}
 	return false
 }
@@ -85,6 +104,9 @@ func (j *judge) onDisk(line string) {
 // byApp: запрос дошел до приложения, и отказало оно.
 func (j *judge) byApp(own bool) bool {
 	l := j.w.Lost
+	if j.stale() {
+		j.fact("Файл " + l.ConfFile + " менялся после того, как " + j.web() + " его прочитал")
+	}
 	if !own {
 		j.fact("Страница ошибки стандартная: ее подставил " + j.web() + ", либо за ним стоит еще один")
 	}
@@ -166,13 +188,17 @@ func (j *judge) noFile() bool {
 	if len(l.Near) > 0 {
 		j.fact("Рядом лежит " + strings.Join(l.Near, ", ") + ", но расширение к адресу " + j.web() + " сам не добавляет")
 	}
+	if l.NoPage != "" {
+		j.fact("Нет и страницы ошибки, которую " + j.web() + " хотел показать: " + l.NoPage)
+	}
 	j.fallback()
 	return j.say("nofile", text)
 }
 
 // noMain: нет не самой страницы, а общего входа, через который сайт отдает все свои адреса.
 func (j *judge) noMain(f srvinfo.WhyPath) bool {
-	if base := path.Base(f.Path); base != "index.php" || base == path.Base(j.page()) {
+	base := path.Base(f.Path)
+	if base != "index.php" && (base != "index.html" || path.Dir(f.Path) != j.w.Lost.Root.Path) || base == path.Base(j.page()) {
 		return false
 	}
 	j.onDisk("нет " + f.Part)
@@ -252,7 +278,8 @@ func (j *judge) noScript(said string) bool {
 	if f.State == "" && l.How == srvinfo.ByPHP {
 		f = l.File
 	}
-	if j.stale() && l.How == srvinfo.ByPHP && l.File.State == srvinfo.PathOK && (l.Said.State == "" || l.Said.Path != l.File.Path) {
+	away := j.phpAway()
+	if !away && j.stale() && l.How == srvinfo.ByPHP && l.File.State == srvinfo.PathOK && (l.Said.State == "" || l.Said.Path != l.File.Path) {
 		return j.unread()
 	}
 	name := "файл сайта"
@@ -260,8 +287,16 @@ func (j *judge) noScript(said string) bool {
 		name += " " + f.Path
 	}
 	switch {
+	case said == shutDir:
+		j.fact("Папки, с которыми PHP разрешено работать, задает open_basedir")
+		return j.say("php-blind", "PHP запрещено открывать "+name)
+	case said == reach.NoAccess && (away || f.State == ""):
+		return j.say("perm", "PHP отказался открыть "+name+": нет прав, или файлы с таким расширением ему не разрешены (security.limit_extensions)")
 	case said == reach.NoAccess:
 		return j.say("perm", "PHP не может прочитать "+name+": нет прав")
+	case away:
+		j.fact("PHP работает в контейнере или на другом сервере, и его диска отсюда не видно")
+		return j.say("php-blind", "PHP не находит файл сайта у себя на диске")
 	case j.noRoot():
 		return true
 	case f.Missing():
@@ -276,6 +311,13 @@ func (j *judge) noScript(said string) bool {
 	return j.say("php-blind", "PHP не находит "+name)
 }
 
+// phpAway: PHP не на этом сервере или в контейнере. Для порта это видно по программе, а сокет в файле - почти всегда свой.
+func (j *judge) phpAway() bool {
+	return len(j.w.Backends) > 0 && !slices.ContainsFunc(j.w.Backends, func(b srvinfo.WhyBackend) bool {
+		return strings.HasPrefix(b.Program, "php") || strings.HasPrefix(b.Addr, "unix:") && b.Program == ""
+	})
+}
+
 // again: перезапустить службу PHP, если она известна.
 func (j *judge) again() {
 	for _, b := range j.w.Backends {
@@ -288,7 +330,7 @@ func (j *judge) again() {
 
 // stranger: своего блока у сайта нет, и на главной отвечает блок другого сайта.
 func (j *judge) stranger() bool {
-	if !j.missing() || j.w.Block != "default" || j.page() != "/" || !j.reached() || len(j.w.Names) == 0 || !strings.Contains(j.w.Names[0], ".") {
+	if !j.missing() || j.r.Refusal.Own() && j.w.Lost.How != "" && j.w.Lost.How != srvinfo.ByFile || j.w.Block != "default" || j.page() != "/" || !j.reached() || len(j.w.Names) == 0 || !strings.Contains(j.w.Names[0], ".") {
 		return false
 	}
 	return j.say("stranger", "Для этого имени в "+j.web()+" нет своего блока, и отвечает блок другого сайта, "+j.w.Names[0])

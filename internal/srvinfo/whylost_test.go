@@ -39,7 +39,7 @@ func TestWhyMissed(t *testing.T) {
 func TestWhyPlace(t *testing.T) {
 	const conf = `http { index main.html; server { listen 443 ssl; server_name shop.example.com; root /srv/shop/public; index index.php;
   location / { try_files $uri $uri/ /index.php?$query_string; }
-  location ~ \.php$ { try_files $fastcgi_script_name =404; fastcgi_pass unix:/run/php.sock; }
+  location ~ \.php(/|$) { try_files $fastcgi_script_name =404; fastcgi_pass unix:/run/php.sock; }
   location ~* \.(css|js)$ { access_log off; log_not_found off; }
   location /files/ { alias /srv/files; }
   location /old/ { return 404; }
@@ -48,21 +48,46 @@ func TestWhyPlace(t *testing.T) {
   location @app { proxy_pass http://127.0.0.1:3000; }
   location /go { rewrite ^/go/(.*)$ /x/$1 last; }
   location /lazy { error_page 404 = /index.php; root /srv/lazy; }
+  location ~ ^/v2/[\w-]+$ { proxy_pass http://127.0.0.1:3000; }
+  location ~* "\.[0-9a-f]{8,}\.(css|js)$" { return 404; }
+  location /users/ { rewrite ^/users/([\w-]+)$ /index.php?id=$1 last; if ($bad) { return 403; } if ($arg_y) { return 405; } return 404; }
+  location /named/ { error_page 404 = @app; return 404; }
+  location /muted/ { error_page 404 /index.php?q=$uri; }
+  location /pretty/ { error_page 404 /404.php; }
+  location /lua/ { content_by_lua_file x.lua; }
+  location /spa/ { try_files $uri /spa/index.html =404; }
+  location /shop/ { if (!-e $request_filename) { rewrite ^/shop/(.*)$ /index.php?r=$1 last; } }
+  location /bots/ { if ($http_user_agent ~ bot) { rewrite ^ /index.php last; } }
+  location = /inner.php { internal; }
 } }`
 	plan := blockOf(t, "shop.example.com", "0; CODE=404", map[string]string{"/etc/nginx/nginx.conf": conf}, "")
 	for page, want := range map[string]string{
-		"/about":         `php|/srv/shop/public/index.php|/srv/shop/public||index.php|s||~ \.php$`,
-		"/a.css":         `file|/srv/shop/public/a.css|/srv/shop/public||index.php|ae||~* \.(css|js)$`,
-		"/files/a.pdf":   `file|/srv/filesa.pdf|/srv/shop/public|/srv/files|index.php|||/files/`,
-		"/old/page":      `return|404|/srv/shop/public||index.php|||/old/`,
-		"/docs/a":        `try|/srv/shop/public/docs/a|/srv/shop/public||index.php||404|/docs/`,
-		"/docs/in/a":     `internal||/srv/shop/public||index.php|||~ ^/docs/in/`,
-		"/api/users?a=1": `proxy||/srv/shop/public||index.php|||@app`,
-		"/go/there":      `?||/srv/shop/public||index.php|||/go`,
-		"/lazy/x":        `page|/srv/lazy/lazy/x|/srv/lazy||index.php|||/lazy`,
+		"/about":             `php|/srv/shop/public/index.php|/srv/shop/public||index.php|s|||~ \.php(/|$)`,
+		"/a.css":             `file|/srv/shop/public/a.css|/srv/shop/public||index.php|ae|||~* \.(css|js)$`,
+		"/files/a.pdf":       `file|/srv/filesa.pdf|/srv/shop/public|/srv/files|index.php||||/files/`,
+		"/old/page":          `return|404|/srv/shop/public||index.php||||/old/`,
+		"/docs/a":            `try|/srv/shop/public/docs/a|/srv/shop/public||index.php|| 404||/docs/`,
+		"/docs/in/a":         `internal||/srv/shop/public||index.php||||~ ^/docs/in/`,
+		"/api/users?a=1":     `proxy||/srv/shop/public||index.php||||@app`,
+		"/go/there":          `?||/srv/shop/public||index.php||||`,
+		"/lazy/x":            `page|/srv/lazy/lazy/x|/srv/lazy||index.php|||=/index.php|/lazy`,
+		"/v2/user-list":      `proxy||/srv/shop/public||index.php||||~ ^/v2/[\w-]+$`,
+		"/x.0a1b2c3d.js":     `file|/srv/shop/public/x.0a1b2c3d.js|/srv/shop/public||index.php|ae|||~* \.(css|js)$`,
+		"/users/ivan-7":      `php|/srv/shop/public/index.php|/srv/shop/public||index.php|s| 403 405||~ \.php(/|$)`,
+		"/users/a/b":         `return|404|/srv/shop/public||index.php|| 403 405||/users/`,
+		"/named/x":           `page|404|/srv/shop/public||index.php|||=@app|/named/`,
+		"/muted/x":           `kept|/srv/shop/public/muted/x|/srv/shop/public||index.php|||/index.php|/muted/`,
+		"/pretty/x":          `file|/srv/shop/public/pretty/x|/srv/shop/public||index.php|||/404.php|/pretty/`,
+		"/lua/x":             `?||/srv/shop/public||index.php||||`,
+		"/spa/profile":       `try|/srv/shop/public/spa/index.html|/srv/shop/public||index.php||||/spa/`,
+		"/shop/a":            `php|/srv/shop/public/index.php|/srv/shop/public||index.php|s|||~ \.php(/|$)`,
+		"/bots/a":            `?||/srv/shop/public||index.php||||`,
+		"/index.php/catalog": `php|/srv/shop/public/index.php|/srv/shop/public||index.php|s|||~ \.php(/|$)`,
+		"/inner.php":         `internal||/srv/shop/public||index.php||||= /inner.php`,
+		"/inner.php 2":       `file|/srv/shop/public/inner.php|/srv/shop/public||index.php||||= /inner.php`,
 	} {
 		page, _, _ = strings.Cut(page, "?")
-		if got := strings.TrimSpace(strings.TrimPrefix(digest(t, "trace "+page, plan+"\n"), "@@nosudo\n")); got != "loc|"+want {
+		if got := strings.TrimSpace(strings.TrimPrefix(digest(t, "CODE=404; trace "+page, plan+"\n"), "@@nosudo\n")); got != "loc|"+want {
 			t.Errorf("%s: %s\nжду loc|%s", page, got, want)
 		}
 	}

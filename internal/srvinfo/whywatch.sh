@@ -1,8 +1,8 @@
 # Чем занят сервер, пока tim открывает страницу еще раз: снимки соединений и процессов каждые доли секунды. Только чтение.
 # $1 - с каких адресов приходит tim, $2 - сколько секунд смотреть, $3 - какой ответ считать быстрым: после него ждем еще один
-# запрос. $4 - где /proc.
+# запрос, $4 - где /proc, $5 - куда веб-сервер передает запросы этого сайта, "-" - никуда.
 export LC_ALL=C PATH="$PATH:/usr/sbin:/sbin"
-exec awk -v ME="$1" -v WAIT="$2" -v LEAST="${3:-0}" -v PROC="${4:-/proc}" -v ARCH="$(uname -m)" '
+exec awk -v ME="$1" -v WAIT="$2" -v LEAST="${3:-0}" -v PROC="${4:-/proc}" -v APPS="$5" -v ARCH="$(uname -m)" '
 function slurp(f,  l){ l=""; if((getline l < f)<0) l=""; close(f); return l }
 function now(  a){ split(slurp(PROC "/uptime"),a," "); return a[1]+0 }
 function host(a){ sub(/:[^:]*$/,"",a); return bare(a) }
@@ -27,28 +27,40 @@ function look(  l,f,u,at,cmd){ split("",Pa); split("",Pe); split("",Us); split("
       at=++nt; Ts[nt]=f[2]; Tl[nt]=f[5]; Tr[nt]=f[6]; Tu[nt]=u; Ix[bare(f[5]) " " bare(f[6])]=nt; if(match(l,/lastsnd:/)){ Snd[nt]=ms(l,"lastsnd"); Rcv[nt]=ms(l,"lastrcv") } } }
   close(cmd) }
 function hear(a,q,b,u,  k,x,i){ Lq[a]=q; Lb[a]=b; k=split(u,x,/"php-fpm/); if(k>2) Ln[a]=k-2 }
+# heard: какой из слушающих сокетов принял соединение на адрес a.
+function heard(a,  p){ if(a in Lq) return a; if(a !~ /:[0-9]+$/) return ""; p=":" port(a); return (("*" p) in Lq) ? "*" p : (("0.0.0.0" p) in Lq) ? "0.0.0.0" p : (("[::]" p) in Lq) ? "[::]" p : "" }
 function call(p){ if(!(p in Sc)) Sc[p]=slurp(PROC "/" p "/syscall"); split(Sc[p],Y," "); return Y[1]=="running" ? "running" : (Y[1] in Nr) ? Nr[Y[1]] : Y[1] }
 # put: конец соединения со стороны веб-сервера. Он не меняется, пока запрос ждет в очереди и пока его обрабатывают.
-function put(k,web,kind,at,  p,n){ p=P; n=NM; K[k]=web; if(!(k in Was)) Fs[k]=t; Kk[k]=kind; Kp[k]=p; Kn[k]=n; Ka[k]=at; if(kind=="work") Bz[at]++ }
+function put(k,web,kind,at,  p,n){ p=P; n=NM; K[k]=web; if(!(k in Was)){ Fs[k]=t; Fp[k]=tp } Kk[k]=kind; Kp[k]=p; Kn[k]=n; Ka[k]=at; if(kind=="work") Bz[heard(at)]++ }
 function left(a){ Left[P]=a; Bz[a]++ }
+# idle: процесс PHP ждет следующего запроса на том же соединении с веб-сервером.
+function idle(p,fd,  c){ c=call(p); return (c=="read" || c=="recv") && hex(Y[2])==fd }
+# relay: передаточное звено, за ним - приложение в контейнере.
+function relay(n){ return n ~ /^(docker-proxy|rootlessport|rootlesskit|slirp4netns|pasta|passt|conmon)/ }
 function ends(  i,j,web,c,a){ split("",Was); for(a in K) Was[a]; split("",K); split("",Ks); split("",Bz); split("",Hd); split("",Left)
   # Веб-сервер не дождался и ушел, а процесс все еще работает над брошенным запросом.
   for(i in Us) if(Pe[i]==0 && (Pa[i] in Lq) && worker(Us[i])) left(Pa[i])
-  for(i=1;i<=nt;i++) if(Ts[i]=="CLOSE-WAIT" && ((Tl[i] in Lq) || ("*:" port(Tl[i])) in Lq) && worker(Tu[i])) left(Tl[i])
+  for(i=1;i<=nt;i++) if(Ts[i]=="CLOSE-WAIT" && heard(Tl[i])!="" && worker(Tu[i])) left(heard(Tl[i]))
   for(i in Us) if(Pa[i]=="*" && who(Us[i],WEB)){ web=P; j=Pe[i]; P=0; NM=""
     if(j==0){ if(Sq[i]>0) put("u" i,web,"queue",""); continue }
     if(!(j in Us) || Pa[j]=="*") continue
     if(!worker(Us[j])){ put("u" i,web,"queue",Pa[j]); continue }
-    c=call(P); if(NM ~ /^php-fpm/ && (c=="accept" || (c=="read" || c=="recv") && hex(Y[2])==FD)){ Hd[Pa[j]]++; continue } # ждет следующего запроса
+    if(svc(NM,Pa[j],0)!="net") continue # к базе и Redis веб-сервер ходит сам, страницу собирает не она
+    if(NM ~ /^php-fpm/){ if(idle(P,FD)){ Hd[Pa[j]]++; continue } if(call(P)=="accept") continue }
     put("u" i,web,"work",Pa[j]) }
   for(i=1;i<=nt;i++) if((Ts[i]=="ESTAB" || Ts[i]=="SYN-SENT") && who(Tu[i],WEB) && !(port(Tl[i]) in Wp)){ web=P; P=0; NM=""; a="t" Tl[i]
     if(Ts[i]=="SYN-SENT"){ put(a,web,"dial",Tr[i]); continue }
-    Ks[a]=Snd[i]; if(Snd[i]>Rcv[i]) continue # последним говорил тот конец: запроса на этом соединении сейчас нет
-    j=Ix[bare(Tr[i]) " " bare(Tl[i])]; if(!j){ put(a,web,"far",Tr[i]); continue }
+    j=Ix[bare(Tr[i]) " " bare(Tl[i])]; Ks[a]=Snd[i]
+    # Последним говорил тот конец: запроса на этом соединении сейчас нет.
+    if(Snd[i]>Rcv[i]){ if(j && who(Tu[j],"^php-fpm") && idle(P,FD)) Hd[heard(Tr[i])]++; continue }
+    if(svc("","",port(Tr[i]))!="net") continue
+    if(!j){ put(a,web,"far",Tr[i]); continue }
     if(!worker(Tu[j])){ put(a,web,"queue",Tr[i]); continue }
+    if(relay(NM)){ P=0; NM=""; put(a,web,"far",Tr[i]); continue }
+    if(svc(NM,"",0)!="net") continue
     put(a,web,"work",Tr[i]) } }
 # svc: что за служба на том конце - по программе, если она здесь, иначе по порту.
-function svc(prog,path,p){
+function svc(prog,path,p){ if(prog ~ /^php-fpm/) return "net"
   if(prog ~ /^(mysqld|mariadbd|proxysql)/ || path ~ /mysql|maria/ || p==3306) return "mysql"
   if(prog ~ /^(postgres|pgbouncer)/ || path ~ /PGSQL/ || p==5432 || p==6432) return "pgsql"
   if(prog ~ /^(redis|valkey|keydb|dragonfly)/ || path ~ /redis|valkey/ || p==6379) return "redis"
@@ -61,8 +73,8 @@ function svc(prog,path,p){
 function sock(p,fd,  m,i,j,n,a){ m="pid=" p ",fd=" fd ")"
   for(i in Us) if(index(Us[i],m)){ if(Pa[i]!="*") return "web"; j=Pe[i]; if(!(j in Us)) return "net|" (j in Pa ? Pa[j] : "") "||0"; if(index(Us[j],"pid=" p ",")) return "pair"
     who(Us[j],""); return svc(NM,Pa[j],0) "|" (Pa[j]=="*" ? "" : Pa[j]) "|" NM "|0" }
-  for(i=1;i<=nt;i++) if(index(Tu[i],m)){ if(Tl[i] in Lq || ("*:" port(Tl[i])) in Lq) return "web"; a=Tr[i]; if(Ts[i]=="SYN-SENT") return "dial|" bare(a) "||0"
-    j=Ix[bare(a) " " bare(Tl[i])]; NM=""; if(j) who(Tu[j],""); if((host(a) in Mine) && (port(a) in Wp)) return "self|" bare(a) "|" NM "|" Snd[i]
+  for(i=1;i<=nt;i++) if(index(Tu[i],m)){ if(heard(Tl[i])!="") return "web"; a=Tr[i]; if(Ts[i]=="SYN-SENT") return "dial|" bare(a) "||0"
+    j=Ix[bare(a) " " bare(Tl[i])]; NM=""; P=0; if(j) who(Tu[j],""); if((host(a) in Mine) && (port(a) in Wp)){ if(P==web) Loop[p]; return "self|" bare(a) "|" NM "|" Snd[i] }
     return svc(NM,"",port(a)) "|" bare(a) "|" NM "|" Snd[i] }
   for(i=1;i<=nu;i++) if(index(Uu[i],m)) return port(Ur[i])==53 ? "dns|" bare(Ur[i]) "||0" : "net|" bare(Ur[i]) "||0"
   return "" }
@@ -72,7 +84,9 @@ function holds(p,st,  c,n,i,x,y,fds,cmd,q,l,f){ c=call(p)
   if(c=="restart") c=slurp(PROC "/" p "/wchan") ~ /poll/ ? "poll" : "sleep"
   if(st=="D") return "disk|||0"; if(st=="R" || c=="running") return "cpu|||0"
   if(c=="accept") return "idle|||0"
-  if(c=="sleep"){ for(i=1;i<=nt;i++) if(index(Tu[i],"pid=" p ",") && port(Tr[i])==6379 && Snd[i]<100) return "redis-lock|" bare(Tr[i]) "||0"; return "sleep|||0" }
+  if(c=="sleep"){ for(i=1;i<=nt;i++) if(index(Tu[i],"pid=" p ",") && port(Tr[i])==6379 && Snd[i]<100) return "redis-lock|" bare(Tr[i]) "||0"
+    for(i in Us) if(Pa[i]=="*" && index(Us[i],"pid=" p ",") && (Pe[i] in Us) && who(Us[Pe[i]],"^(redis|valkey|keydb|dragonfly)")) return "sleep|" Pa[Pe[i]] "|" NM "|0"
+    return "sleep|||0" }
   if(c=="wait") return "child||" child(p) "|0"
   n=0
   if(c=="poll" || c=="select"){ x=hex(Y[3]); if(c=="poll" && x>=1 && x<=8){ cmd="dd if=" PROC "/" p "/mem bs=4 skip=$((" (Y[2] ~ /^0x[0-9a-f]+$/ ? Y[2] : 0) " / 4)) count=" x*2 " 2>/dev/null | od -An -v -tu4"
@@ -81,45 +95,62 @@ function holds(p,st,  c,n,i,x,y,fds,cmd,q,l,f){ c=call(p)
   for(i=1;i<=n;i++){ x=sock(p,fds[i]); if(x=="pair" || x=="") continue; if(x=="web") return (c=="write" ? "client" : "body") "|||0"; return x }
   for(i=1;i<=nu;i++) if(index(Uu[i],"pid=" p ",") && port(Ur[i])==53) return "dns|" bare(Ur[i]) "||0"
   if(n && c!="poll"){ cmd="readlink " PROC "/" p "/fd/" (fds[1]+0) " 2>/dev/null"; x=""; cmd | getline x; close(cmd)
-    if(x ~ /\/sess_[^\/]*$/) return "session|||0"; if(x ~ /^pipe:/) return "child||" child(p) "|0"
-    if(x ~ /^\//){ gsub(/\|/," ",x); return c=="flock" || c=="fcntl" ? "lock|" x "||0" : "disk|||0" } }
+    if(tolower(x) ~ /sess[^\/]*$|\/sessions?\//) return "session|||0"; if(x ~ /^pipe:/) return "child||" child(p) "|0"
+    if(x ~ /^\//){ gsub(/\|/," ",x); sub(/\/[^\/]*$/,"",x); return c=="flock" || c=="fcntl" ? "lock|" x "||0" : "disk|||0" } }
   return "other|||0" }
-function row(k,t,  p,s,F,l,v,f){ p=Kp[k]; if(Kk[k]!="work"){ R[k]=R[k] "w|" T "|" t "|" Kk[k] "|0|||||" Ka[k] "|||||\n"; return }
-  s=slurp(PROC "/" p "/stat"); sub(/^.*\) /,"",s); split(s,F," "); v=0; f=PROC "/" p "/status"; while((getline l < f)>0) if(l ~ /^voluntary/) { sub(/^[^0-9]*/,"",l); v=l } close(f)
-  R[k]=R[k] "w|" T "|" t "|work|" p "|" Kn[k] "|" F[1] "|" F[18] "|" holds(p,F[1]) "|" F[12]+F[13] "|" F[10] "|" v "\n" }
-function queued(k,  a){ if(Ka[k]!="") return Ka[k]; for(a in Lq) if(Lq[a]>0 && (a in Ln)) return a; return "" }
+function row(k,t,  p,s,F,G,l,v,f){ p=Kp[k]; if(Kk[k]!="work"){ R[k]=R[k] "w|" T "|" t "|" Kk[k] "|0|||||" Ka[k] "|||||\n"; return }
+  s=slurp(PROC "/" p "/stat"); sub(/^.*\) /,"",s); split(s,F," "); v=0
+  # У node считает один главный поток, остальные заняты своим.
+  if(Kn[k] ~ /^(node|MainThread|deno|bun)/){ l=slurp(PROC "/" p "/task/" p "/stat"); if(sub(/^.*\) /,"",l)){ split(l,G," "); F[12]=G[12]; F[13]=G[13] } }
+  f=PROC "/" p "/status"; while((getline l < f)>0) if(l ~ /^voluntary/) { sub(/^[^0-9]*/,"",l); v=l } close(f)
+  R[k]=R[k] "w|" T "|" t "|work|" p "|" Kn[k] "|" F[1] "|" F[18] "|" holds(p,F[1]) "|" F[12]+F[13] "|" F[10] "|" v "\n"; if(p in Loop) Outer[k] }
+# queued: в какой очереди стоит запрос. У сокета в файле ss этого не говорит: берем тот, что в настройке сайта, а гадать не берем.
+function queued(k,  a,n,m,x,y){ if(Ka[k]!="") return heard(Ka[k])
+  for(a in App) if(a in Lq){ n++; x=a; if(Lq[a]>0){ m++; y=a } } if(n) return n==1 ? x : m==1 ? y : ""
+  for(a in Lq) if(a ~ /^\// && Lq[a]>0){ m++; y=a } return m==1 ? y : "" }
+# ours: соединение веб-сервера с приложением открыто, пока шел наш запрос: от первых до последних байтов с адреса tim. Последние
+# байты - это подтверждение HTTP/2, оно приходит позже самого запроса на всю дорогу туда и обратно.
+function ours(k,  x){ if(K[k]!=web || Fs[k]<=t1 || Fs[k]<lo-0.1 || Fp[k]>hi+0.1) return 0; if(!(k in Ks) || Kk[k]=="dial") return 1; x=t-Ks[k]/1000; return x>=lo-0.1 && x<=hi+0.1 }
 function gauge(a,  l,f,x,q){ l=slurp(PROC "/stat"); split(l,f," "); a["all"]=0; for(x=2;x<=9;x++) a["all"]+=f[x]; a["idle"]=f[5]+f[6]
   f[1]=PROC "/vmstat"; while((getline l < f[1])>0){ split(l,q," "); if(q[1]=="pswpin") a["swap"]=q[2] } close(f[1])
   for(x in Psi){ l=slurp(PROC "/pressure/" x); a[x]=match(l,/total=[0-9]+/) ? substr(l,RSTART+6,RLENGTH-6) : -1 } }
 BEGIN{ WEB="^(nginx|apache2|httpd|caddy|angie|openresty)$"; Psi["io"]; Psi["memory"]; Psi["cpu"]
   n=split(ME,L," "); for(i=1;i<=n;i++) Me[bare(L[i])]
+  n=split(APPS,L," "); for(i=1;i<=n;i++) App[L[i]]
   # Номера вызовов у процессоров разные.
   if(ARCH=="x86_64") n=split("43 accept 288 accept 7 poll 271 poll 23 select 270 select 232 epoll 281 epoll 441 epoll 45 recv 47 recv 0 read 19 read 17 read 42 connect 73 flock 72 fcntl 35 sleep 230 sleep 202 futex 61 wait 247 wait 1 write 44 write 20 write 46 write 74 fsync 75 fsync 219 restart",L," ")
   else if(ARCH ~ /^(aarch64|arm64)$/) n=split("202 accept 242 accept 73 poll 72 select 22 epoll 441 epoll 207 recv 212 recv 63 read 65 read 67 read 203 connect 32 flock 25 fcntl 115 sleep 101 sleep 98 futex 260 wait 95 wait 64 write 206 write 66 write 211 write 82 fsync 83 fsync 128 restart",L," ")
   else { print "watch|arch"; exit }
   for(i=1;i<n;i+=2) Nr[L[i]]=L[i+1]
-  T0=now(); GAP=WAIT/45; if(GAP<0.2) GAP=0.2; end=""
-  for(T=1;end=="";T++){ t=now(); look(); ends(); cur=0
+  T0=now(); if(!T0){ print "watch|arch"; exit }
+  GAP=WAIT/45; if(GAP<0.2) GAP=0.2; end=""
+  for(T=1;end=="";T++){ tp=t; t=now(); look(); ends(); cur=0; if(T==1) t1=t
     for(i=1;i<=nt;i++) if((port(Tl[i]) in Wp) && Ts[i]=="ESTAB"){ Mine[host(Tl[i])]; if((host(Tr[i]) in Me) && who(Tu[i],WEB)){ if(T==1) Old[Tr[i]]; else if(!(Tr[i] in Old)){ if(!(Tr[i] in New)){ New[Tr[i]]; fresh++; born=t } cur=i; web=P; prog=NM } } }
     if(T==1){ gauge(G0); print "@@ready"; fflush() }
     if(fresh>1) end="crowd"
     else if(!cur && !fresh){ if(quick && t-quick>2.5) end="short" }
-    else if(!cur && t-born<LEAST){ quick=t; fresh=0; on=0; self=0; for(k in New) Old[k]; split("",New); split("",C); split("",Gone); split("",R); split("",Pl); split("",B); had=0 }
-    else if(!cur){ if(!on) end="short"; else { end="ours"; for(k in K) Gone[k] } }
-    else if(on){ for(k in C) if(K[k]!=web) Gone[k] }
-    # Свое соединение веб-сервер открыл не раньше, чем получил наш запрос, а по TCP видно и когда он передал его дальше.
-    else if(Rcv[cur]>=100){ on=1; for(k in K) if(K[k]==web && Fs[k]>=t-Rcv[cur]/1000-0.1 && !((k in Ks) && Kk[k]!="dial" && (Ks[k]-Rcv[cur]>100 || Rcv[cur]-Ks[k]>100))) C[k]; if(prog ~ /^(apache2|httpd)$/){ n=0; for(k in C) n++; if(!n){ C["self"]; self=web } } }
+    else if(!cur && t-born<LEAST){ quick=t; fresh=0; on=0; self=0; lo=0; for(k in New) Old[k]; split("",New); split("",C); split("",Gone); split("",Left1); split("",Loop); split("",Outer); split("",R); split("",Pl); split("",B); had=0 }
+    else if(!cur){ if(!on) end="short"; else { end="ours"; for(k in K) Gone[k]; m=0; for(k in C) if(!(k in Gone)) m++; if(!m) for(k in Left1) if(Left1[k]==T-1) delete Gone[k] } }
+    else { hi=t-Rcv[cur]/1000; if(!lo || hi<lo) lo=hi; if(Rcv[cur]>=100) on=1
+      for(k in C) if(K[k]!=web && !(k in Gone)){ Gone[k]; Left1[k]=T }
+      # Веб-сервер ответил нам, и тут же кончился один из запросов к приложению. Само соединение живет дольше: на дорогу до tim.
+      x=t-Snd[cur]/1000; if(on && x>hi+0.02 && x>tp-0.05){ m=0; for(k in Left1) if(Left1[k]>=T-1) m++; if(m){ end="ours"; for(k in C) if(Left1[k]>=T-1) delete Gone[k]; else Gone[k] } }
+      alone=prog ~ /^(apache2|httpd)$/ && APPS=="-"; if(!alone && end=="") for(k in K) if(!(k in C) && ours(k)){ C[k]; on=1 }
+      if(on && prog ~ /^(apache2|httpd)$/){ n=0; for(k in C) n++; if(!n){ C["self"]; self=web } } }
     if(self && cur){ K["self"]=web; Kk["self"]="work"; Kp["self"]=self; Kn["self"]=prog; Ka["self"]="" }
-    n=0; for(k in C) if(!(k in Gone)) n++; if(n) had=1
-    if(end=="" && on && n<=12) for(k in C) if(!(k in Gone)){ row(k,t); a=Kk[k]=="queue" ? queued(k) : Ka[k]; if(a in Lq) Pl[k]=Pl[k] "q|" T "|" a "|" Lq[a] "|" Lb[a] "|" Bz[a]+0 "|" Ln[a]+0 "|" Hd[a]+0 "\n"
+    n=0; for(k in C) if(!(k in Gone)) n++; if(n) had=1; if(n>12) flood=1
+    if(end=="" && on && n<=12) for(k in C) if(!(k in Gone)){ row(k,t); a=Kk[k]=="queue" ? queued(k) : heard(Ka[k]); if(a!="") Pl[k]=Pl[k] "q|" T "|" a "|" Lq[a] "|" Lb[a] "|" Bz[a]+0 "|" Ln[a]+0 "|" Hd[a]+0 "\n"
       # Наш запрос стоит в очереди: смотрим, чем заняты те, кто его задерживает.
-      if(Kk[k]=="queue" && T%4==0){ m=0; for(j in K) if(Kk[j]=="work" && Ka[j]==a) Left[Kp[j]]=a
+      if(Kk[k]=="queue" && a!="" && T%4==0){ m=0; for(j in K) if(Kk[j]=="work" && heard(Ka[j])==a) Left[Kp[j]]=a
         for(j in Left) if(Left[j]==a && m++<12){ s=slurp(PROC "/" j "/stat"); sub(/^.*\) /,"",s); s=holds(j,substr(s,1,1)); split(s,z,"|"); B[z[1] "|" z[3]]++ } } }
-    if(end=="" && t-T0>WAIT) end=on ? "ours" : "unseen"
-    if(end=="") system("sleep " (on ? GAP : 0.1)) }
+    if(end=="" && (t-T0>WAIT || t<T0 || T>WAIT*12+50)) end=on ? "ours" : "unseen"
+    # На сервере с тысячами соединений снимок долгий: отдыхаем вдвое дольше, чем смотрели.
+    if(end==""){ rest=on ? GAP : 0.1; x=2*(now()-t); if(x>rest) rest=x; system("sleep " sprintf("%.2f",rest)) } }
   t=now(); gauge(G1); n=0; for(k in C) if(!(k in Gone)){ n++; me=k }
+  # Сайт открыл сам себя: подходят и наш запрос, и тот, что он породил. Наш тот, чей процесс ждет этот же веб-сервер.
+  if(n==2){ m=0; for(k in C) if(!(k in Gone) && (k in Outer)){ m++; a=k } if(m==1){ n=1; me=a } }
   # Пережить наш запрос мог и чужой: свой пропадает сразу после ответа, а пока ответа нет, свой - любой из оставшихся.
-  if(end=="ours" && n!=1) end=n ? "many" : had ? "lost" : "none"
+  if(end=="ours" && (n!=1 || flood)) end=n || flood ? "many" : had ? "lost" : "none"
   print "watch|" end "|" T-1 "|" (on ? t-born : 0) "|" n+0
   if(end=="ours"){ printf "%s%s",R[me],Pl[me]; for(k in B) print "b|" k "|" B[k]; if(Kn[me] ~ /^php-fpm/){ p=Kp[me]; s=slurp(PROC "/" p "/cmdline"); sub(/^[^:]*: pool /,"",s); gsub(/[^A-Za-z0-9_.-].*/,"",s); f=PROC "/" p "/status"; while((getline l < f)>0) if(l ~ /^PPid:/){ sub(/^[^0-9]*/,"",l); m=l } close(f)
       f=PROC "/" m "/status"; root=0; while((getline l < f)>0) if(l ~ /^Uid:[ \t]*0[ \t]/) root=1; close(f); l=slurp(PROC "/" m "/cmdline"); if(root && match(l,/\(\/[A-Za-z0-9_.\/-]+\)/)) print "fpm|" p "|" s "|" substr(l,RSTART+1,RLENGTH-2) } }

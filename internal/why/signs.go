@@ -153,7 +153,10 @@ func (j *judge) fits(key string, e srvinfo.WhyError) bool {
 	case "script":
 		return status == 403 || status == 404
 	case "nofile":
-		return j.missing() && (j.w.Lost.How != srvinfo.ByPage || !j.r.Refusal.Own())
+		if p := j.w.Lost.NoPage; p != "" && strings.Contains(whole(e), `"`+p+`"`) {
+			return false
+		}
+		return j.missing() && (!slices.Contains([]string{srvinfo.ByPage, srvinfo.ByKept}, j.w.Lost.How) || !j.r.Refusal.Own())
 	case "perm":
 		return status == 403 || status == 404 || status == 500 || j.kind == cut
 	}
@@ -218,6 +221,8 @@ func (j *judge) sign(s sign, e srvinfo.WhyError) bool {
 // phpSaid: почему PHP не открыл файл сайта, словами reach.
 func phpSaid(line string) string {
 	switch {
+	case strings.Contains(line, "Operation not permitted"):
+		return shutDir
 	case strings.Contains(line, "Permission denied"):
 		return reach.NoAccess
 	case strings.Contains(line, "Unable to open"):

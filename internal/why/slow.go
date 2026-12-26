@@ -44,18 +44,21 @@ type PageTime struct {
 // Tries: страница, открытая еще раз, пока tim смотрел, чем занят сервер. Around - третий раз, мимо кэша.
 type Tries struct{ Again, Around *reach.Result }
 
+// Opened: страница открылась, а не ответила ошибкой.
+func Opened(r *reach.Result) bool { return r != nil && r.Stop == "" && r.Status < 400 }
+
 // SlowOver: какой ответ этой страницы считать медленным, если с первого раза ее пришлось ждать first.
 func SlowOver(first time.Duration) time.Duration { return max(time.Second, first/2) }
 
 // Slowly дополняет взгляд снаружи тем, что рассказал сервер о медленной странице.
-func Slowly(a Answer, r *reach.Result, w srvinfo.Why, to Visit, t Tries) Answer {
-	j := newJudge(&a, r, w, to)
+func Slowly(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Answer {
+	j, t := newJudge(&a, r, w, to), to.Tries
 	a.Slow = &Slow{First: r.First.Milliseconds()}
 	for _, x := range []struct {
 		r  *reach.Result
 		ms *int64
 	}{{t.Again, &a.Slow.Again}, {t.Around, &a.Slow.Around}} {
-		if x.r != nil && x.r.Stop == "" {
+		if Opened(x.r) {
 			*x.ms = x.r.First.Milliseconds()
 		}
 	}
@@ -71,12 +74,11 @@ func Slowly(a Answer, r *reach.Result, w srvinfo.Why, to Visit, t Tries) Answer 
 		return a
 	}
 	j.slowSince()
-	h, ok := j.held(t)
+	h, ok := j.held()
 	switch {
 	case ok:
 		j.tell(h)
-	case j.onTheWay():
-	case j.quick(t):
+	case j.onTheWay(), j.failing(t), j.quick(t):
 	default:
 		j.unsure(SlowPage, a.Text+". Что ее держит, не видно: "+j.blind())
 	}
@@ -115,9 +117,7 @@ func (j *judge) direct() bool { addr, known := j.away(); return known && addr ==
 // tell: ответ, у которого есть улика.
 func (j *judge) tell(h holding) {
 	a := j.a
-	if h.share*2 < h.ticks && h.key != "slow-memory" {
-		h.text = "Дольше всего так: " + lower(h.text)
-	}
+	h.soften()
 	took := "за " + long(time.Duration(cmp.Or(a.Slow.Around, a.Slow.Again, a.Slow.First))*time.Millisecond)
 	a.Slow.Shares = h.shares
 	j.say(h.key, "Открывается, но медленно, "+took+". "+h.text)
@@ -135,6 +135,13 @@ func (j *judge) tell(h holding) {
 	}
 }
 
+// soften: на это ушло меньше половины времени.
+func (h *holding) soften() {
+	if h.share*2 < h.ticks {
+		h.text = "Дольше всего так: " + lower(h.text)
+	}
+}
+
 // onTheWay: сервер отдал страницу быстро, а ждать пришлось долго.
 func (j *judge) onTheWay() bool {
 	for _, l := range j.w.Logs {
@@ -146,9 +153,19 @@ func (j *judge) onTheWay() bool {
 	return false
 }
 
+// failing: открылась медленно, а следом ответила ошибкой.
+func (j *judge) failing(t Tries) bool {
+	for _, r := range []*reach.Result{t.Again, t.Around} {
+		if r != nil && r.Stop == "" && r.Status >= 400 {
+			return j.say("slow-error", "Открывается через раз: сначала за "+long(j.r.First)+", а следом ответила ошибкой "+strconv.Itoa(r.Status))
+		}
+	}
+	return false
+}
+
 // quick: второй раз страница открылась быстро, и ловить было нечего.
 func (j *judge) quick(t Tries) bool {
-	if t.Again == nil || t.Again.Stop != "" || t.Again.First >= SlowOver(j.r.First) || t.Around != nil && (t.Around.Stop != "" || t.Around.First >= SlowOver(j.r.First)) {
+	if limit := SlowOver(j.r.First); !Opened(t.Again) || t.Again.First >= limit || t.Around != nil && (!Opened(t.Around) || t.Around.First >= limit) {
 		return false
 	}
 	j.fact("Что держало ее в первый раз, уже не видно. Так бывает после обновления сайта или когда устарел кэш")
@@ -161,7 +178,7 @@ func (j *judge) blind() string {
 	switch {
 	case x.End == "" && j.w.NoSudo:
 		return "чтобы смотреть на процессы, нужен sudo без пароля"
-	case x.End == "":
+	case x.End == "", x.End == srvinfo.WatchArch:
 		return "посмотреть на процессы сервера не вышло"
 	case x.End == srvinfo.WatchUnseen, !j.direct():
 		return "запрос приходит на сервер через кого-то еще, и среди других его не узнать"
@@ -226,7 +243,7 @@ func paceWords(list []PageTime) string {
 	for _, p := range list[:min(3, len(list))] {
 		out = append(out, fmt.Sprintf("%s - %s из %d, в среднем %s", p.Page, ui.Count(p.Slow, "раз", "раза", "раз"), p.Asked, long(time.Duration(p.Middle)*time.Millisecond)))
 	}
-	return "Дольше всего за сутки собирались: " + strings.Join(out, "; ")
+	return "Дольше всего за сутки открывались: " + strings.Join(out, "; ")
 }
 
 // stuck: что говорит журнал медленных запросов PHP.
@@ -255,10 +272,16 @@ func (j *judge) hold() (words [2]string) {
 	if j.w.Watch.End == "" || !slices.Contains([]string{"slow", "hang", "unknown", "near"}, j.a.Key) {
 		return words
 	}
-	h, ok := j.held(Tries{})
+	if t := j.Tries.Again; Opened(t) {
+		j.a.Open = true
+		j.fact("Второй раз страница открылась, за " + long(t.First))
+		return words
+	}
+	h, ok := j.held()
 	if !ok {
 		return words
 	}
+	h.soften()
 	if j.a.Key == "unknown" || j.a.Key == "near" {
 		j.say("slow", "Приложение не ответило")
 		j.a.Near = nil

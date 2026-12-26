@@ -26,6 +26,7 @@ func TestSlowly(t *testing.T) {
 		return out
 	}
 	mysql := srvinfo.WhyTick{PID: 72, Name: app, Threads: 1, Doing: "mysql", With: "/run/mysqld/mysqld.sock", Program: "mariadbd"}
+	remote := srvinfo.WhyTick{PID: 72, Name: app, Threads: 1, Doing: "mysql", With: "203.0.113.5:3306"}
 	work := srvinfo.WhyTick{PID: 72, Name: app, Threads: 1, Doing: srvinfo.OnCPU}
 	line := srvinfo.WhyTick{Doing: srvinfo.Queued}
 	// grow: счетчики процесса растут от снимка к снимку.
@@ -45,14 +46,14 @@ func TestSlowly(t *testing.T) {
 			"slow-mysql", Seen, "Страница ждет базу MySQL", "много раз"},
 		"много мелких запросов": {4 * time.Second, 0, func(w *srvinfo.Why) {
 			w.Watch.Ticks = grow(append(at(9, mysql), at(18, work)[9:]...), 40*time.Millisecond, 0, 60)
-		}, "slow-many", Seen, "базу MySQL очень много раз", "Страница ждет"},
+		}, "slow-many", Seen, "много раз подряд спрашивает базу MySQL или получает очень большой", "Страница ждет"},
 		"считает сама": {4 * time.Second, 0, func(w *srvinfo.Why) { w.Watch.Ticks = grow(at(18, work), 190*time.Millisecond, 0, 1) },
 			"slow-cpu", Seen, "считает сама", "не хватает"},
 		"процессора не дали": {4 * time.Second, 0, func(w *srvinfo.Why) {
 			w.Watch.Ticks, w.Watch.System.CPU = grow(at(18, work), 40*time.Millisecond, 0, 1), 0.99
 		}, "slow-starved", Seen, "не хватает процессора", "считает сама"},
 		"памяти не хватает": {4 * time.Second, 0, func(w *srvinfo.Why) {
-			w.Watch.Ticks, w.Watch.System.SwappedBack = grow(at(18, mysql), 0, 200, 0), 9000
+			w.Watch.Ticks, w.Watch.System = grow(at(18, mysql), 0, 200, 0), srvinfo.WhySystem{SwappedBack: 9000, Memory: 0.4}
 		}, "slow-memory", Seen, "не хватает памяти", "ждет базу"},
 		"очередь за чужим сервисом": {4 * time.Second, 0, func(w *srvinfo.Why) {
 			w.Watch.Ticks, w.Watch.Busy = append(at(15, line), at(18, work)[15:]...), map[string]int{srvinfo.Outer: 60, "mysql": 9}
@@ -63,7 +64,27 @@ func TestSlowly(t *testing.T) {
 		}, "slow-held", Seen, "keepalive", "заняты все"},
 		"очередь, а кто ее держит, не видно": {4 * time.Second, 0, func(w *srvinfo.Why) {
 			w.Watch.Ticks, w.Watch.Queue = at(18, line), []srvinfo.WhyQueue{{Waiting: 1, Busy: 1, All: 5}}
-		}, "slow-queue", Seen, "не успевает брать новые", "keepalive"},
+		}, "slow-queue", Seen, "не берет его в работу", "keepalive"},
+		"много запросов по сети": {4 * time.Second, 0, func(w *srvinfo.Why) { w.Watch.Ticks = grow(at(18, remote), time.Millisecond, 0, 60) },
+			"slow-many", Seen, "базу MySQL очень много раз подряд, помалу", "большой ответ"},
+		"один большой ответ по сети": {4 * time.Second, 0, func(w *srvinfo.Why) {
+			w.Watch.Ticks = grow(at(18, remote), time.Millisecond, 0, 60)
+			for i := range w.Watch.Ticks {
+				w.Watch.Ticks[i].Sent = time.Duration(i+1) * 200 * time.Millisecond
+			}
+		}, "slow-mysql", Seen, "Страница ждет базу MySQL", "много раз"},
+		"замок в Redis": {4 * time.Second, 0, func(w *srvinfo.Why) {
+			w.Watch.Ticks = grow(at(18, srvinfo.WhyTick{PID: 72, Name: app, Threads: 1, Doing: srvinfo.Asleep, With: "/run/redis.sock", Program: "redis-server"}), 0, 0, 8)
+		}, "slow-lock", Seen, "замок в Redis", "пауза"},
+		"пауза, а Redis просто открыт": {4 * time.Second, 0, func(w *srvinfo.Why) {
+			w.Watch.Ticks = at(18, srvinfo.WhyTick{PID: 72, Name: app, Threads: 1, Doing: srvinfo.Asleep, With: "/run/redis.sock", Program: "redis-server"})
+		}, "slow-sleep", Seen, "стоит пауза", "замок"},
+		"java считает для всех": {4 * time.Second, 0, func(w *srvinfo.Why) {
+			w.Watch.Ticks = grow(at(18, srvinfo.WhyTick{PID: 40, Name: "java", Threads: 80, Doing: srvinfo.Outer}), 180*time.Millisecond, 0, 9)
+		}, "slow-app", Seen, "чего ждет оно, снаружи не видно", "считал"},
+		"node считает": {4 * time.Second, 0, func(w *srvinfo.Why) {
+			w.Watch.Ticks = grow(at(18, srvinfo.WhyTick{PID: 40, Name: "node", Threads: 11, Doing: srvinfo.OnCPU}), 180*time.Millisecond, 0, 9)
+		}, "slow-cpu", Seen, "остальные запросы ждали", "не видно"},
 		"похожих несколько": {4 * time.Second, 0, func(w *srvinfo.Why) { w.Watch.End = srvinfo.WatchMany },
 			SlowPage, Unknown, "какой из них наш, не понять", "Страница ждет"},
 		"запрос потеряли на полпути": {8 * time.Second, 0, func(w *srvinfo.Why) { w.Watch.Ticks = at(18, mysql) },
@@ -97,7 +118,7 @@ func TestSlowly(t *testing.T) {
 			if !inside || a.Key != SlowPage {
 				t.Fatalf("на сервер не пошел: %+v", a)
 			}
-			a = Slowly(a, first, *w, Visit{Alias: "prod", Took: 9 * time.Second, Page: "/"}, tries)
+			a = Slowly(a, first, *w, Visit{Alias: "prod", Took: 9 * time.Second, Page: "/", Tries: tries})
 			raw, _ := json.Marshal(a.Page())
 			if a.Key != c.key || a.Sure != c.sure {
 				t.Errorf("%s, %s; жду %s, %s\n%s", a.Key, a.Sure, c.key, c.sure, raw)
@@ -109,5 +130,31 @@ func TestSlowly(t *testing.T) {
 				t.Errorf("письмо: %s", a.Letter)
 			}
 		})
+	}
+}
+
+// Второй раз страница ответила иначе: ни причиной, ни словом "быстро" это не назвать.
+func TestSlowlyAgain(t *testing.T) {
+	quick := func(r *reach.Result, d time.Duration) *reach.Result { r.First = d; return r }
+	w := prod()
+	w.Watch = srvinfo.WhyWatch{End: srvinfo.WatchOurs, Lasted: 900 * time.Millisecond}
+	for i := range 4 {
+		w.Watch.Ticks = append(w.Watch.Ticks, srvinfo.WhyTick{At: time.Duration(i) * 200 * time.Millisecond, PID: 72, Name: "php-fpm8.2", Threads: 1, Doing: srvinfo.OnCPU, CPU: time.Duration(i) * 200 * time.Millisecond})
+	}
+	first := code5(504)
+	mine(w, "unix:/run/php/php8.2-fpm.sock", "[error] upstream timed out (110: Connection timed out)")
+	a, _ := Outside(Views{Site: "shop.example.com", First: first}, asked)
+	w.Logs[0].OwnCode = 504
+	a = Inside(a, first, *w, Visit{Alias: "prod", Took: 9 * time.Second, Page: "/", Tries: Tries{Again: quick(opened(), 900*time.Millisecond)}})
+	if strings.Contains(a.Text, "считает") || a.Letter != "" || a.Who != Part || !strings.Contains(strings.Join(a.Facts, "\n"), "Второй раз страница открылась, за 900 мс") {
+		t.Errorf("обычную работу второго раза назвали причиной: %+v", a)
+	}
+
+	first = quick(opened(), 4*time.Second)
+	a, _ = Outside(Views{Site: "shop.example.com", First: first}, asked)
+	w.Watch = srvinfo.WhyWatch{End: srvinfo.WatchShort}
+	a = Slowly(a, first, *w, Visit{Alias: "prod", Took: 9 * time.Second, Page: "/", Tries: Tries{Again: quick(code5(502), 60*time.Millisecond)}})
+	if a.Key != "slow-error" || !strings.Contains(a.Text, "ответила ошибкой 502") || a.Slow.Again != 0 {
+		t.Errorf("ошибку приняли за быстрый ответ: %+v", a)
 	}
 }

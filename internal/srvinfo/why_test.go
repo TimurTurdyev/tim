@@ -498,7 +498,9 @@ func blockOf(t *testing.T, site, net string, files map[string]string, inc string
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		text += "\x01file " + name + "\n" + files[name] + "\n"
 	}
-	out, err := runner.OutputStdin(text+inc, "sh", "-c", "export LC_ALL=C; C=$(cat); SITE="+site+"; NET="+net+"; CONF=/etc/nginx/nginx.conf; DIR=/etc/nginx; PR=/usr/share/nginx; DA=/var/log/nginx/access.log; DE=/var/log/nginx/error.log\n"+code+"\nprintf '%s\\n' \"$N\"")
+	_, lib, _ := strings.Cut(whyScript, "\nPCRE=")
+	lib, _, _ = strings.Cut(lib, "\n\n")
+	out, err := runner.OutputStdin(text+inc, "sh", "-c", "PCRE="+lib+"\nexport LC_ALL=C; C=$(cat); SITE="+site+"; NET="+net+"; CONF=/etc/nginx/nginx.conf; DIR=/etc/nginx; PR=/usr/share/nginx; DA=/var/log/nginx/access.log; DE=/var/log/nginx/error.log\n"+code+"\nprintf '%s\\n' \"$N\"")
 	if err != nil {
 		t.Fatal(err)
 	}

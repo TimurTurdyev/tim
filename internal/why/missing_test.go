@@ -93,7 +93,7 @@ func TestMissing(t *testing.T) {
 		}, "route", Seen, "location /old { ... return 404; }", ""},
 		"return под условием": {says(404, stock), "/about", func(w *srvinfo.Why) {
 			w.Lost = lost(srvinfo.ByPHP, at(srvinfo.PathOK, entry))
-			w.Lost.If = 404
+			w.Lost.If = []int{404}
 		}, "route", Near, "Возможная причина", "передал запрос"},
 		"настройку поправили и не перечитали": {says(404, stock), "/price.html", func(w *srvinfo.Why) {
 			mine(w, "", `[error] open() "/srv/old/price.html" failed (2: No such file or directory)`)
@@ -109,6 +109,56 @@ func TestMissing(t *testing.T) {
 			mine(w, "", noFile)
 			w.Lost = lost(srvinfo.ByPage, at(srvinfo.PathNone, root+"/about"))
 		}, "app-404", Seen, "", "Файла этой страницы"},
+		"файла нет, но nginx о нем и не писал": {says(404, own), "/orders/5", func(w *srvinfo.Why) {
+			w.Lost = lost(srvinfo.ByFile, at(srvinfo.PathNone, root+"/orders/5"))
+		}, "unknown", Unknown, "", "Файла этой страницы"},
+		"настройку меняли, но отвечает приложение": {says(404, own), "/about", func(w *srvinfo.Why) {
+			w.Lost = lost(srvinfo.ByPHP, at(srvinfo.PathOK, entry))
+			w.Lost.ConfAt, w.Lost.WebAt, w.Lost.ConfFile = ago(time.Minute), ago(time.Hour), "/etc/nginx/shop.conf"
+		}, "app-404", Seen, "менялся после того", "systemctl reload"},
+		"одно из условий": {says(403, stock), "/", func(w *srvinfo.Why) {
+			w.Lost = lost(srvinfo.ByPHP, at(srvinfo.PathOK, entry))
+			w.Lost.If = []int{403, 405}
+		}, "route", Near, "return 403", "передал запрос"},
+		"PHP отдал бы свою страницу": {says(403, stock), "/", func(w *srvinfo.Why) {
+			w.Lost = lost(srvinfo.ByPHP, at(srvinfo.PathOK, entry))
+		}, "app-403", Near, "Возможная причина", ""},
+		"PHP в контейнере": {says(404, &reach.Refusal{Said: reach.NoScript}), "/old.php", func(w *srvinfo.Why) {
+			mine(w, "127.0.0.1:9000", "[error] Primary script unknown")
+			w.Root, w.Lost = "/var/www/html", lost(srvinfo.ByPHP, at(srvinfo.PathNone, "/var/www/html/old.php"))
+			w.Lost.Root = at(srvinfo.PathNone, "/var/www/html")
+			w.Backends = []srvinfo.WhyBackend{{Addr: "127.0.0.1:9000", State: "listen", Program: "docker-proxy"}}
+		}, "php-blind", Seen, "его диска отсюда не видно", "Папки сайта на сервере нет"},
+		"open_basedir": {says(404, &reach.Refusal{Said: reach.NoOpen}), "/", func(w *srvinfo.Why) {
+			mine(w, sock, "[error] Unable to open primary script: "+entry+" (Operation not permitted)")
+			w.Lost = lost(srvinfo.ByPHP, at(srvinfo.PathOK, entry))
+			w.Lost.Said = w.Lost.File
+		}, "php-blind", Seen, "open_basedir", "прежнюю папку"},
+		"настройка непонятна, приложения нет": {says(404, own), "/about", func(w *srvinfo.Why) {
+			w.Lost, w.Backends = srvinfo.WhyLost{Root: at(srvinfo.PathOK, root)}, nil
+		}, "unknown", Unknown, "", "ответило оно"},
+		"настройка непонятна, приложение есть": {says(404, own), "/about", func(w *srvinfo.Why) {
+			w.Lost = srvinfo.WhyLost{Root: at(srvinfo.PathOK, root)}
+		}, "app-404", Near, "Возможная причина", ""},
+		"нет и страницы ошибки": {says(404, stock), "/about", func(w *srvinfo.Why) {
+			mine(w, "", `[error] open() "`+root+`/404.html" failed (2: No such file or directory)`)
+			w.Lost = lost(srvinfo.ByTry, at(srvinfo.PathNone, root+"/about"))
+			w.Lost.Page, w.Lost.NoPage = "/404.html", root+"/404.html"
+		}, "nofile", Seen, "на сервере нет: " + root + "/about", "на сервере нет: " + root + "/404.html"},
+		"страницы ошибки нет, а отвечало приложение": {says(404, stock), "/about", func(w *srvinfo.Why) {
+			mine(w, "", `[error] open() "`+root+`/404.html" failed (2: No such file or directory)`)
+			w.Lost = lost(srvinfo.ByProxy, srvinfo.WhyPath{})
+			w.Lost.Page, w.Lost.NoPage = "/404.html", root+"/404.html"
+		}, "app-404", Seen, "404 ответило оно", "Файла этой страницы"},
+		"error_page без знака =": {says(404, own), "/about", func(w *srvinfo.Why) {
+			mine(w, "", `[error] open() "`+root+`/about" failed (2: No such file or directory)`)
+			w.Lost = lost(srvinfo.ByKept, at(srvinfo.PathNone, root+"/about"))
+			w.Lost.Page = "/index.php"
+		}, "kept", Seen, "не хватает знака =", "Файла этой страницы"},
+		"отвечает то так, то так": {says(404, own), "/about", func(w *srvinfo.Why) {
+			w.Lost = lost(srvinfo.ByProxy, srvinfo.WhyPath{})
+			w.Logs[0].PageSince, w.Logs[0].Outages[0].Inside = ago(20*time.Hour), 6
+		}, "app-404", Seen, "отказов 9 из 15 ответов", "Хороших ответов"},
 		"отвечает чужой блок": {says(404, stock), "/", func(w *srvinfo.Why) {
 			w.Block, w.Names = "default", []string{"blog.example.com"}
 			w.Lost = lost(srvinfo.ByTry, at(srvinfo.PathNone, "/srv/blog/index.html"))

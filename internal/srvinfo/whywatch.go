@@ -18,6 +18,7 @@ const (
 	WatchCrowd  = "crowd"  // с нашего адреса пришли сразу несколько
 	WatchShort  = "short"  // повторный запрос кончился быстро
 	WatchUnseen = "unseen" // с нашего адреса никто не пришел
+	WatchArch   = "arch"   // смотреть нечем: незнакомый процессор или нет часов
 )
 
 // Чем занят запрос в одном снимке. Остальное - название службы, чьего ответа ждут: mysql, redis, dns и другие.
@@ -30,7 +31,7 @@ const (
 	Asleep    = "sleep"
 	Locked    = "lock"
 	Session   = "session"
-	RedisLock = "redis-lock"
+	RedisLock = "redis-lock" // короткие паузы и вопросы к Redis: так ждут замка
 	Child     = "child"
 	Itself    = "self" // сайт открыл сам себя
 	Outer     = "net"  // другая служба, по порту ее не узнать
@@ -56,6 +57,7 @@ type WhyTick struct {
 	Name             string // программа, которая выполняет запрос
 	Doing            string
 	With, Program    string
+	Sent             time.Duration // сколько назад процесс спросил о чем-то по этому соединению; для сокета в файле ss этого не говорит
 	CPU              time.Duration // сколько процессора процесс потратил всего
 	Faults, Switches int           // страниц с диска и добровольных переключений, тоже всего
 }
@@ -101,7 +103,7 @@ func (w *Why) watch(lines []string) {
 		case "watch":
 			x.End, x.Lasted = f[1], seconds(f[3])
 		case "w":
-			t := WhyTick{At: seconds(f[2]), Doing: f[3], PID: number(f[4]), Name: plain(f[5]), Threads: number(f[7]), With: plain(f[9]), Program: plain(f[10]),
+			t := WhyTick{At: seconds(f[2]), Doing: f[3], PID: number(f[4]), Name: plain(f[5]), Threads: number(f[7]), With: plain(f[9]), Program: plain(f[10]), Sent: time.Duration(number(f[11])) * time.Millisecond,
 				CPU: time.Duration(number(f[12])) * 10 * time.Millisecond, Faults: number(f[13]), Switches: number(f[14])}
 			if t.Doing == "work" {
 				t.Doing = f[8]

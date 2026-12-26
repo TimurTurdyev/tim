@@ -46,6 +46,7 @@ type Visit struct {
 	Login []netip.Addr
 	Took  time.Duration
 	Page  string // какую страницу искать в журналах; пусто - главную
+	Tries Tries
 }
 
 // Inside дополняет взгляд снаружи тем, что рассказал сервер.
@@ -242,7 +243,11 @@ func (j *judge) outage() {
 		return
 	}
 	if t := j.lastGood(); !t.IsZero() {
-		j.fact("Последний хороший ответ посетителю был в " + stamp(t, j.a.Asked))
+		where := ""
+		if j.page() != "/" {
+			where = ", на любой странице сайта,"
+		}
+		j.fact("Последний хороший ответ посетителю" + where + " был в " + stamp(t, j.a.Asked))
 	}
 }
 

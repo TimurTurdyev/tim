@@ -39,7 +39,7 @@ func lookAgain(ctx context.Context, r *reach.Result, ask *srvinfo.WhyAsk) (tries
 				o.Lookup = func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{a}, nil }
 			}
 			t.Again = reach.Run(ctx, r.Host, o)
-			if !slow || t.Again.Stop != "" || t.Again.First >= ask.Slow {
+			if !slow || !why.Opened(t.Again) || t.Again.First >= ask.Slow {
 				return
 			}
 			// Похоже на кэш: с новым параметром в адресе страница соберется заново.

@@ -81,9 +81,9 @@ func Why(ctx context.Context, host, page, server string, tell func(string)) (why
 		return a, nil
 	}
 	to := visit(ctx, home, r, w, a.Asked)
-	to.Page = page
+	to.Page, to.Tries = page, again
 	if a.Key == why.SlowPage {
-		a = why.Slowly(a, r, w, to, again)
+		a = why.Slowly(a, r, w, to)
 	} else {
 		a = why.Inside(a, r, w, to)
 	}

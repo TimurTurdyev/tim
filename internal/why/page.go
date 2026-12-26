@@ -107,6 +107,9 @@ func (o Outage) words(now time.Time) string {
 // lost: страницу открывают не каждую минуту, поэтому известны только последний хороший ответ и первый отказ.
 func (o Outage) lost(now time.Time) string {
 	bad := ", отказов " + strconv.Itoa(o.Bad)
+	if o.Good > 0 {
+		return fmt.Sprintf("с %s отвечает то так, то так: отказов %d из %d ответов", stamp(o.From, now), o.Bad, o.Bad+o.Good)
+	}
 	if o.Before.IsZero() {
 		return "первый отказ в " + stamp(o.From, now) + bad + ". Хороших ответов в журнале нет, он с " + stamp(o.Since, now)
 	}
