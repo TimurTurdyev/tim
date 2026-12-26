@@ -49,6 +49,7 @@ const (
 // Answer: ответ на "почему".
 type Answer struct {
 	Site    string       `json:"site"`
+	Path    string       `json:"page,omitempty"` // какую страницу назвал человек; пусто - главную
 	Asked   time.Time    `json:"asked"`
 	Key     string       `json:"key"`
 	Level   report.Level `json:"level"`
@@ -101,7 +102,7 @@ type Step struct {
 // из файла hosts, NoName - из публичного DNS, потому что свой имени не нашел. Inner - First открывал не главную, а
 // публичный взгляд всегда открывает ее. Blip - чем оборвалась первая попытка, если вторая кончилась иначе.
 type Views struct {
-	Site                 string
+	Site, Path           string // Path пусто - человек спросил о главной
 	First, Direct, Again *reach.Result
 	Public               *Public
 	Loop, Long, Pinned   bool
@@ -142,13 +143,16 @@ func kind(r *reach.Result) string {
 	return cut
 }
 
+// name: о чем речь, для заголовка и команд.
+func (a Answer) name() string { return a.Site + a.Path }
+
 // Broken: соединение оборвали или не приняли сразу. Так бывает и случайно, стоит попробовать еще раз.
 func Broken(r *reach.Result) bool { k := kind(r); return k == cut || k == refused }
 
 // Outside решает по взглядам снаружи. inside=true - причину надо искать на сервере.
 func Outside(v Views, now time.Time) (a Answer, inside bool) {
 	r := v.First
-	a = Answer{Site: v.Site, Asked: now, Outside: r.Text, Who: Nobody, Sure: Unknown, Level: report.Bad}
+	a = Answer{Site: v.Site, Path: v.Path, Asked: now, Outside: r.Text, Who: Nobody, Sure: Unknown, Level: report.Bad}
 	public := v.Public != nil && (r.Stop == reach.DNS || len(v.Public.Addrs) > 0)
 	other := v.Inner && (r.Stop == "" || r.Stop == reach.HTTP) // публичный взгляд открывал другую страницу
 	open := public && v.Public.Verdict.Level == report.OK && !other

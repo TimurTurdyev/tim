@@ -31,6 +31,9 @@ import (
 // simplePage: адрес страницы, который можно без оглядки повторить в запросе и искать в журнале.
 var simplePage = regexp.MustCompile(`^/[A-Za-z0-9._~/%-]{0,200}(?:\?[A-Za-z0-9._~/%=&+,:;@!*-]{0,300})?$`)
 
+// SimplePage: такую страницу Options.Path примет, и ее же можно искать в журнале сервера.
+func SimplePage(page string) bool { return simplePage.MatchString(page) }
+
 // walk: один проход по шагам.
 type walk struct {
 	ctx context.Context

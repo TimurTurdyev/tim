@@ -11,7 +11,7 @@ import (
 
 // WhyPast отвечает, когда и почему сайт падал за сутки, даже если сейчас он открывается.
 func WhyPast(ctx context.Context, host, server string, tell func(string)) (why.Day, error) {
-	v, page := follow(ctx, host, tell)
+	v, page := follow(ctx, host, "/", tell)
 	r := v.First
 	tell("снаружи: " + r.Text)
 	if ctx.Err() != nil {

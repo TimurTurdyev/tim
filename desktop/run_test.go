@@ -17,6 +17,8 @@ func TestJudgeLine(t *testing.T) {
 		"why example.com --server prod":     runNow,
 		"why example.com --server -oP=x":    runAsk,
 		"why example.com --past":            runNow,
+		"why 'example.com/a?b=1&c=2'":       runNow,
+		"why 'example.com":                  runAsk,
 		"port 8080 kill":                    runAsk,
 		"port 8080 kill -y":                 runAsk,
 		"server prod --ban 203.0.113.7":     runAsk,

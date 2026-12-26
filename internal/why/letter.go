@@ -1,6 +1,9 @@
 package why
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // told: исход для клиента. Имен служб, путей, адресов и кодов здесь нет. Чего нет в списке, о том клиенту не пишем: это
 // беда не сайта, а этого компьютера, или мы сами не знаем, на том ли сервере искали.
@@ -57,7 +60,12 @@ func letter(a Answer, k string, words func() (said, todo string)) string {
 	if a.Outage != nil && !a.Outage.Before.IsZero() {
 		since = " с " + clock(a.Outage.From, a.Asked)
 	}
-	out := "Сайт " + a.Site + since + " " + how + ". " + said + "."
+	what := "Сайт " + a.Site
+	if a.Path != "" {
+		page, _, _ := strings.Cut(a.Path, "?")
+		what = "Страница " + a.Site + page
+	}
+	out := what + since + " " + how + ". " + said + "."
 	if todo != "" {
 		out += " Что сделать: " + todo + "."
 	}

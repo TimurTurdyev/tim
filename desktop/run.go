@@ -44,6 +44,7 @@ var (
 	hostRe = regexp.MustCompile(`^[\p{L}\d_-]+(\.[\p{L}\d_-]+)+(:\d+)?$`)
 	nameRe = regexp.MustCompile(`^[\p{L}\d][\p{L}\d._@-]*$`)
 	urlRe  = regexp.MustCompile(`^(https?://)?[\p{L}\d_-]+(\.[\p{L}\d_-]+)*(:\d+)?(/\S*)?$`)
+	pageRe = regexp.MustCompile(`^[\p{L}\d][\p{L}\d._@-]*(/\S*)?$`)
 	numRe  = regexp.MustCompile(`^\d+$`)
 )
 
@@ -52,7 +53,7 @@ var readers = []reader{
 	{"mail", "Почта домена: MX, SPF, DKIM, DMARC", "example.com", hostRe, []string{"--all"}},
 	{"audit", "Аудит сайта снаружи: файлы, заголовки, куки", "example.com", hostRe, []string{"--gentle"}},
 	{"site", "Что за сайт: IP, регистрация, сертификат, CMS", "example.com", hostRe, nil},
-	{"why", "Почему сайт не открывается", "example.com", nameRe, []string{"--past", "--server"}},
+	{"why", "Почему сайт или страница не открывается", "example.com", pageRe, []string{"--past", "--server"}},
 	{"cert", "TLS-сертификат", "example.com", hostRe, nil},
 	{"dns", "Записи DNS", "example.com", hostRe, nil},
 	{"http", "Сколько отвечает сайт по фазам", "https://example.com", urlRe, []string{"-L", "--location", "--all-headers"}},
@@ -73,6 +74,11 @@ var terminalCmds = []string{"ssh", "ui", "watch", "hook", "disk", "tunnel", "ini
 // judgeLine: команда словами и как с ней поступить. Незнакомое считается меняющим.
 func judgeLine(line string) ([]string, int) {
 	args := strings.Fields(line)
+	for i, a := range args { // в кавычках адрес с "?" приходит из готовой команды
+		if len(a) > 2 && a[0] == '\'' && strings.IndexByte(a[1:], '\'') == len(a)-2 {
+			args[i] = a[1 : len(a)-1]
+		}
+	}
 	if len(args) > 0 && args[0] == "tim" {
 		args = args[1:]
 	}

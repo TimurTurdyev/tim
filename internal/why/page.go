@@ -13,7 +13,7 @@ var whoWords = map[string]string{All: "у всех", Others: "не только 
 
 // Page: ответ для глаз. Сначала то, что надо знать и сказать клиенту, доказательства ниже.
 func (a Answer) Page() report.Report {
-	r := report.Report{Schema: "tim.why/1", Title: a.Site, Verdict: report.Verdict{Level: a.Level, Text: a.Text}, Data: a}
+	r := report.Report{Schema: "tim.why/1", Title: a.name(), Verdict: report.Verdict{Level: a.Level, Text: a.Text}, Data: a}
 	if a.Level == report.OK {
 		for _, f := range a.Facts {
 			r.Blocks = append(r.Blocks, report.Note(f))

@@ -1,13 +1,18 @@
 package sites
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/TimurTurdyev/tim/internal/app"
+	"github.com/TimurTurdyev/tim/internal/reach"
 	"github.com/TimurTurdyev/tim/internal/runner"
 	"github.com/TimurTurdyev/tim/internal/sshx"
 	"github.com/TimurTurdyev/tim/internal/ui"
@@ -19,9 +24,9 @@ func whyCommand() *cobra.Command {
 	var server string
 	var past bool
 	c := &cobra.Command{
-		Use:   "why <сайт> [--past] [--server алиас]",
+		Use:   "why <сайт[/страница]> [--past] [--server алиас]",
 		Short: "Почему сайт не открывается: у кого, с какого времени и что сломалось на сервере",
-		Long: `Открывает https://сайт/ отсюда. Если не вышло, спрашивает публичный DNS (Cloudflare или Google), смотрит мимо VPN и
+		Long: `Открывает сайт или его страницу отсюда по https. Если не вышло, спрашивает публичный DNS (Cloudflare или Google), смотрит мимо VPN и
 один раз заходит по ssh на сервер сайта: только чтение, без вопросов. На сервере читает журналы nginx, systemd, ядра,
 apt и docker, место и что слушает порты. Причину называет, только если нашел в журнале ошибку от своего же запроса.
 Сервер находит по адресу сайта среди ~/.ssh/config; за CDN его надо назвать один раз через --server, дальше tim
@@ -29,6 +34,7 @@ apt и docker, место и что слушает порты. Причину н
 С --past заходит на сервер, даже если сайт открывается, и рассказывает, когда он падал за последние сутки и почему.
 Код выхода 1, если сайт не открывается.`,
 		Example: `  tim why example.com
+  tim why example.com/catalog         # одна страница
   tim why example.com --past          # что было ночью: сбои за сутки
   tim why example.com --server prod   # если сайт за CDN`,
 		Args:              cobra.ExactArgs(1),
@@ -44,9 +50,12 @@ apt и docker, место и что слушает порты. Причину н
 }
 
 func printWhy(arg, server string, past bool) error {
-	host, err := CleanSite(arg)
+	host, page, err := sitePage(arg)
 	if err != nil {
 		return ui.Errorf("%v", err)
+	}
+	if past && page != "/" {
+		return ui.Errorf("--past считает сбои всего сайта, страницу называть не надо: tim why %s --past", host)
 	}
 	if server != "" && !sshx.IsAlias(server) {
 		return ui.Errorf("в ~/.ssh/config нет записи %s: tim servers logins", server)
@@ -63,7 +72,7 @@ func printWhy(arg, server string, past bool) error {
 		if past {
 			when = " и один раз зайти по ssh на "
 		}
-		runner.Note("открыть https://" + host + "/" + when + where + " и прочитать журналы")
+		runner.Note("открыть https://" + host + page + when + where + " и прочитать журналы")
 		return nil
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -79,7 +88,7 @@ func printWhy(arg, server string, past bool) error {
 		}
 		return ui.Verdictf("%s: %s", host, ui.Plain(d.Text))
 	}
-	a, err := Why(ctx, host, server, tell)
+	a, err := Why(ctx, host, page, server, tell)
 	if err != nil {
 		return ui.Errorf("остановлено")
 	}
@@ -90,4 +99,26 @@ func printWhy(arg, server string, past bool) error {
 		return ui.Verdictf("%s: %s", host, ui.Plain(a.Text))
 	}
 	return nil
+}
+
+// sitePage разбирает "сайт" и "сайт/страница". page - путь с параметрами, у главной "/".
+func sitePage(arg string) (host, page string, err error) {
+	full := strings.TrimSpace(arg)
+	if !strings.Contains(full, "://") {
+		full = "https://" + full
+	}
+	u, err := url.Parse(full)
+	if err != nil || strings.Trim(u.Path, "/") == "" && u.RawQuery == "" {
+		host, err = CleanSite(arg)
+		return host, "/", err
+	}
+	page = cmp.Or(u.EscapedPath(), "/")
+	if u.RawQuery != "" {
+		page += "?" + u.RawQuery
+	}
+	u.Path, u.RawPath, u.RawQuery, u.Fragment, u.RawFragment = "", "", "", "", ""
+	if host, err = CleanSite(u.String()); err == nil && !reach.SimplePage(page) {
+		err = errors.New("в адресе страницы есть знаки, которые не найти в журнале сервера. Попробуй без параметров после ?")
+	}
+	return host, page, err
 }

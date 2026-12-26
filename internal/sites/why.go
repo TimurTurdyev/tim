@@ -19,6 +19,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/reach"
 	"github.com/TimurTurdyev/tim/internal/servers"
+	"github.com/TimurTurdyev/tim/internal/shellq"
 	"github.com/TimurTurdyev/tim/internal/srvinfo"
 	"github.com/TimurTurdyev/tim/internal/why"
 	"github.com/TimurTurdyev/tim/report"
@@ -33,9 +34,10 @@ const (
 	whyChoice = 8
 )
 
-// Why отвечает, почему сайт host не открывается. server - алиас, если его назвал человек; tell - ход словами.
-func Why(ctx context.Context, host, server string, tell func(string)) (why.Answer, error) {
-	v, page := lookAround(ctx, host, tell)
+// Why отвечает, почему сайт host или его страница page не открывается. server - алиас, если его назвал человек; tell - ход словами.
+func Why(ctx context.Context, host, page, server string, tell func(string)) (why.Answer, error) {
+	asked := page
+	v, page := lookAround(ctx, host, asked, tell)
 	if ctx.Err() != nil {
 		return why.Answer{}, ctx.Err()
 	}
@@ -43,8 +45,12 @@ func Why(ctx context.Context, host, server string, tell func(string)) (why.Answe
 	r := v.First
 	if r.Host != host {
 		a.Facts = append([]string{host + " отправляет на " + r.Host + ", дальше речь о нем"}, a.Facts...)
-	} else if page != "/" {
-		a.Facts = append([]string{"Главная отправляет на другую страницу сайта, дальше речь о ней"}, a.Facts...)
+	} else if page != asked {
+		what := "Главная"
+		if asked != "/" {
+			what = "Эта страница"
+		}
+		a.Facts = append([]string{what + " отправляет на другую страницу сайта, дальше речь о ней"}, a.Facts...)
 	}
 	if !inside {
 		return a, nil
@@ -126,7 +132,7 @@ func noHome(h servers.Home) string {
 
 // elsewhere: где еще может быть сайт.
 func elsewhere(a why.Answer, aliases []string) why.Answer {
-	todo, more := whereElse(a.Site, "", aliases)
+	todo, more := whereElse(a.Site+a.Path, "", aliases)
 	a.Todo = append(a.Todo, todo...)
 	if more != "" {
 		a.Facts = append(a.Facts, more)
@@ -137,7 +143,7 @@ func elsewhere(a why.Answer, aliases []string) why.Answer {
 func whereElse(site, flag string, aliases []string) (todo []why.Step, more string) {
 	n := min(whyChoice, len(aliases))
 	for _, c := range aliases[:n] {
-		todo = append(todo, why.Step{Text: "если он на " + c, Command: "tim why " + site + flag + " --server " + c})
+		todo = append(todo, why.Step{Text: "если он на " + c, Command: "tim why " + shellq.Join([]string{site}) + flag + " --server " + c})
 	}
 	if n < len(aliases) {
 		more = "Так же с --server можно назвать и другой: " + strings.Join(aliases[n:], ", ")
@@ -145,9 +151,12 @@ func whereElse(site, flag string, aliases []string) (todo []why.Step, more strin
 	return todo, more
 }
 
-// follow: первый взгляд. Главная часто только отправляет на www или на свою же страницу, смотрим уже ее.
-func follow(ctx context.Context, host string, tell func(string)) (v why.Views, page string) {
-	page = "/"
+// follow: первый взгляд на страницу asked. Главная часто только отправляет на www или на свою же страницу, смотрим уже ее.
+func follow(ctx context.Context, host, asked string, tell func(string)) (v why.Views, page string) {
+	page = asked
+	if asked != "/" {
+		v.Path = asked
+	}
 	retried := false
 	ask := func(host, page string) *reach.Result {
 		r := reach.Run(ctx, host, reach.Options{Path: page})
@@ -194,10 +203,10 @@ func follow(ctx context.Context, host string, tell func(string)) (v why.Views, p
 }
 
 // lookAround: взгляды снаружи - обычный, через публичный DNS и мимо VPN.
-func lookAround(ctx context.Context, host string, tell func(string)) (v why.Views, page string) {
-	v, page = follow(ctx, host, tell)
-	first, asked := v.First, v.First.Host
-	v.Pinned = pinned(asked)
+func lookAround(ctx context.Context, host, asked string, tell func(string)) (v why.Views, page string) {
+	v, page = follow(ctx, host, asked, tell)
+	first, name := v.First, v.First.Host
+	v.Pinned = pinned(name)
 	tell("снаружи: " + first.Text)
 	if first.Stop == "" && first.Status < 400 || first.Proxy || ctx.Err() != nil {
 		return v, page
@@ -208,7 +217,7 @@ func lookAround(ctx context.Context, host string, tell func(string)) (v why.View
 	wg.Go(func() {
 		defer close(known)
 		told := false
-		if l, ok := oneoff.Run(ctx, asked, func(l oneoff.Look) {
+		if l, ok := oneoff.Run(ctx, name, func(l oneoff.Look) {
 			if !told && l.Located() {
 				told = true
 				known <- l.Addrs()
@@ -226,20 +235,20 @@ func lookAround(ctx context.Context, host string, tell func(string)) (v why.View
 			} else if a, err := netip.ParseAddr(first.Peer); err == nil && slices.Contains(list, a) {
 				list = []netip.Addr{a} // у сайта несколько адресов, а сравнивать надо дорогу к одному
 			}
-			v.Direct = reach.Run(ctx, asked, reach.Options{Path: page, Dial: direct, Lookup: func(context.Context, string) ([]netip.Addr, error) { return list, nil }})
+			v.Direct = reach.Run(ctx, name, reach.Options{Path: page, Dial: direct, Lookup: func(context.Context, string) ([]netip.Addr, error) { return list, nil }})
 		})
 	}
 	wg.Wait()
 	v.Inner = page != "/"
 	if p := v.Public; first.Stop == reach.DNS && p != nil && len(p.Addrs) > 0 && p.Verdict.Level != report.OK && ctx.Err() == nil {
 		// Свой DNS молчит, но сайт сломан и без этого: разбираем его по адресу из публичного.
-		if r := reach.Run(ctx, asked, reach.Options{Path: page, Lookup: func(context.Context, string) ([]netip.Addr, error) { return p.Addrs, nil }}); r.Stop != "" || r.Status >= 400 {
+		if r := reach.Run(ctx, name, reach.Options{Path: page, Lookup: func(context.Context, string) ([]netip.Addr, error) { return p.Addrs, nil }}); r.Stop != "" || r.Status >= 400 {
 			v.First, v.NoName = r, true
 		}
 	}
 	if v.Direct != nil && v.Direct.Stop == "" && v.Direct.Status < 400 && ctx.Err() == nil {
 		tell("мимо VPN открывается, проверяю еще раз через него")
-		v.Again = reach.Run(ctx, asked, reach.Options{Path: page})
+		v.Again = reach.Run(ctx, name, reach.Options{Path: page})
 	}
 	return v, page
 }
