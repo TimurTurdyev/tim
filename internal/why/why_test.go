@@ -126,7 +126,7 @@ func prod() *srvinfo.Why {
 		Root: "/var/www/shop/public", Units: map[string]string{"php8.2-fpm.service": "active", "mariadb.service": "active", "nginx.service": "active"},
 		Disks: []srvinfo.WhyDisk{{Mount: "/", Free: 9 << 30, Inodes: 1e6}}, LogsOn: []string{"/"},
 		Backends: []srvinfo.WhyBackend{{Addr: "unix:/run/php/php8.2-fpm.sock", Socket: "yes", State: "listen", Program: "php-fpm8.2", Unit: "php8.2-fpm.service"}},
-		Logs: []srvinfo.WhyLog{{Path: "/var/log/nginx/shop.access.log", Lines: 900, Seen: 900, SeenFrom: ago(20 * time.Hour), SeenTil: ago(time.Second), Recent: 200, Gap: time.Minute, Own: 1, OwnLast: ago(time.Second), OwnHit: ago(time.Second), OwnCode: 502,
+		Logs: []srvinfo.WhyLog{{Path: "/var/log/nginx/shop.access.log", Lines: 900, Seen: 900, SeenFrom: ago(20 * time.Hour), SeenTil: ago(time.Second), SiteTil: ago(time.Second), Recent: 200, Gap: time.Minute, Own: 1, OwnLast: ago(time.Second), OwnHit: ago(time.Second), OwnCode: 502,
 			Good: map[string]time.Time{srvinfo.Main: ago(62 * time.Second)}, Who: map[string]srvinfo.WhyWho{srvinfo.Main: {Bad: 7}},
 			Outages: []srvinfo.WhyOutage{{Of: srvinfo.Main, From: ago(time.Minute), Last: ago(time.Second), Bad: 9, Before: ago(62 * time.Second), LastOK: ago(62 * time.Second)}}}}}
 }
@@ -158,7 +158,7 @@ func happened(w *srvinfo.Why, unit, kind string, when time.Duration) {
 
 // silence: до сервера никто не доходит столько времени, и нашего запроса он не видел.
 func silence(w *srvinfo.Why, d time.Duration) {
-	w.Logs[0].Own, w.Logs[0].OwnHit, w.Logs[0].OwnLast, w.Logs[0].Outages, w.Logs[0].SeenTil = 0, time.Time{}, time.Time{}, nil, ago(d)
+	w.Logs[0].Own, w.Logs[0].OwnHit, w.Logs[0].OwnLast, w.Logs[0].Outages, w.Logs[0].SeenTil, w.Logs[0].SiteTil = 0, time.Time{}, time.Time{}, nil, ago(d), ago(d)
 }
 
 // Сайт открылся, пока tim его проверял: "лежит" и "выключен" больше не говорим и клиенту не пишем.

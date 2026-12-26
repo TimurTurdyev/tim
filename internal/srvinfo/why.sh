@@ -23,8 +23,42 @@ function tz(o){return (substr(o,1,1)=="-"?-1:1)*(substr(o,2,2)*3600+substr(o,4,2
 function clean(s){gsub(/[\001-\037\177|]/," ",s); return s}'
 
 # outages <имя>: журнал запросов со входа - в сбои и посетителей
-outages() { PAGE="$PAGE" $NICE awk -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" "$CIV"'
-BEGIN{ PAGE=ENVIRON["PAGE"] }
+# FMT: log_format этого журнала, если он свой, "?" - разбирать нельзя; пусто - обычный combined. COMMON: в него пишут и соседи.
+outages() { PAGE="$PAGE" FMT="$FMT" SITE="$SITE" $NICE awk -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" -v COMMON="${COMMON:-0}" "$CIV"'
+# loose: сколько в слове переменных, где бывает не ровно одно слово. Их задает посетитель, и считать слова после них нельзя.
+function loose(x,  v,c){ c=0; while(match(x,/\$[{]?[A-Za-z0-9_]+/)){ v=substr(x,RSTART+1,RLENGTH-1); if(!(v in Plain)) c++; x=substr(x,RSTART+RLENGTH) } return c }
+# seek: где в строке стоит переменная: кусок между кавычками, слово в нем и что к ней приклеено.
+function seek(n,names,  v,a,i,j,k,w,p,e,z,sum,was){ k=split(names,a," "); for(v=1;v<=k;v++) for(i=1;i<=ns;i++){ p=split(S[i],w," "); sum=loose(S[i]); was=0
+    for(j=1;j<=p && (!was || sum==1);j++){ e=index(w[j],"$" a[v]); z=substr(w[j],e+length(a[v])+1,1)
+      if(e && !index(substr(w[j],1,e-1),"$") && z !~ /[A-Za-z0-9_$]/){ Qs[n]=i; Qw[n]=j; Qp[n]=substr(w[j],1,e-1); Qe[n]=z; Qv[n]=a[v]; if(sum<=1) Sn[i]=p; return 1 }
+      was+=loose(w[j]) } }
+  return 0 }
+function get(n,  x,q){ if(!(n in Qs)) return ""; if(Qs[n]!=cs){ cs=Qs[n]; cn=split($cs,wd," ") } if((cs in Sn) && cn!=Sn[cs]) return ""; x=wd[Qw[n]]
+  if(Qp[n]!=""){ if(index(x,Qp[n])!=1) return ""; x=substr(x,length(Qp[n])+1) }
+  if(n=="ip" && Qe[n]==":") sub(/:[^:]*$/,"",x); else if(Qe[n]!="" && (q=index(x,Qe[n]))) x=substr(x,1,q-1); return x }
+function whole(v,  i){ for(i=1;i<=ns;i++) if(S[i]==v) return i; return 0 }
+BEGIN{ PAGE=ENVIRON["PAGE"]; FMT=ENVIRON["FMT"]; SITE=ENVIRON["SITE"]; way=(FMT==""?"usual":"none")
+  k=split("time_iso8601 time_local zone msec remote_addr remote_port status bytes_sent body_bytes_sent request_time request_length request_method server_protocol scheme host server_port connection connection_requests pipe request_id",a," "); for(i=1;i<=k;i++) Plain[a[i]]
+  while(match(FMT,/\$[{][A-Za-z0-9_]+[}]/)){ z=substr(FMT,RSTART+RLENGTH); FMT=substr(FMT,1,RSTART-1) "$" substr(FMT,RSTART+2,RLENGTH-3) (z ~ /^[A-Za-z0-9_]/ ? "\002" : "") z }
+  gsub(/\$time_local/,"$time_local $zone",FMT); ns=split(FMT,S,"\"")
+  if(seek("time","time_iso8601 time_local msec") && seek("ip","remote_addr") && seek("code","status") && ((Rq=whole("$request")) || seek("url","request_uri"))) way="own"
+  else if(S[1] ~ /\[\$time_local \$zone\] *$/ && S[2]=="$request" && S[3] ~ /^ \$status( |$)/) way="usual"
+  if(way=="own"){ seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host") } }
+function local(x,z){ zone=z; if(x!=pk){ pk=x; t=civ(substr(x,8,4),M[substr(x,4,3)],substr(x,1,2))*86400+substr(x,13,2)*3600+substr(x,16,2)*60-tz(z) } }
+# own: строка в своем формате. Посетитель может прислать что угодно, поэтому форма строки сверяется целиком.
+function own(  x,z){ if(index($0,"\\\"")){ gsub(/\\\\/,""); gsub(/\\"/,"") } if(NF!=ns) return 0; cs=0; ip=get("ip"); c=get("code"); x=get("time")
+  if(ip !~ /^([0-9.]+|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$/ || c !~ /^[1-5][0-9][0-9]$/) return 0
+  if(Qv["time"]=="msec"){ if(x !~ /^[0-9]+[.][0-9]+$/) return 0; s=int(x) }
+  else if(Qv["time"]=="time_local"){ z=substr(wd[Qw["time"]+1],1,5); if(x !~ /^[0-9][0-9]\/[A-Z][a-z][a-z]\/[0-9][0-9][0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ || z !~ /^[+-][0-9][0-9][0-9][0-9]$/) return 0; local(substr(x,1,17),z); s=t+substr(x,19,2) }
+  else { if(x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9][+-][0-9][0-9]:[0-9][0-9]$/) return 0; zone=substr(x,20,3) substr(x,24,2)
+    if(substr(x,1,16) zone!=pk){ pk=substr(x,1,16) zone; t=civ(substr(x,1,4),substr(x,6,2),substr(x,9,2))*86400+substr(x,12,2)*3600+substr(x,15,2)*60-tz(zone) } s=t+substr(x,18,2) }
+  if(Rq){ split($Rq,rq," "); url=rq[2]; h2=$Rq ~ / HTTP\/2/ } else { url=get("url"); h2=get("proto") ~ /^HTTP\/2/ }
+  ua=Ua?$Ua:""; if(!Ua) short++; if(!byhost) return 1
+  host=tolower(get("host")); if(host=="") return 0; sub(/:[0-9]+$/,"",host); sub(/[.]$/,"",host); return 1 }
+# usual: combined, в том числе с именем сайта впереди.
+function usual(  i,w){ if(NF<6) short++; i=match($1,/\[[0-9][0-9]\/[A-Z][a-z][a-z]\/[0-9][0-9][0-9][0-9]:/); c=substr($3,2,3)
+  split($1,w," "); ip=w[1]; if(ip !~ /^([0-9.]+|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$/) ip=w[2]; if(!i || c !~ /^[1-5][0-9][0-9]$/) return 0
+  local(substr($1,i+1,17),substr($1,i+22,5)); s=t+substr($1,i+19,2); split($2,rq," "); url=rq[2]; h2=$2 ~ / HTTP\/2/; ua=$6; return 1 }
 # j: r - ответы открытой страницы, p - ответы любых страниц. Сбой кончился, когда после него пошли хорошие ответы.
 function flush(j,  c,q,z){ if(!g[j]) return; z=""; for(c in C){ split(c,q,SUBSEP); if(q[1]==j && q[2]==g[j]) z=z q[3] ":" C[c] " " }
   O[j,g[j]]="o|" j "|" from[j] "|" last[j] "|" nb[j] "|" gi[j]+0 "|" before[j]+0 "|" gs[j]+0 "|" lg[j]+0 "|" z }
@@ -43,24 +77,25 @@ function count(X,j,  x,q,k){ k=0; for(x in X){ split(x,q,SUBSEP); if(q[1]==j && 
 function inner(a){ return a ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|f[cd])/ }
 BEGIN{ split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",a," "); for(i in a) M[a[i]]=i; k=split(IPS,a," "); for(i=1;i<=k;i++) mine[a[i]]; mine[SELF]; PP=tolower(PAGE); sub(/\?.*/,"",PP) }
 $0=="\001late"{ late=1; next }
-{ late=0; all++; if(NF<6) short++; our=($0 ~ /\(Macintosh\) tim"|tim-audit/); i=match($1,/\[[0-9][0-9]\/[A-Z][a-z][a-z]\/[0-9][0-9][0-9][0-9]:/); c=substr($3,2,3)
-  split($1,w," "); ip=w[1]; if(ip !~ /^([0-9.]+|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$/) ip=w[2]; if(our) me[ip]
-  if(!i || c !~ /^[1-5][0-9][0-9]$/){bad++; next}
-  k=substr($1,i+1,17)
-  if(k!=pk){pk=k; t=civ(substr(k,8,4),M[substr(k,4,3)],substr(k,1,2))*86400+substr(k,13,2)*3600+substr(k,16,2)*60-tz(substr($1,i+22,5))}
-  s=t+substr($1,i+19,2); if(s<FROM) next
-  split($2,rq," "); if(our){own++; ol=s; oc=c; if(s>=NOW-120) near[ip]; if(rq[2]==PAGE && (c==CODE || !CODE && (c==499 || c==444))) hit=s; next}
+{ late=0; all++; our=($0 ~ /\(Macintosh\) tim"|tim-audit/); good=way=="own"?own():way=="usual"?usual():0; if(our) me[ip]; if(!good){bad++; next}
+  if(our && s>=NOW-120) near[ip]
+  alien=byhost && host!=SITE; if(!alien) here=1
+  if(s<FROM) next
+  same=url==PAGE && (c==CODE || !CODE && (c==499 || c==444))
+  # Наш запрос под чужим именем: CDN подменил Host, и сказать, что его здесь не было, нельзя.
+  if(our){ if(alien){ if(same && s>=NOW-120) odd=1; next } ours++; ol=s; oc=c; if(same) hit=s; next }
   # Проверки самого сервера ничего не говорят о том, пускает ли он людей.
   if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) next
-  if(s>NOW-900 && U[ip]<4){ k=ip SUBSEP substr($0,length($0)-60); if(!(k in UA) && kept<30000){keep(UA,k); U[ip]++} }
-  # Что 443 открыт для людей, доказывает только HTTP/2: по HTTP/1.1 ходят и на 80, и балансировщик изнутри.
-  if($2 ~ / HTTP\/2/ && !inner(ip) && !(ip in mine)){ seen++; if(!sf)sf=s; if(s>NOW-10800){ n3++; if(sl && s-sl>gap) gap=s-sl } sl=s }
-  p=tolower(rq[2])
+  # Что 443 открыт для людей, доказывает только HTTP/2: по HTTP/1.1 ходят и на 80, и балансировщик изнутри. Соседи годятся тоже.
+  if(h2 && !inner(ip) && !(ip in mine)){ seen++; if(!sf)sf=s; if(s>NOW-10800){ n3++; if(sl && s-sl>gap) gap=s-sl } sl=s; if(!alien) site=s }
+  if(alien) next
+  if(s>NOW-900 && U[ip]<4){ k=ip SUBSEP (length(ua)>60?substr(ua,length(ua)-60):ua); if(!(k in UA) && kept<30000){keep(UA,k); U[ip]++} }
+  p=tolower(url)
   if(p ~ /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|txt|xml|mp4|webm|pdf|zip)(\?|$)/) next
   saw("p"); sub(/\?.*/,"",p); if(p==PP) saw("r")
 }
-END{ if(late){ print "src|журнал запросов " FILE "|timeout"; exit }
-  print "log|" FILE "|" all+0 "|" bad+0; print "seen|" seen+0 "|" sf+0 "|" sl+0 "|" n3+0 "|" gap+0; print "own|" own+0 "|" ol+0 "|" hit+0 "|" oc+0 "|" (short*2>all)
+END{ if(zone) print "zone|" zone; if(late){ print "src|журнал запросов " FILE "|timeout"; exit }
+  print "log|" FILE "|" all+0 "|" bad+0 "|" byhost+0; print "seen|" seen+0 "|" sf+0 "|" sl+0 "|" n3+0 "|" gap+0 "|" site+0; print "own|" ours+0 "|" ol+0 "|" hit+0 "|" oc+0 "|" (short*2>all || byhost && (odd || !here))
   for(i in near) print "me|" i; for(i in me) if(U[i]>=4) sh=1
   split("r p",J," "); for(k=1;k<=2;k++){ j=J[k]; if(lg[j]) print "good|" j "|" lg[j]; flush(j); for(i=(g[j]>4?g[j]-3:1);i<=g[j];i++) print O[j,i]; if(g[j]) print "who|" j "|" count(B,j) "|" count(G,j) "|" sh+0 } }'; }
 # faults: журнал ошибок со входа - в разные ошибки со счетом. Имена наших блоков в HU, "_" - блок без имени.
@@ -209,12 +244,18 @@ function rx(s,  r){ sub(/^~\*?/,"",s); gsub(/\?P?<[A-Za-z_0-9]+>|\?:/,"",s); gsu
 # Сначала точное имя, потом маска подлиннее, потом первое подошедшее регулярное.
 function class(w){ if(w==H || w=="." H) return 4000; if(substr(w,1,2)=="*." && w!="*." H && under(substr(w,2))) return 3000+length(w)-1; if(under(w)) return 3000+length(w)
   if(substr(w,length(w)-1)==".*" && index(H,substr(w,1,length(w)-1))==1) return 2000+length(w); if(substr(w,1,1)=="~" && rx(w)) return 1000; return 0 }
-function logs(k,w,  i,f){ if(bare(w[2])=="off") return "off"; f=""; for(i=3;i<=k;i++) if(w[i] ~ /^(buffer=|gzip|flush=|if=)/) f=" soft"; return bare(w[2]) f }
+function logs(k,w,  i,f,n){ if(bare(w[2])=="off") return "off"; f=""; n="combined"; for(i=3;i<=k;i++) if(w[i] ~ /^(buffer=|gzip|flush=|if=)/) f=" soft"; else n=bare(w[i]); return bare(w[2]) " " n f }
+# format: строка log_format, склеенная из кусков в кавычках. С escape=none посетитель может дописать в журнал что угодно.
+function format(t,  r,c,p){ if(t ~ /^log_format [^ ]+ escape=none /) return "?"; sub(/^log_format [^ ]+ (escape=[a-z]+ )?/,"",t); gsub(/\\"/,"\001",t); gsub(/\\t/," ",t); r=""
+  while(t!=""){ c=substr(t,1,1); if(c==" "){ t=substr(t,2); continue }
+    if(c=="\"" || c=="\047"){ t=substr(t,2); p=index(t,c); if(!p) return "" } else p=index(t " "," ")
+    r=r substr(t,1,p-1); t=substr(t,p+1) }
+  gsub(/\001/,"\"",r); return r }
 function path(x){ return x ~ /^(\/|off$|syslog:|stderr$|memory:|\$)/ ? x : PR "/" x }
 function shut(  i,k,w,c,t){ b++; if(quiet<0) quiet=(pass==""); first=""; c=0; k=split(names,w," "); for(i=1;i<=k;i++){ w[i]=tolower(bare(w[i])); if(i==1){ first=w[i]; sub(/^\./,"",first) } t=class(w[i]); if(t>c) c=t }
   Bc[b]=c; Bt[b]=tls; Bd[b]=def; Bn[b]=first; Bq[b]=quiet; Br[b]=val(root!=""?root:lroot); Bs[b]=pass; Bk[b]=certs; Bv[b]=soft
   Ba[b]=valued(acc); Be[b]=err; srv=0 }
-function valued(s,  l,w,k,n,i,r){ r=""; n=split(s,l,"\n"); for(i=1;i<n;i++){ k=split(l[i],w," "); r=r path(val(w[1])) (k>1?" " w[2]:"") "\n" } return r }
+function valued(s,  l,w,k,n,i,r){ r=""; n=split(s,l,"\n"); for(i=1;i<n;i++){ k=split(l[i],w," "); r=r path(val(w[1])) (k>1?" " w[2]:"") (k>2?" " w[3]:"") "\n" } return r }
 function open(){ srv=depth; names=""; tls=0; def=0; quiet=0; root=""; lroot=""; acc=""; err=""; pass=""; certs=""; soft=0; split("",V) }
 function level(k,w,  x){ x=val(w[2]); return path(x=="off"?PR "/off":x) " " (k>2?w[3]:"error") }
 function walk(f,d,  i,k,w,t,e,v,m,fl,x,loc){ if(d>8) return
@@ -223,7 +264,7 @@ function walk(f,d,  i,k,w,t,e,v,m,fl,x,loc){ if(d>8) return
     if(e=="{"){ ctx[++depth]=t; if(w[1]=="server" && k==1 && !srv && ctx[1] !~ /^stream/) open(); continue }
     if(w[1]=="include"){ v=bare(w[2]); if(v !~ /^\//) v=DIR "/" v; m=split(INC[v],fl," "); for(x=1;x<=m;x++) walk(fl[x],d+1); continue }
     if(ctx[depth] ~ /^upstream /){ if(w[1]=="server" && t !~ / down( |$)/){ split(ctx[depth],fl," "); UP[fl[2]]=UP[fl[2]] " " w[2] } continue }
-    if(!srv){ if(w[1]=="access_log" && ctx[depth]=="http") HA=HA logs(k,w) "\n"; if(w[1]=="error_log"){ if(ctx[depth]=="http") HE=level(k,w); else if(!depth) ME=level(k,w) } continue }
+    if(!srv){ if(w[1]=="log_format" && ctx[depth]=="http") LF[bare(w[2])]=format(t); if(w[1]=="access_log" && ctx[depth]=="http") HA=HA logs(k,w) "\n"; if(w[1]=="error_log"){ if(ctx[depth]=="http") HE=level(k,w); else if(!depth) ME=level(k,w) } continue }
     if(w[1] ~ /^(fastcgi|proxy|uwsgi)_pass$/){ pass=pass w[1] " " val(w[2]) "\n"; continue }
     if(depth==srv){
       if(w[1]=="listen"){ if(t ~ /( |:)443( |$)/) tls=2; else if(!tls && t ~ / ssl( |$)/) tls=1; if(t ~ / default(_server)?( |$)/) def=1 }
@@ -255,9 +296,10 @@ END{ walk(MAIN,0); if(!b) exit
   if(front && any){ i=base(any); out("also " (Bn[i]==""?"_":Bn[i])) }
   if(!front && any && !NET){ i=pick(0,1); if(i && Bc[i]>Bc[m]) out("also " Bn[i]) } # CDN ходит и на 80, а там имя точнее
   if(Br[m] ~ /^\//) out("root " Br[m])
-  k=split(Ba[m],w,"\n"); for(i=1;i<k;i++) out("access_log " w[i] (Bv[m] && w[i] !~ / soft$/ ? " soft" : ""))
+  k=split(Ba[m],w,"\n"); for(i=1;i<k;i++){ z=w[i]; sub(/ combined( |$)/," ",z); sub(/ $/,"",z); out("access_log " z (Bv[m] && z !~ / soft$/ ? " soft" : "")) }
+  for(i=1;i<k;i++){ split(w[i],q," "); if(LF[q[2]]!="") out("format " q[1] " " LF[q[2]]) }
   out("error_log " (Be[m]!=""?Be[m]:(HE!=""?HE:(ME!=""?ME:DE " error"))))
-  for(i=1;i<=b;i++) if(i!=m && Bq[i]!=1 && Bc[i]<Bc[m]+!Bc[m]){ z="\n" Ba[i]; for(j=1;j<k;j++){ split(w[j],q," "); if(q[1] ~ /^\// && (index(z,"\n" q[1] "\n") || index(z,"\n" q[1] " "))) out("common") } }
+  for(i=1;i<=b;i++) if(i!=m && Bq[i]!=1 && Bc[i]<Bc[m]+!Bc[m]){ z="\n" Ba[i]; for(j=1;j<k;j++){ split(w[j],q," "); if(q[1] ~ /^\// && (index(z,"\n" q[1] "\n") || index(z,"\n" q[1] " "))) out("common " q[1]) } }
   list(Bk[m]); list(Bs[m]); for(v in UP) out("up " v UP[v]) }')
 # Часть файлов закрыта, и нужного блока среди открытых нет: чужой блок за него не выдаем.
 case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок nginx|denied";; esac
@@ -279,18 +321,19 @@ done
 for d in $DIRS; do echo "logs|$($TO df -kP "$d" 2>/dev/null | awk 'NR==2{print $6}')"; done | sort -u
 
 echo @@log
-ME=$SELF
+ME=$SELF; NOFF= # пояс для error.log: nginx живет с тем, с каким запустился, а виден он только в журнале запросов
 for f in $A; do
   late "журнал запросов" && break
   st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал запросов $f|$st"; continue; }
+  FMT=$(printf '%s\n' "$N" | awk -v F="$f" '$1=="format" && $2==F{print substr($0,length(F)+9); exit}')
+  COMMON=$(printf '%s\n' "$N" | grep -cxF "common $f")
   R=$({ [ "$(size "$f")" -ge 67108864 ] || { [ -e "$f.1" ] && rd "$f.1" 33554432; }; rd "$f" 67108864; } | outages "$f")
   ME="$ME $(printf '%s\n' "$R" | sed -n 's/^me|//p' | tr '\n' ' ')"
-  printf '%s\n' "$R" | grep -v '^me|'
+  Z=$(printf '%s\n' "$R" | sed -n 's/^zone|//p'); NOFF=${NOFF:-$Z}
+  printf '%s\n' "$R" | grep -v '^me|\|^zone|'
 done
 
 echo @@errors
-# В error.log пояса нет, а nginx живет с тем, с каким запустился: берем из журнала запросов.
-NOFF=$(for f in $A; do rd "$f" 4096 | tail -n 1; done | sed -n 's/^[^[]*\[[^ ]* \([+-][0-9]\{4\}\)\].*/\1/p' | head -1)
 HU=$(printf '%s\n' "$N" | awk '$1=="name"{printf "%s ",$2} $1=="block" && $2=="default"{printf "_ "}')
 AU=$(printf '%s\n' "$N" | awk '$1=="also"{printf "%s ",$2}')
 ER=$(for f in $E; do st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал ошибок nginx $f|$st"; continue; }
@@ -332,9 +375,11 @@ elif ! late "журнал системы"; then
   printf '%s\n' "$R" | awk '
 function g(k){ return match($0,"\"" k "\":\"[^\"]*\"") ? substr($0,RSTART+length(k)+4,RLENGTH-length(k)-5) : "" }
 BEGIN{ split("39f53479d3a045ac8e11786248231fbf start 9d1aaa27d60140bd96365438aad20286 stop be02cf6855d2428ba40df7e9d022f03d startfail d9b373ed55a64feb8242e02dbe79a49c fail fe6faa94e7774663a0da52717891d8ef oom",a," "); for(i=1;i in a;i+=2) K[a[i]]=a[i+1] }
-{ u=g("UNIT"); k=K[g("MESSAGE_ID")]; if(u !~ /\.service$/ || u ~ /^(user@|user-runtime-dir@|session-)/) next
-  if(k!="start") hot[u]=1; e[++n]=u; l[n]="u|" substr(g("__REALTIME_TIMESTAMP"),1,10) "|" k "|" u "|" g("UNIT_RESULT") }
-END{ for(i=1;i<=n;i++) if(e[i] in hot) print l[i] }' | tail -n 80
+{ u=g("UNIT"); k=K[g("MESSAGE_ID")]; if(u !~ /\.service$/ || u ~ /^(user@|user-runtime-dir@|session-|atop)/) next # atop сам перезапускается каждую полночь
+  if(k!="start") hot[u]=1; if(k=="oom") oom[u]; e[++n]=u; l[n]="u|" substr(g("__REALTIME_TIMESTAMP"),1,10) "|" k "|" u "|" g("UNIT_RESULT") }
+# Служба "сообщить@другая.service" запускается сразу после сбоя другой и причиной быть не может.
+END{ for(i=1;i<=n;i++){ u=e[i]; split(l[i],q,"|"); if(q[3]!="start") fell[u]=q[2]; if(!(u in hot) || u ~ /\.service\.service$/) continue
+  if(!(u in oom) && sub(/^[^@]*@/,"",u) && (u in fell) && q[2]-fell[u]<=5) continue; print l[i] } }' | tail -n 80
   $TO $J -q --no-pager -o short-unix --since "@$FROM" _TRANSPORT=kernel 2>/dev/null | grep -E 'Killed process|oom-kill:|I/O error|EXT4-fs error|emounting filesystem read-only|nf_conntrack: table full|SYN flooding' | tail -n 40 | awk '
 { t=$1; sub(/\..*/,"",t); sub(/^[^ ]+ [^ ]+ kernel: /,"")
   if(/^oom-kill:/){ cg=match($0,/task_memcg=[^,]*/)?substr($0,RSTART+11,RLENGTH-11):""; next }

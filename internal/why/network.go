@@ -229,7 +229,7 @@ func (j *judge) unreached() bool {
 			j.fact("Последний чужой запрос по https дошел в " + stamp(l.SeenTil, j.a.Asked))
 		}
 		switch {
-		case !j.w.Shared && silence <= j.Took+3*time.Second:
+		case !j.w.Shared && j.w.Now.Sub(l.SiteTil) <= j.Took+3*time.Second:
 			j.a.Who = Me
 			j.todo("проверить по шагам отсюда", "tim site steps "+j.r.Host)
 			return j.say("here-only", "Отсюда с сайтом не соединиться, а другим сервер отвечает")

@@ -3,7 +3,9 @@ package srvinfo
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -338,6 +340,121 @@ func TestWhySeen(t *testing.T) {
 	}
 }
 
+// Тот же журнал в другом log_format рассказывает то же самое, а строки соседнего сайта в нем не считаются.
+func TestWhyFormats(t *testing.T) {
+	usual := regexp.MustCompile(`(?m)^(\S+) - - \[([^\]]+)\] "(\S+) (\S+) (\S+)" (\d+) 5 "-" "([^"]*)"$`)
+	log := hits("9000:200:300", "100:200:40", "60:502:1", "59:200:40", "19:502:15") + fmt.Sprintf("192.0.2.9 - - [%s] \"GET / HTTP/2.0\" 502 5 \"-\" \"Mozilla/5.0 (Macintosh) tim\"\n", stampAgo(2))
+	read := func(log, format string) string {
+		out := digest(t, "COMMON=1; FMT='"+format+"'; outages /a.log", log)
+		_, out, _ = strings.Cut(out, "seen|") // до этого - сколько всего строк, вместе с соседними
+		return out
+	}
+	want := read(log, "")
+	if !strings.Contains(want, "\no|r|") || !strings.Contains(want, "\nme|192.0.2.9\n") {
+		t.Fatalf("образец пуст: %s", want)
+	}
+	for format, line := range map[string]string{
+		`$time_iso8601 $remote_addr $host "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" cache=$upstream_cache_status rt=$request_time`: `ISO IP HOST "METHOD URL PROTO" CODE 5 "-" "AGENT" cache=- rt=0.087`,
+		`$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$http_host" $request_time`:           `IP - - [LOCAL] "METHOD URL PROTO" CODE 5 "-" "AGENT" "HOST:443" 0.1`,
+		`{"t":"$time_iso8601","ip":"$remote_addr","host":"$host","uri":"$request_uri","proto":"$server_protocol","code":$status,"ua":"$http_user_agent"}`:       `{"t":"ISO","ip":"IP","host":"HOST","uri":"URL","proto":"PROTO","code":CODE,"ua":"AGENT"}`,
+		`ts=$msec ip=$remote_addr vhost=$host method=$request_method uri=$request_uri proto=$server_protocol status=$status ua="$http_user_agent"`:              `ts=UNIX.250 ip=IP vhost=HOST method=METHOD uri=URL proto=PROTO status=CODE ua="AGENT"`,
+	} {
+		other := usual.ReplaceAllStringFunc(log, func(l string) string {
+			f := usual.FindStringSubmatch(l)
+			at, err := time.Parse("02/Jan/2006:15:04:05 -0700", f[2])
+			if err != nil {
+				t.Fatal(err)
+			}
+			mine := strings.NewReplacer("ISO", at.Format("2006-01-02T15:04:05-07:00"), "UNIX", strconv.FormatInt(at.Unix(), 10), "LOCAL", f[2], "IP", f[1], "METHOD", f[3], "URL", f[4], "PROTO", f[5], "CODE", f[6], "AGENT", f[7], "HOST", "shop.example.com").Replace(line)
+			next := strings.NewReplacer("ISO", at.Format("2006-01-02T15:04:05-07:00"), "UNIX", strconv.FormatInt(at.Unix(), 10), "LOCAL", f[2], "IP", "192.0.2.77", "METHOD", "GET", "URL", "/", "PROTO", "HTTP/1.1", "CODE", "200", "AGENT", "x", "HOST", "blog.example.com").Replace(line)
+			return mine + "\n" + next
+		})
+		if got := read(other, format); got != want {
+			t.Errorf("%s\n%s\nжду\n%s", format, got, want)
+		}
+	}
+	w := ParseWhy("@@conf\ncommon /a.log\n" + digest(t, `echo @@log; FMT='$time_iso8601 $remote_addr "$request" $status'; outages /a.log`, "2026-12-25T23:06:30+00:00 192.0.2.7 \"GET / HTTP/2.0\" 200\n") + "\n@@end\n")
+	if !w.Shared || len(w.Logs) != 1 || !w.Logs[0].Readable() || !w.Logs[0].Nameless {
+		t.Errorf("без имени сайта общий журнал остается общим: %+v", w)
+	}
+}
+
+// Строку журнала наполовину пишет посетитель: подставить свой код, время или адрес он не должен.
+func TestWhyForged(t *testing.T) {
+	const js = `{"at":"$time_iso8601","ip":"$remote_addr","request":"$request","code":$status,"ua":"$http_user_agent"}`
+	for name, c := range map[string]struct{ format, line, want string }{
+		"обычная строка":              {js, `{"at":"2026-12-25T23:06:30+00:00","ip":"192.0.2.7","request":"GET / HTTP/2.0","code":502,"ua":"x"}`, "192.0.2.7 502 10 +0000"},
+		"дата в адресе страницы":      {js, `{"at":"2026-12-26T02:06:30+03:00","ip":"192.0.2.7","request":"GET /?t=2026-12-26T00:00:00+05:00 HTTP/2.0","code":502,"ua":"\"[25/Dec/2026:03:00:00 +0700]"}`, "192.0.2.7 502 10 +0300"},
+		"пробел в адресе":             {`ts=$msec ip=$remote_addr uri=$request_uri status=$status ua="$http_user_agent"`, `ts=1798239990.250 ip=192.0.2.7 uri=/? status=200 status=502 ua="x"`, ""},
+		"имя с кодом":                 {`ts=$msec ip=$remote_addr user=$remote_user status=$status ua="$http_user_agent"`, `ts=1798239990.250 ip=192.0.2.7 user=x status=200 status=502 ua="x"`, ""},
+		"имя со временем":             {`$remote_addr - $remote_user [$time_iso8601] "$request" $status "$http_user_agent"`, `192.0.2.7 - a [2026-12-25T02 [2026-12-25T23:06:30+00:00] "GET / HTTP/2.0" 502 "x"`, ""},
+		"имя без подвоха":             {`$remote_addr - $remote_user [$time_iso8601] "$request" $status "$http_user_agent"`, `192.0.2.7 - ivan [2026-12-25T23:06:30+00:00] "GET / HTTP/2.0" 502 "x"`, "192.0.2.7 502 10 +0000"},
+		"пустое имя сдвигает слова":   {`$time_iso8601 $remote_addr $remote_user $status $body_bytes_sent "$request" "$http_user_agent"`, `2026-12-25T23:06:30+00:00 192.0.2.7  502 157 "GET / HTTP/2.0" "x"`, ""},
+		"посетитель закрыл кавычку":   {"?", `{"at":"2026-12-25T23:06:30+00:00","ip":"192.0.2.7","request":"GET / HTTP/2.0","code":502,"ua":"x"}`, ""},
+		"nginx повторил запрос":       {`$remote_addr - $remote_user [$time_local] "$request" $upstream_status $status "$http_user_agent"`, `192.0.2.7 - - [25/Dec/2026:23:06:30 +0000] "GET / HTTP/2.0" 502, 200 200 "x"`, ""},
+		"код после ответа приложения": {`$remote_addr - $remote_user [$time_local] "$request" $upstream_status $status "$http_user_agent"`, `192.0.2.7 - - [25/Dec/2026:23:06:30 +0000] "GET / HTTP/2.0" 502 502 "x"`, "192.0.2.7 502 10 +0000"},
+		"адрес с портом":              {`$remote_addr:$remote_port - $remote_user [$time_local] "$request" ${status} "$http_user_agent"`, `2001:db8::7:40112 - - [25/Dec/2026:23:06:30 +0000] "GET / HTTP/2.0" 502 "x"`, "2001:db8::7 502 10 +0000"},
+		"адрес прислал посетитель":    {`$http_x_real_ip - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent"`, `192.0.2.7 - - [25/Dec/2026:23:06:30 +0000] "GET / HTTP/2.0" 502 5 "-" "x"`, "192.0.2.7 502 10 +0000"},
+		"кода на обычном месте нет":   {`$remote_addr - $remote_user [$time_local] "$request" $upstream_response_length $upstream_status $status "$http_user_agent"`, `192.0.2.7 - - [25/Dec/2026:23:06:30 +0000] "GET / HTTP/2.0" 512 200 200 "x"`, ""},
+	} {
+		// Свой запрос с адресом посетителя: по нему видно, какие адрес, код и время прочитаны.
+		out := digest(t, "FMT='"+c.format+"'; outages /a.log", strings.Replace(c.line, `"x"`, `"(Macintosh) tim"`, 1)+"\n")
+		if c.want == "" {
+			if !strings.Contains(out, "log|/a.log|1|1|") {
+				t.Errorf("%s: строка принята: %s", name, out)
+			}
+			continue
+		}
+		f := strings.Fields(c.want)
+		ago, _ := strconv.Atoi(f[2])
+		for _, want := range []string{"log|/a.log|1|0|", "me|" + f[0] + "\n", fmt.Sprintf("own|1|%d|%d|%s|", whyNow-ago, whyNow-ago, f[1]), "zone|" + f[3] + "\n"} {
+			if name != "дата в адресе страницы" || !strings.HasPrefix(want, "own|") && !strings.HasPrefix(want, "me|") {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s: нет %q в %s", name, want, out)
+				}
+			}
+		}
+	}
+}
+
+// Общий журнал с именем сайта: сбой соседа не наш, но его посетители доказывают, что до сервера доходят.
+func TestWhySorted(t *testing.T) {
+	line := func(ago int, ip, host, code, agent string) string {
+		return fmt.Sprintf("%s %s %s \"GET / HTTP/2.0\" %s 5 \"%s\"\n", time.Unix(int64(whyNow-ago), 0).UTC().Format("2006-01-02T15:04:05-07:00"), ip, host, code, agent)
+	}
+	read := func(log string) Why {
+		return ParseWhy("@@conf\nconf|files\nblock exact\nname blog.example.com\nname shop.example.com\ncommon /a.log\n" +
+			digest(t, `echo @@log; COMMON=1; HU='blog.example.com shop.example.com _'; FMT='$time_iso8601 $remote_addr $host "$request" $status $body_bytes_sent "$http_user_agent"'; outages /a.log`, log) + "\n@@end\n")
+	}
+	log := ""
+	for ago := 9000; ago > 0; ago -= 30 {
+		log += line(ago, "192.0.2.40", "blog.example.com", "502", "x")
+		if ago == 390 {
+			log += line(ago, "192.0.2.41", "shop.example.com", "200", "x")
+		}
+		if ago == 90 {
+			log += line(ago, "192.0.2.41", "SHOP.example.com:443", "502", "x")
+		}
+	}
+	w := read(log + line(3, "192.0.2.9", "shop.example.com", "502", "(Macintosh) tim"))
+	l := w.Logs[0]
+	if w.Shared || len(l.Outages) != 2 || whyNow-l.Outages[0].From.Unix() != 90 || l.Outages[0].Bad != 1 || l.Own != 1 || l.OwnHit.IsZero() || l.Nameless {
+		t.Errorf("свой сбой: %+v", w)
+	}
+	if whyNow-l.SeenTil.Unix() != 30 || whyNow-l.SiteTil.Unix() != 90 {
+		t.Errorf("последний на сервере %v, к сайту %v", l.SeenTil, l.SiteTil)
+	}
+	if l = read(log + line(3, "192.0.2.9", "127.0.0.1", "502", "(Macintosh) tim")).Logs[0]; !l.Nameless || l.Own != 0 {
+		t.Errorf("CDN подменил Host, а запрос назван непришедшим: %+v", l)
+	}
+	if l = read(strings.NewReplacer("shop.", "shop2.", "SHOP.", "shop2.").Replace(log)).Logs[0]; !l.Nameless {
+		t.Errorf("строк сайта нет, а журнал назван полным: %+v", l)
+	}
+	if w = read(strings.ReplaceAll(log, " blog.example.com", "")); !w.Shared {
+		t.Errorf("в большинстве строк имени нет, а журнал разобран: %+v", w)
+	}
+}
+
 func TestWhyBans(t *testing.T) {
 	const self = "198.51.100.7"
 	for name, c := range map[string]struct {
@@ -405,7 +522,7 @@ func TestWhyBlock(t *testing.T) {
 		"у блока на 80 одна старая ссылка ведет на https": {`server { listen 80; server_name a.test; } server { listen 80; server_name shop.example.com; rewrite ^/news/(.*)$ https://news.test/$1 permanent; location / { proxy_pass http://127.0.0.1:3000; } access_log /l/80.log; }`,
 			"block exact\nname shop.example.com\naccess_log /l/80.log\nerror_log /var/log/nginx/error.log error\nproxy_pass http://127.0.0.1:3000"},
 		"сосед с общим журналом закрыт на 503": {`server { listen 443 ssl; server_name shop.example.com; } server { listen 443 ssl; server_name b.test; return 503; }`,
-			"block exact\nname shop.example.com\naccess_log /var/log/nginx/access.log\nerror_log /var/log/nginx/error.log error\ncommon"},
+			"block exact\nname shop.example.com\naccess_log /var/log/nginx/access.log\nerror_log /var/log/nginx/error.log error\ncommon /var/log/nginx/access.log"},
 		"то же имя на 8443 и на 443": {`server { listen 8443 ssl; server_name shop.example.com; access_log /l/admin.log; } server { listen 443 ssl; server_name shop.example.com; access_log /l/a.log; error_log off; }`,
 			"block exact\nname shop.example.com\naccess_log /l/a.log\nerror_log /usr/share/nginx/off error"},
 		"на 443 чужая маска, а имя на 80": {`server { listen 80; server_name shop.example.com; access_log /l/80.log; } server { listen 443 ssl; server_name *.example.com; access_log /l/w.log; }`,
@@ -413,9 +530,12 @@ func TestWhyBlock(t *testing.T) {
 		"имя есть только на 80, https принимает другой": {onlyPlain,
 			"block plain\nname shop.example.com\nalso b.test\naccess_log /l/80.log\nerror_log /var/log/nginx/error.log error"},
 		"общий журнал, иконка без журнала": {`access_log /l/all.log; server { listen 443 ssl; server_name shop.example.com; root /var/www/a; location = /favicon.ico { access_log off; } location = /50x.html { root /usr/share/nginx/html; } } server { listen 443 ssl; server_name b.test; location / { return 200; } }`,
-			"block exact\nname shop.example.com\nroot /var/www/a\naccess_log /l/all.log\nerror_log /var/log/nginx/error.log error\ncommon"},
+			"block exact\nname shop.example.com\nroot /var/www/a\naccess_log /l/all.log\nerror_log /var/log/nginx/error.log error\ncommon /l/all.log"},
 		"журнал с задержкой и в syslog": {`server { listen 443 ssl; server_name shop.example.com; access_log /l/a.log combined buffer=32k; access_log syslog:server=192.0.2.5; error_log /l/e.log crit; }`,
 			"block exact\nname shop.example.com\naccess_log /l/a.log soft\naccess_log syslog:server=192.0.2.5\nerror_log /l/e.log crit"},
+		"свой формат журнала": {`log_format  main escape=json  '$time_iso8601 $host "$request" $status '
+    "\"$http_user_agent\" rt=$request_time"; access_log /l/a.log main; server { listen 443 ssl; server_name shop.example.com; }`,
+			"block exact\nname shop.example.com\naccess_log /l/a.log main\nformat /l/a.log $time_iso8601 $host \"$request\" $status \"$http_user_agent\" rt=$request_time\nerror_log /var/log/nginx/error.log error"},
 		"приложение по имени": {`upstream app { server 127.0.0.1:3000 weight=2; server 127.0.0.1:3009 down; server unix:/run/app.sock backup; } server { listen 443 ssl; server_name shop.example.com; location / { proxy_pass http://app/x; } }`,
 			"block exact\nname shop.example.com\naccess_log /var/log/nginx/access.log\nerror_log /var/log/nginx/error.log error\nproxy_pass http://app/x\nup app 127.0.0.1:3000 unix:/run/app.sock"},
 	} {

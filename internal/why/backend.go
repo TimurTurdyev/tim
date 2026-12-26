@@ -240,7 +240,10 @@ func (j *judge) unitOf(addr string) string {
 	if !strings.Contains(sock, "php") && !strings.Contains(sock, "fpm") { // puma и gunicorn тоже слушают сокеты
 		return ""
 	}
-	fpm := slices.DeleteFunc(known, func(u string) bool { return !strings.Contains(u, "fpm") })
+	fpm := slices.DeleteFunc(known, func(u string) bool { // notify@php8.2-fpm.service - не PHP, а сообщение о нем
+		name, _, _ := strings.Cut(u, "@")
+		return !strings.Contains(name, "fpm")
+	})
 	if v := digits.FindStringSubmatch(sock); v != nil {
 		fpm = slices.DeleteFunc(fpm, func(u string) bool { m := digits.FindStringSubmatch(u); return m == nil || m[1]+m[2] != v[1]+v[2] })
 	}

@@ -71,7 +71,8 @@ type Why struct {
 	Conf     string   // files - прочитан целиком; part, none - нет
 	Block    string   // как nginx узнал сайт: exact, wild, regex; default - своего блока нет, plain - он есть, но без https
 	Names    []string
-	Shared   bool                // журнал запросов общий с другими сайтами
+	Shared   bool                // журнал запросов общий с другими сайтами, и строки по сайтам не разобрать
+	common   []string            // журналы, куда пишут и другие сайты
 	SoftLog  bool                // в журнал запросов попадает не все или не сразу
 	Pools    map[string][]string // upstream: имя - адреса
 	CutAt    time.Time           // последняя запись журнала ошибок, которую nginx обрезал: чья она, не видно
@@ -110,9 +111,11 @@ func (d WhyDisk) Full() bool { return d.Free <= 1<<20 || d.Inodes == 0 }
 // WhyLog: один журнал запросов.
 type WhyLog struct {
 	Path              string
-	Lines, Strange    int // Strange - строки в чужом формате
-	Seen              int // запросов по https от чужих внешних адресов за сутки
+	Lines, Strange    int  // Strange - строки в чужом формате
+	Sorted            bool // в строках есть имя сайта, и чужие отброшены
+	Seen              int  // запросов по https от чужих внешних адресов за сутки
 	SeenFrom, SeenTil time.Time
+	SiteTil           time.Time            // последний из них к этому сайту: в общем журнале Seen считает и соседей
 	Recent            int                  // из них за последние 3 часа
 	Gap               time.Duration        // и самая долгая пауза между ними
 	Good              map[string]time.Time // последний хороший ответ: Main и Any
@@ -319,8 +322,9 @@ func (w *Why) conf(lines []string) {
 		}
 		f := strings.Fields(l)
 		switch {
-		case l == "common":
+		case len(f) > 0 && f[0] == "common":
 			w.Shared = true
+			w.common = append(w.common, plain(strings.Join(f[1:], " ")))
 		case len(f) < 2:
 		case f[0] == "block":
 			w.Block = f[1]
@@ -366,7 +370,7 @@ func (w *Why) logs(lines []string) {
 	for _, l := range lines {
 		f := fields(l, 10)
 		if f[0] == "log" {
-			w.Logs = append(w.Logs, WhyLog{Path: plain(f[1]), Lines: number(f[2]), Strange: number(f[3]), Who: map[string]WhyWho{}, Good: map[string]time.Time{}})
+			w.Logs = append(w.Logs, WhyLog{Path: plain(f[1]), Lines: number(f[2]), Strange: number(f[3]), Sorted: f[4] == "1", Who: map[string]WhyWho{}, Good: map[string]time.Time{}})
 			cur = &w.Logs[len(w.Logs)-1]
 			if cur.Lines > 0 && !cur.Readable() {
 				w.Unread = append(w.Unread, WhyUnread{WhyRequests + " " + cur.Path, "format"})
@@ -379,7 +383,7 @@ func (w *Why) logs(lines []string) {
 		switch f[0] {
 		case "seen":
 			cur.Seen, cur.SeenFrom, cur.SeenTil = number(f[1]), moment(f[2]), moment(f[3])
-			cur.Recent, cur.Gap = number(f[4]), time.Duration(number(f[5]))*time.Second
+			cur.Recent, cur.Gap, cur.SiteTil = number(f[4]), time.Duration(number(f[5]))*time.Second, moment(f[6])
 		case "good":
 			cur.Good[f[1]] = moment(f[2])
 		case "own":
@@ -390,6 +394,9 @@ func (w *Why) logs(lines []string) {
 		case "who":
 			cur.Who[f[1]] = WhyWho{number(f[2]), number(f[3]), f[4] == "1"}
 		}
+	}
+	if len(w.Logs) > 0 {
+		w.Shared = slices.ContainsFunc(w.Logs, func(l WhyLog) bool { return slices.Contains(w.common, l.Path) && (!l.Sorted || !l.Readable()) })
 	}
 }
 
