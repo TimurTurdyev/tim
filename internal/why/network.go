@@ -1,6 +1,7 @@
 package why
 
 import (
+	"cmp"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -23,6 +24,9 @@ var webs = []string{"nginx", "apache2", "httpd", "caddy", "haproxy", "angie", "d
 
 // heavy: с такой ошибкой веб-сервер не принимает новых соединений.
 var heavy = regexp.MustCompile(`\[(?:crit|alert|emerg)\]|worker_connections|Too many open files`)
+
+// portTaken: порт занят - словами nginx и Caddy, потом Apache.
+var portTaken = regexp.MustCompile(`:(\d+)(?: failed \(98:|: bind: address already in use)|AH00072: .*:(\d+)\b`)
 
 // webDown: с сайтом не соединиться, и 443 на сервере никто не слушает.
 func (j *judge) webDown() bool {
@@ -57,6 +61,9 @@ func (j *judge) webDown() bool {
 	blank := j.lastGood().IsZero()
 	if j.fallen(unit, e, "порт 443 никто не слушает"); j.w.WebOn && blank {
 		j.a.Sure = Near // ответов сайта журнал не помнит, и держал ли 443 именно он, не видно
+		if j.w.Block == "plain" {
+			j.fact("В " + j.web() + " этот сайт записан только для http: https за него принимал " + unit + " или он не настроен вовсе")
+		}
 		return true
 	}
 	j.since(e.At)
@@ -84,6 +91,39 @@ func (j *judge) fallen(unit string, e srvinfo.WhyEvent, so string) bool {
 	return j.say("web-down", unit+" "+happens[e.Kind]+": "+so)
 }
 
+// emerged: последнее, что было с веб-сервером, - неудачный запуск, и причина известна.
+func (j *judge) emerged(e srvinfo.WhyEvent) bool {
+	return j.w.Emerg.Text != "" && (e.Kind == srvinfo.StartFailed || e.Kind == srvinfo.Failed) && e.At.Sub(j.w.Emerg.At).Abs() < slack
+}
+
+// occupied: какой порт помешал веб-серверу запуститься.
+func (j *judge) occupied() string {
+	if m := portTaken.FindStringSubmatch(j.w.Emerg.Text); m != nil {
+		return cmp.Or(m[1], m[2])
+	}
+	return ""
+}
+
+// taken: веб-сервер не запустился, потому что его порт занял кто-то другой.
+func (j *judge) taken() bool {
+	port := j.occupied()
+	e, _ := j.last(j.w.WebUnit + ".service")
+	if port == "" || j.w.WebOn || !j.emerged(e) && j.w.Web != srvinfo.Caddy {
+		return false
+	}
+	j.a.Who = All
+	if j.emerged(e) {
+		j.since(e.At)
+	}
+	text := j.web() + " не запустился: порт " + port + " занят"
+	if by := j.holder(); by != "" && port == "443" {
+		text += ", его держит " + by
+	}
+	j.a.Proof = &Proof{Line: srvinfo.Redact(j.w.Emerg.Text), Source: "журнал " + j.web(), At: j.w.Emerg.At}
+	j.remote("посмотреть, кто его занял", "ss -tlnp", "")
+	return j.say("port-taken", text)
+}
+
 // check: чем проверить настройку веб-сервера.
 func (j *judge) check() {
 	switch j.w.Web {
@@ -91,6 +131,8 @@ func (j *judge) check() {
 		j.remote("проверить настройку", "nginx -t", "")
 	case srvinfo.Apache:
 		j.remote("проверить настройку", "apachectl configtest", "")
+	case srvinfo.Caddy:
+		j.remote("проверить настройку", "-H -u caddy caddy validate --config /etc/caddy/Caddyfile", "")
 	}
 }
 
@@ -167,6 +209,9 @@ func (j *judge) closed(silent bool) bool {
 
 // handshake: порт отвечает, а рукопожатие не проходит. По журналу запросов такое не разобрать: старые соединения живут и дальше.
 func (j *judge) handshake() bool {
+	if j.uncertified() {
+		return true
+	}
 	for _, e := range j.w.Errors {
 		if heavy.MatchString(e.Text) && j.w.Now.Sub(e.Last) < fresh {
 			j.fact("В журнале ошибок " + j.web() + ": " + named(e))
@@ -229,6 +274,7 @@ func (j *judge) renewed() bool {
 		j.a.Proof = &Proof{Line: c.Path + " действует до " + c.Till.Local().Format("02.01.2006"), Source: "сертификат из настройки " + j.web(), At: j.w.Now}
 		j.remote("перечитать настройки", "systemctl reload", j.w.WebUnit)
 		return j.say("cert-reload", "Новый сертификат уже на сервере, но "+j.web()+" показывает прежний, просроченный")
+	case j.unrenewed():
 	case j.a.Key == "cert-expired" && slices.ContainsFunc(j.w.Certs, func(c srvinfo.WhyCert) bool { return strings.Contains(c.Path, "/letsencrypt/") }):
 		j.remote("посмотреть, почему он не продлился", "certbot renew --dry-run", "")
 	}

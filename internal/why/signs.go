@@ -12,7 +12,7 @@ import (
 
 // signs по порядку: первое совпадение и есть ответ. Отказ в соединении сам по себе ничего не говорит о базе: так же
 // выглядит недоступный чужой сервис, поэтому нужна и ее примета. Ошибки PHP у веб-серверов общие.
-var signs = slices.Concat(nginxSigns, apacheSigns)
+var signs = slices.Concat(nginxSigns, apacheSigns, caddySigns)
 
 var nginxSigns = []sign{
 	{re: regexp.MustCompile(`No space left on device|Disk quota exceeded`), key: "space", text: "Кончилось место на диске"},
@@ -152,6 +152,8 @@ func (j *judge) fits(key string, e srvinfo.WhyError) bool {
 		return status == 502 || status == 503 || auth || j.kind == cut
 	case "limited":
 		return status == 503 || status == 429
+	case "visitor":
+		return false // у запроса tim нет тела
 	case "rule": // error_page 403 =404 прячет запрет
 		return status == 403 || status == 404
 	case "noindex", "ext":

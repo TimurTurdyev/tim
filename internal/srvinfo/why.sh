@@ -16,12 +16,13 @@ state() {
   elif [ -e "$1" ]; then echo special
   elif [ -x "$(dirname "$1")" ] || [ -n "$S" ]; then echo none; else echo denied; fi
 }
-# tail отдает старое первым: если время вышло, пропало самое свежее, и об этом говорит метка \001late.
-rd() { [ "$(state "$1")" = ok ] || return 0; LONG=; if [ -n "$TO" ]; then LONG=$(left); [ "$LONG" -gt 0 ] || { printf '\n\001late\n'; return 0; }; LONG="timeout $LONG"; fi
-  case $1 in journal:*) $LONG $S journalctl -q --no-pager -o cat --since "@$FROM" -u "${1#journal:}" 2>/dev/null | tail -c "$2"; return;; esac
-  if [ -r "$1" ]; then $LONG $NICE tail -c "$2" "$1"; else $S $LONG $NICE tail -c "$2" "$1"; fi 2>/dev/null; case $? in 124|137|143) printf '\n\001late\n';; esac; }
+# Старое идет первым: если время вышло, пропало самое свежее, и об этом говорит метка \001late.
+# У журнала службы нет размера, поэтому берем последние строки. KEEP - сколько секунд оставить тому, что читают после.
+rd() { [ "$(state "$1")" = ok ] || return 0; LONG=; if [ -n "$TO" ]; then LONG=$(left); case $1 in journal:*) LONG=$((LONG - ${KEEP:-0}));; esac; [ "$LONG" -gt 0 ] || { printf '\n\001late\n'; return 0; }; LONG="timeout $LONG"; fi
+  case $1 in journal:*) $LONG $S $NICE journalctl -q --no-pager -o cat -u "${1#journal:}" -n $(($2 / 800));;
+  *) if [ -r "$1" ]; then $LONG $NICE tail -c "$2" "$1"; else $S $LONG $NICE tail -c "$2" "$1"; fi;; esac 2>/dev/null; case $? in 124|137|143) printf '\n\001late\n';; esac; }
 # prev <журнал> <сколько байт>: вчерашний файл после ротации, если он еще о нужном времени.
-prev() { case $1 in journal:*) return 0;; esac; [ "$2" -gt 0 ] || return 0; o=$($S sh -c 'ls -td "$1".1 "$1".1.gz "$1"-2[0-9]* 2>/dev/null' sh "$1" 2>/dev/null | grep -E '[.-][0-9]+(\.gz)?$' | head -1); [ -n "$o" ] || return 0
+prev() { case $1 in journal:*) return 0;; esac; [ "$2" -gt 0 ] || return 0; o=$($S sh -c 'ls -td "$1".1 "$1".1.gz "$1"-2[0-9]* 2>/dev/null' sh "$1" 2>/dev/null | grep -E '[.-][0-9]+(\.gz)?$' | head -1); [ "$WEB" != caddy ] || o=$(caddy_prev "$1"); [ -n "$o" ] || return 0
   o_at=$({ stat -c %Y "$o" || $S stat -c %Y "$o"; } 2>/dev/null); [ "${o_at:-0}" -ge "$FROM" ] || return 0
   case $o in *.gz) $TO $S $NICE zcat "$o" 2>/dev/null | tail -c "$2";; *) rd "$o" "$2";; esac; }
 size() { case $1 in journal:*) echo 0; return;; esac; { stat -c %s "$1" || $S stat -c %s "$1"; } 2>/dev/null || echo 0; }
@@ -175,7 +176,8 @@ $0=="\001late"{ late=1; next }
   if(our && s>=NOW-120) near[ip]
   alien=byhost && host!=SITE; if(!alien) here=1
   # Когда начался наш запрос, когда сайт отвечал ошибкой и что еще открывали: в журнале самого PHP ни страницы, ни посетителя нет.
-  if(APACHE && s>=NOW-120){ if(MARK!="" && index($0,MARK)) begun=s; else if(url==PAGE && !alien && (our || !COMMON && ip==SELF) && s>last_) last_=s; if(!alien && c>=500 && nf<500){ nf++; fails=fails s " " }
+  sent=s>=NOW-120 && MARK!="" && index($0,MARK); if(sent) begun=s
+  if(APACHE && s>=NOW-120){ if(!sent && url==PAGE && !alien && (our || !COMMON && ip==SELF) && s>last_) last_=s; if(!alien && c>=500 && nf<500){ nf++; fails=fails s " " }
     z=url; sub(/\?.*/,"",z); if(!alien && z ~ /^\/[A-Za-z0-9_.\/-]*[.]php$/ && z !~ /\/index[.]php$/ && tolower(z)!=PP && !(z in Op) && nop<300){ Op[z]; nop++; opened=opened z " " } }
   if(s<FROM) next
   if(!c) next
@@ -218,10 +220,10 @@ $1=="timer"{ T[$2]; next }
 END{ for(i=1;i<=n;i++) if(C[K[i]]<=12 && L[i] !~ /[|](motd-news|update-notifier-[a-z]*|sysstat-[a-z]*|sa[12]|systemd-tmpfiles-clean|atop-rotate|e2scrub_[a-z]*|dpkg-db-backup|fwupd-refresh|cron[.]hourly)[|]/) print L[i] }'; }
 # faults: журнал ошибок со входа - в разные ошибки со счетом. Имена наших блоков в HU, "_" - блок без имени.
 # Имена идут через окружение: в -v awk разбирает обратную косую черту, а она бывает в регулярном имени.
-faults() { H=" $HU " AU=" $AU " ME=" $ME " PAGE="$PAGE" $NICE awk -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v NET="$NET" -v PAST="${PAST:-0}" -v WINS="$WINS" -v CODE="$CODE" "$CIV$ADD"'
+faults() { H=" $HU " AU=" $AU " ME=" $ME " PAGE="$PAGE" MARK="$MARK" $NICE awk -v MARKED="${BEGUN:+1}" -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v NET="$NET" -v PAST="${PAST:-0}" -v WINS="$WINS" -v CODE="$CODE" "$CIV$ADD"'
 BEGIN{ if(PAST){ nw=split(WINS,W0," "); for(i=1;i<=nw;i++){ split(W0[i],w1,"-"); W2[i]=substr(W0[i],length(w1[1])+length(w1[2])+3); W0[i]=w1[1]; W1[i]=w1[2]; if(W2[i]!="") Lone[W2[i]] } }
-  H=ENVIRON["H"]; AU=ENVIRON["AU"]; ME=ENVIRON["ME"]; PAGE=ENVIRON["PAGE"] }
-function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r,nofile){ if(m=="") return
+  H=ENVIRON["H"]; AU=ENVIRON["AU"]; ME=ENVIRON["ME"]; PAGE=ENVIRON["PAGE"]; MARK=ENVIRON["MARK"] }
+function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r,nofile,tag){ if(m=="") return
   t=civ(substr(m,1,4),substr(m,6,2),substr(m,9,2))*86400+substr(m,12,2)*3600+substr(m,15,2)*60+substr(m,18,2)-tz(OFF); if(!first) first=t; if(t<FROM) return
   if(PAST){ x=match(m,/, request: "[A-Z]+ [^ "?]*/)?tolower(substr(m,RSTART,RLENGTH)):""; sub(/^.* /,"",x); if(!(x in Lone)) x=""
     for(win=nw;win>0;win--) if(W2[win]==x && t>=W0[win]-10 && t<=W1[win]+10) break; if(!win) return }
@@ -231,7 +233,10 @@ function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r,nofile){ if(m=="") ret
   else { if(length(m)>=2000) cut=t; if(m !~ /^[^\[]*\[(crit|alert|emerg)\]/) return } # длинную запись nginx обрезает, и чья она - не видно
   hand=(m ~ /while SSL handshaking$/)
   if(match(r,/, server: [^,]*/)){ sv=" " (RLENGTH>10?substr(r,RSTART+10,RLENGTH-10):"_") " "; if(!hand && !index(H,sv)){ if(!index(AU,sv)) return; next_=1 } }
-  mine=(t>=NOW-120 && cl!="" && index(ME," " cl " ") && (hand || index(r,"request: \"GET " PAGE " "))) ? 1 : 0
+  # Referer nginx дописывает к каждой записи о запросе: 1 - наша метка, 2 - метка прошлой проверки. Без метки судим по адресу, если
+  # в журнале запросов она не попалась: Referer бывает и вырезан по дороге.
+  tag=index(r,"?tim=") ? (MARK!="" && index(r,"?tim=" MARK "\"") ? 1 : 2) : 0
+  mine=(t>=NOW-120 && cl!="" && (tag==1 || !tag && (hand || !MARKED) && index(ME," " cl " ")) && (hand || index(r,"request: \"GET " PAGE " "))) ? 1 : 0
   if(nofile && !mine) return # чужие ищут что угодно
   if(next_ && !mine) return # это блок соседнего сайта, и чужие ошибки в нем не о нас
   if(hand && (!mine || NET!=1)) return # чужие рукопожатия о сайте не говорят: в них нет имени
@@ -306,6 +311,19 @@ for p in /proc/[0-9]*; do
   x=$($S readlink "$p/exe" 2>/dev/null); x=${x% (deleted)}; case ${x##*/} in nginx|apache2|httpd|caddy) ;; *) continue;; esac
   CMD=$c; BIN=$x; PID=${p#/proc/}
 done
+# Работает, но не держит ни 443, ни 80: впереди мог стоять другой, который за эти сутки остановился. Верим, если 443 пуст и к
+# сайту не соединиться или если имя сайта есть в его настройке.
+x=$(printf '%s\n' "$SOCKS" | awk '$4 ~ /:80$/'); case $x in *'"nginx"'*|*'"apache2"'*|*'"httpd"'*|*'"caddy"'*) x=no;; ''|*users:*) x=;; esac
+if [ $best -gt 0 ] && [ $best -lt 10 ] && [ -n "$SOCKS" ] && [ -z "$x" ]; then was=0; up=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+  for x in nginx:nginx:/etc/nginx apache:apache2:/etc/apache2 apache:httpd:/etc/httpd caddy:caddy:/etc/caddy; do k=${x%%:*}; c=${x##*:}; x=${x#*:}
+    [ -d "$c" ] || continue
+    x=$($TO systemctl show -p ActiveState -p UnitFileState -p InactiveEnterTimestampMonotonic "${x%:*}" 2>/dev/null | sort | tr '\n' ' ')
+    case $x in "ActiveState=active "*|"ActiveState=reloading "*) continue;; *" UnitFileState=enabled"*) ;; *) continue;; esac
+    x=${x#*Monotonic=}; x=${x%% *}; case $x in ''|*[!0-9]*) x=0;; esac; x=$((x / 1000000)); [ $x -gt $was ] && [ $((up - x)) -lt "$SINCE" ] || continue
+    { [ -z "$W" ] && [ "$NET" = 1 ]; } || $TO $S grep -rqsF -- "$SITE" "$c" || continue
+    was=$x; WEB=$k; ON=; CMD=; BIN=; PID=
+  done
+fi
 # Ни один не работает: тот, что запускается сам, иначе тот, чьи настройки здесь лежат.
 [ -n "$WEB" ] || for x in nginx:nginx apache:apache2 apache:httpd caddy:caddy; do [ "$($TO systemctl is-enabled "${x#*:}" 2>/dev/null)" = enabled ] && { WEB=${x%:*}; break; }; done
 [ -n "$WEB" ] || for x in nginx:/etc/nginx/nginx.conf apache:/etc/apache2/apache2.conf apache:/etc/httpd/conf/httpd.conf caddy:/etc/caddy/Caddyfile; do [ -f "${x#*:}" ] && { WEB=${x%%:*}; break; }; done
@@ -317,7 +335,7 @@ if [ -n "$SOCKS" ]; then echo "443|$([ -n "$W" ] && echo listen || echo silent)|
 else echo "443|unknown|"; fi
 
 echo @@conf
-N=; HOW=none
+N=; HOW=none; LACK= # LACK: чего не хватило, если у веб-сервера есть своя причина
 nginx_conf() {
 # nginx -T здесь не годится: он создает недостающие журналы и pid. Файлы читаем сами, по include.
 CONF=; PRE=$(printf '%s' "$CMD" | sed -n 's/.* -p *\([^ ]*\).*/\1/p'); c=$(printf '%s' "$CMD" | sed -n 's/.* -c *\([^ ]*\).*/\1/p'); case $c in ''|/*) ;; *) c="$PRE/$c";; esac
@@ -451,7 +469,7 @@ END{ walk(MAIN,0); if(!b) exit
 # Конец настроек nginx.
 }
 case $WEB in apache) apache_conf;; caddy) caddy_conf;; *) nginx_conf;; esac
-echo "conf|$HOW"; [ "$HOW" != none ] || [ -z "$ON" ] || { echo "src|настройки веб-сервера|none"; echo "src|журнал ошибок|none"; }
+echo "conf|$HOW"; [ "$HOW" != none ] || [ -z "$ON" ] || { echo "src|настройки веб-сервера|${LACK:-none}"; [ -n "$N" ] || echo "src|журнал ошибок|none"; }
 # Часть файлов закрыта, и нужного блока среди открытых нет: чужой блок за него не выдаем.
 case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок|${PARTLY:-denied}";; esac
 [ "$HOW" != part ] || echo "src|настройки веб-сервера|${PARTLY:-denied}"
@@ -472,7 +490,7 @@ done
 for d in $DIRS; do echo "logs|$($TO df -kP "$d" 2>/dev/null | awk 'NR==2{print $6}')"; done | sort -u
 
 echo @@log
-MOST=67108864; [ -z "$PAST" ] || MOST=268435456 # за сутки пишут больше, чем за последние часы
+MOST=67108864; JOUR=$MOST; [ -z "$PAST" ] || { MOST=268435456; JOUR=134217728; } # за сутки пишут больше, чем за последние часы, а журнал службы читается медленнее файла
 ME=$SELF; WINS=; BEGUN=; FAILS=; OPENED=; FALLS=; NOFF= # пояс для error.log: nginx живет с тем, с каким запустился, а виден он только в журнале запросов
 for f in $A; do
   late "журнал запросов" && break
@@ -480,7 +498,8 @@ for f in $A; do
   FMT=$(printf '%s\n' "$N" | awk -v F="$f" '$1=="format" && $2==F{print substr($0,length(F)+9); exit}')
   COMMON=$(printf '%s\n' "$N" | grep -cxF "common $f")
   case ${HTTPS:-} in *" $f "*) TLS=1;; *) TLS=;; esac
-  R=$({ prev "$f" $((MOST - $(size "$f"))); rd "$f" $MOST; } | requests | outages "$f")
+  M=$MOST; case $f in journal:*) M=$JOUR;; esac
+  R=$({ prev "$f" $((M - $(size "$f"))); KEEP=9; rd "$f" "$M"; } | requests | outages "$f")
   BEGUN=${BEGUN:-$(printf '%s\n' "$R" | sed -n 's/^begun|//p')}
   FAILS=$FAILS$(printf '%s\n' "$R" | sed -n 's/^fails|//p')
   OPENED=$OPENED$(printf '%s\n' "$R" | sed -n 's/^opened|//p')
@@ -496,7 +515,9 @@ echo @@errors
 HU=$(printf '%s\n' "$N" | awk '$1=="name"{printf "%s ",$2} $1=="block" && $2=="default"{printf "_ "}')
 AU=$(printf '%s\n' "$N" | awk '$1=="also"{printf "%s ",$2}')
 ER=$(for f in $E; do st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал ошибок $f|$st"; continue; }
-if [ -n "$PAST" ]; then R=$({ prev "$f" $((MOST / 4 - $(size "$f"))); rd "$f" $((MOST / 4)); } | mistakes); else R=$(rd "$f" 8388608 | mistakes); fi
+# В журнале службы рядом с ошибками лежат и запросы, поэтому строк нужно больше.
+if [ -n "$PAST" ]; then M=$((MOST / 4)); else M=8388608; fi; case $f in journal:*) M=$JOUR;; esac
+if [ -n "$PAST" ]; then R=$({ prev "$f" $((M - $(size "$f"))); rd "$f" "$M"; } | mistakes); else R=$(rd "$f" "$M" | mistakes); fi
 printf '%s\n' "$R" | grep -v '^[ep]|'; printf '%s\n' "$R" | grep '^e|' | sort -t'|' -k5,5nr -k3,3nr | head -20; printf '%s\n' "$R" | grep '^p|' | sort -t'|' -k2,2n -k5,5nr | awk -F'|' '++c[$2]<=6'
 done)
 printf '%s\n' "$ER"
@@ -554,8 +575,8 @@ END{ for(i=1;i<=n;i++){ u=e[i]; split(l[i],q,"|"); if(q[3]!="start") fell[u]=q[2
   { $TO $J -q --no-pager -o short-unix --since "@$FROM" SYSLOG_IDENTIFIER=CRON + SYSLOG_IDENTIFIER=CROND 2>/dev/null | grep ') CMD ('
     $TO systemctl list-timers --all --no-legend --no-pager 2>/dev/null | awk '{print "timer " $NF}'
     $TO $J -q --no-pager -o json --output-fields=UNIT --since "@$FROM" _PID=1 MESSAGE_ID=7d4958e842da4a758f6c1cdc7b36dcc5 2>/dev/null; } | plans | tail -n 200
-  case $WEB in apache) [ -n "$ON" ] || apache_emerg;; caddy) [ -n "$ON" ] || caddy_emerg;; esac
-  [ -n "$ON" ] || [ "$WEB" != nginx ] || $TO $J -q --no-pager -o short-unix --since "@$FROM" -u nginx 2>/dev/null | grep '\[emerg\]' | tail -n 1 | awk '{ t=$1; sub(/\..*/,"",t); sub(/^.*\[emerg\] /,""); sub(/^[0-9#]+: /,""); sub(/ \(SSL: .*/,""); gsub(/\|/," "); print "n|" t "|" substr($0,1,240) }'
+  case $WEB in apache) [ -n "$ON" ] || apache_emerg;; caddy) caddy_emerg;; esac
+  [ -n "$ON" ] || [ "$WEB" != nginx ] || $TO $J -q --no-pager -o short-unix --since "@$FROM" -u nginx 2>/dev/null | grep '\[emerg\]' | tail -n 20 | awk '/still could not bind/{ next } { l=$0 } END{ $0=l; if(l=="") exit; t=$1; sub(/\..*/,"",t); sub(/^.*\[emerg\] /,""); sub(/^[0-9#]+: /,""); sub(/ \(SSL: .*/,""); gsub(/\|/," "); print "n|" t "|" substr($0,1,240) }'
 fi
 
 echo @@apt

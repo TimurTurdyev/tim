@@ -91,7 +91,7 @@ func Past(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Day {
 	}
 	d := Day{Site: a.Site, Asked: a.Asked, Now: r.Text, Open: a.Open, Server: to.Alias, Reached: j.reached(), Falls: []Fall{}}
 	for _, u := range w.Unread {
-		d.Unread = append(d.Unread, u.What+": "+unreadWhy[u.Why])
+		d.Unread = append(d.Unread, unread(u))
 	}
 	if !d.Reached && w.Conf == "files" && j.holder() == "" && (len(w.Names) == 0 || w.Block == "default") {
 		d.Key, d.Level, d.Text = "no-site", report.Warn, "На сервере "+to.Alias+" в "+webName(w)+" нет такого сайта"
@@ -114,7 +114,9 @@ func Past(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Day {
 			}
 		}
 		for _, e := range past.Episodes {
-			d.Falls = append(d.Falls, j.fallOf(e))
+			if f := j.fallOf(e); f.Key != "visitor" || f.Sure != Seen { // ошибки вызвал робот битыми запросами
+				d.Falls = append(d.Falls, f)
+			}
 		}
 		if past.Stray > 0 {
 			d.Facts = append(d.Facts, "Кроме этого, отдельных ответов с ошибкой: "+strconv.Itoa(past.Stray)+", последний в "+stamp(past.StrayLast, a.Asked))
@@ -138,7 +140,19 @@ func Past(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Day {
 	if n := len(d.Falls) - pastShown; n > 0 {
 		d.More, d.Falls = d.More+n, d.Falls[n:]
 	}
-	d.sum(past != nil && (!w.Shared || l.Sorted))
+	blind := ""
+	if past == nil || w.Shared && !l.Sorted {
+		blind = "журнал запросов сайта не разобрать"
+		if slices.Contains(w.Unread, srvinfo.WhyUnread{What: srvinfo.WhyRequests, Why: srvinfo.Turned}) {
+			blind = "журнал запросов сайта выключен"
+		} else if slices.ContainsFunc(w.Unread, func(u srvinfo.WhyUnread) bool {
+			return strings.HasPrefix(u.What, srvinfo.WhyRequests) && u.Why == srvinfo.TimedOut
+		}) {
+			blind = "журнал запросов сайта прочитан не до конца"
+		}
+	}
+	d.sum(blind)
+	d.caddyDay(j)
 	return d
 }
 
@@ -241,7 +255,7 @@ func frequent(times map[int]int, bad int) int {
 // fitted: такая ошибка объясняет такой ответ. Состояние служб сейчас о прошлом не говорит, поэтому отказ одного адреса
 // из нескольких объяснением не считается, пока не отказали и остальные.
 func (j *judge) fitted(key string, e srvinfo.WhyError) bool {
-	if key == "backend" || key == "upstream" || key == "pool" {
+	if j.w.Web != srvinfo.Caddy && (key == "backend" || key == "upstream" || key == "pool") {
 		for _, a := range j.peers(e.Addr) {
 			if a != e.Addr && !slices.ContainsFunc(j.w.Errors, func(x srvinfo.WhyError) bool { return x.Addr == a && signOf(x) == signOf(e) }) {
 				return false
@@ -323,8 +337,8 @@ func (j *judge) healed(e srvinfo.WhyEpisode) string {
 	return ""
 }
 
-// sum: итог суток. counted=false - ответов сайта мы не видели, и "не падал" сказать нельзя.
-func (d *Day) sum(counted bool) {
+// sum: итог суток. blind - почему ответов сайта мы не видели: тогда и "не падал" сказать нельзя.
+func (d *Day) sum(blind string) {
 	n, total := 0, time.Duration(0)
 	for _, f := range d.Falls {
 		if f.whole() {
@@ -345,8 +359,8 @@ func (d *Day) sum(counted bool) {
 		}
 	case len(d.Falls) > 0:
 		d.Text = since + "сайт целиком не падал, но ошибки были"
-	case !counted:
-		d.Level, d.Text = report.Skip, "Были ли сбои, не видно: журнал запросов сайта не разобрать"
+	case blind != "":
+		d.Level, d.Text = report.Skip, "Были ли сбои, не видно: "+blind
 	default:
 		d.Level, d.Text = report.OK, since+"сбоев не было"
 	}

@@ -98,7 +98,7 @@ func newJudge(a *Answer, r *reach.Result, w srvinfo.Why, to Visit) *judge {
 	j := &judge{a: a, w: w, kind: kind(r), r: r, Visit: to}
 	a.Server, a.Unread = to.Alias, nil
 	for _, u := range w.Unread {
-		a.Unread = append(a.Unread, u.What+": "+unreadWhy[u.Why])
+		a.Unread = append(a.Unread, unread(u))
 	}
 	if d := a.Asked.Sub(w.Now).Abs(); w.Now.IsZero() {
 		j.w.Now = a.Asked

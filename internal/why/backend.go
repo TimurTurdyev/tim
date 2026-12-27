@@ -87,9 +87,9 @@ func loop(host string) bool {
 	return host == "localhost" || host == "::1" || strings.HasPrefix(host, "127.")
 }
 
-// spared: на addr никого нет, но рядом то же приложение слушает, и веб-сервер ушел бы туда.
+// spared: на addr никого нет, но рядом то же приложение слушает, и веб-сервер ушел бы туда. Caddy сам не уходит.
 func (j *judge) spared(addr string) bool {
-	return j.silent(addr) && slices.ContainsFunc(j.peers(addr), func(a string) bool {
+	return j.w.Web != srvinfo.Caddy && j.silent(addr) && slices.ContainsFunc(j.peers(addr), func(a string) bool {
 		return slices.ContainsFunc(j.w.Backends, func(b srvinfo.WhyBackend) bool { return b.Addr == a && b.State == "listen" })
 	})
 }

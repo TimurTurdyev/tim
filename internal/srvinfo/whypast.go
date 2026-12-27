@@ -90,9 +90,13 @@ func (l *WhyLog) past(line string, window int) {
 
 // pastErrors раскладывает ошибки веб-сервера по сбоям, во время которых они записаны.
 func (w *Why) pastErrors(lines []string) {
+	files := 0
 	for _, l := range lines {
-		if at, ok := strings.CutPrefix(l, "esince|"); ok {
-			w.ErrorsSince = moment(at)
+		if at, ok := strings.CutPrefix(l, "esince|"); ok { // журналов бывает несколько, и верить можно самой короткой памяти
+			t := moment(at)
+			if files++; files == 1 || !w.ErrorsSince.IsZero() && (t.IsZero() || t.After(w.ErrorsSince)) {
+				w.ErrorsSince = t
+			}
 		}
 		rest, ok := strings.CutPrefix(l, "p|")
 		if !ok {

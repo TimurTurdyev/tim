@@ -44,7 +44,6 @@ var (
 	deniedTo   = regexp.MustCompile(`AH01(?:630|797): .*client denied by server configuration: (/.*[^/])$`)
 	triedNames = regexp.MustCompile(`No matching DirectoryIndex \(([\w./, -]+)\)`)
 	deniedWith = regexp.MustCompile(`Access denied with code (\d+)`)
-	portTaken  = regexp.MustCompile(`AH00072: .*:(\d+)\b`)
 	// confish: Apache не запустился именно из-за настройки, а не из-за места, памяти или чужого порта.
 	confish = regexp.MustCompile(`AH00526|[Ss]yntax error|SSL|AH02\d{3}|DocumentRoot|Cannot access directory|Cannot load|Cannot define`)
 )
@@ -225,26 +224,4 @@ func (j *judge) likely() bool {
 	}
 	j.a.Proof, j.a.Sure = &Proof{Line: by.Text, Source: source, At: by.Last}, Near
 	return true
-}
-
-// emerged: последнее, что было с веб-сервером, - неудачный запуск, и причина известна.
-func (j *judge) emerged(e srvinfo.WhyEvent) bool {
-	return j.w.Emerg.Text != "" && (e.Kind == srvinfo.StartFailed || e.Kind == srvinfo.Failed) && e.At.Sub(j.w.Emerg.At).Abs() < slack
-}
-
-// taken: Apache не запустился, потому что его порт занял кто-то другой.
-func (j *judge) taken() bool {
-	m := portTaken.FindStringSubmatch(j.w.Emerg.Text)
-	e, _ := j.last(j.w.WebUnit + ".service")
-	if m == nil || j.w.WebOn || !j.emerged(e) {
-		return false
-	}
-	j.a.Who = All
-	j.since(e.At)
-	text := j.web() + " не запустился: порт " + m[1] + " занят"
-	if by := j.holder(); by != "" && m[1] == "443" {
-		text += ", его держит " + by
-	}
-	j.a.Proof = &Proof{Line: srvinfo.Redact(j.w.Emerg.Text), Source: "журнал " + j.web(), At: j.w.Emerg.At}
-	return j.say("port-taken", text)
 }

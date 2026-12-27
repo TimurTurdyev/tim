@@ -3,11 +3,9 @@ package why
 import (
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/TimurTurdyev/tim/internal/oneoff"
 	"github.com/TimurTurdyev/tim/internal/reach"
 	"github.com/TimurTurdyev/tim/internal/shellq"
 	"github.com/TimurTurdyev/tim/internal/srvinfo"
@@ -27,10 +25,11 @@ var (
 	webNames = map[string]string{srvinfo.Nginx: "nginx", srvinfo.Apache: "Apache", srvinfo.Caddy: "Caddy"}
 	happens  = map[string]string{srvinfo.Started: "запущен", srvinfo.Stopped: "остановлен", srvinfo.StartFailed: "не запустился", srvinfo.Failed: "упал",
 		srvinfo.OutOfMemory: "остановлен ядром: не хватило памяти"}
-	unreadWhy = map[string]string{srvinfo.Denied: "нет прав", srvinfo.Absent: "нет такого файла", srvinfo.TimedOut: "не ответил за 4 с", srvinfo.Down: "не отвечает",
+	unreadWhy = map[string]string{srvinfo.Denied: "нет прав", srvinfo.Absent: "нет такого файла", srvinfo.TimedOut: "не ответил вовремя", srvinfo.Down: "не отвечает",
 		srvinfo.TooLate: "не успел", srvinfo.Turned: "выключен", srvinfo.Syslog: "пишется в syslog", srvinfo.Special: "не обычный файл", srvinfo.HighOnly: "пишутся только тяжелые ошибки",
 		srvinfo.Partial: "понял не все", srvinfo.Mixed: "общий с другими сайтами, и чья в нем ошибка, не видно",
-		"format": "свой формат строк"}
+		"format": "свой формат строк", "stale": "сохраненная копия старше запуска", "unclear": "не понять, какой блок отвечает за сайт",
+		"muted": "handle_errors в настройке прячет его", "part": "в нем не все строки"}
 )
 
 type judge struct {
@@ -63,11 +62,12 @@ func Inside(a Answer, r *reach.Result, w srvinfo.Why, to Visit) Answer {
 	a.Reached = j.reached()
 	j.outage()
 	j.history()
-	if !j.cause() {
+	if !j.cause() && !j.awaited() {
 		j.guess()
 	}
 	held := j.hold()
 	j.facts()
+	j.caddyFacts()
 	if j.missing() && a.Who == Nobody && slices.Contains(same, a.Key) {
 		a.Who = All
 	}
@@ -259,6 +259,8 @@ func (j *judge) cause() bool {
 		j.fact("443 держит " + by + ", его журналы tim не читает")
 	}
 	switch {
+	case by != "" && len(j.w.Names) > 0 && j.w.Block != "default" && j.taken():
+		return true
 	case j.kind == badCert:
 		return j.renewed()
 	case j.r.Stop == reach.TCP || j.r.Stop == reach.TLS:
@@ -287,7 +289,7 @@ func (j *judge) cause() bool {
 	if by != "" && !j.hit() { // чужая для сайта ошибка: его блок мог остаться от прежних времен
 		return false
 	}
-	if j.signed() || j.refused() {
+	if j.signed() || j.itself() || j.refused() {
 		return true
 	}
 	if j.r.Status == 503 && len(j.w.Closed) > 0 {
@@ -407,7 +409,10 @@ func (j *judge) logsFull() string {
 }
 
 // deaf: веб-сервер ответил, что приложения нет, и там, куда он отдает запросы, действительно никто не слушает.
-func (j *judge) deaf() bool { return j.dead() != "" && (j.r.Status == 502 || j.r.Status == 503) }
+// Caddy кодом 503 на такое не отвечает.
+func (j *judge) deaf() bool {
+	return j.dead() != "" && (j.r.Status == 502 || j.r.Status == 503 && j.w.Web != srvinfo.Caddy) && !j.mayRefuse()
+}
 
 // quiet: своей ошибки в журнале нет.
 func (j *judge) quiet() bool {
@@ -424,7 +429,9 @@ func (j *judge) quiet() bool {
 	for _, b := range j.w.Backends {
 		states[b.State] = true
 	}
-	if delete(states, "silent"); len(states) == 1 && states["listen"] {
+	if delete(states, "silent"); j.oneOf() {
+		j.fact(j.whichOne())
+	} else if len(states) == 1 && states["listen"] {
 		return j.say("slow", "Приложение приняло запрос и не ответило за "+ui.Short(reach.Usual.HTTP))
 	}
 	for _, b := range j.w.Backends {
@@ -434,58 +441,4 @@ func (j *judge) quiet() bool {
 		}
 	}
 	return j.say("hang", "Сервер принял запрос и не ответил за "+ui.Short(reach.Usual.HTTP))
-}
-
-// guess: улики нет. Называем только то, что случилось незадолго до первой ошибки, и не говорим, что это причина.
-func (j *judge) guess() {
-	j.a.Key, j.a.Sure, j.a.Text = "unknown", Unknown, "Причину не нашел: "+lower(j.r.Text)
-	if j.neighbors(); len(j.a.Near) > 0 {
-		n := j.a.Near[0]
-		j.a.Key, j.a.Sure, j.a.Text = "near", Near, "Причину не нашел, но "+before(n.Seconds)+" до первой ошибки: "+n.Text
-		if n.Seconds <= 1 {
-			j.a.Text = "Причину не нашел, но в одну секунду с первой ошибкой: " + n.Text
-		}
-	}
-	mine := j.mine()
-	own := slices.IndexFunc(mine, func(e srvinfo.WhyError) bool { return !e.App && signOf(e) < 0 })
-	app := slices.IndexFunc(mine, func(e srvinfo.WhyError) bool { return e.App })
-	switch {
-	case own >= 0 && j.reached():
-		j.proof(mine[own])
-		j.a.Text = "Причину не знаю, но " + j.web() + " записал ошибку на наш же запрос"
-	case app >= 0: // само сообщение не показываем: в него пишут что угодно, вплоть до паролей
-		j.fact("На наш запрос приложение записало в журнал ошибок " + j.web() + ": " + kindOf(mine[app]))
-		j.todo("прочитать его", "tim server "+j.Alias+" --run errors")
-	case len(mine) > 0:
-	case j.fine():
-		j.fact("Этот сервер ответил tim без ошибки: ее отдал другой сервер, или она уже прошла")
-	case j.kind != code:
-	case !j.reached():
-		j.fact("Свой запрос в журналах сервера tim не узнал")
-	case !j.blindErrors():
-		j.fact(j.web() + " своей ошибки на наш запрос не записал: код " + strconv.Itoa(j.r.Status) + " отдало приложение или правило в его настройке")
-	}
-	if len(j.w.AppLogs) > 0 {
-		j.fact("Журнал самого приложения tim не читает: " + j.w.AppLogs[0])
-	}
-}
-
-// NoServer: снаружи видно, а внутрь не попасть. reason - почему.
-func NoServer(a Answer, r *reach.Result, reason string, dead bool) Answer {
-	if a.Key != "" { // сертификат виден и снаружи
-		a.Unread = append(a.Unread, "сервер: "+reason)
-		return a
-	}
-	a.Key, a.Text, a.Sure = "no-server", r.Text+". Дальше не вижу: "+reason, Unknown
-	if a.Open {
-		a.Text, a.Who = "Сайт открывается не всегда: "+lower(a.Text), Part
-		return a
-	}
-	if dead { // письма нет: так же выглядит и сервер, который закрыт только для этого компьютера
-		a.Key, a.Text, a.Sure = "dead", "Сервер не отвечает ни сайту, ни ssh: выключен, завис или закрыт сетью", Seen
-		a.Todo = append(a.Todo, Step{"посмотреть на него в панели хостинга", ""})
-	} else if kind(r) == code && r.Status >= 500 {
-		a.Letter = letter(a, code, oneoff.Verdict{Key: "error"}.Plain)
-	}
-	return a
 }

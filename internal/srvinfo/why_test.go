@@ -270,6 +270,19 @@ func TestWhyFaults(t *testing.T) {
 	if out := digest(t, "echo @@errors; AU='b.test '; faults", both); !strings.Contains(out, "|1|0|[error] "+refused) || strings.Contains(out, "соседа") {
 		t.Errorf("блок соседа: %s", out)
 	}
+	// Метка прошлой проверки - не нынешняя ошибка. Без метки верим адресу, пока ее не видели в журнале запросов.
+	tag := func(client, text, mark string) string {
+		return strings.TrimSuffix(line(8, client, "shop.example.com", "/", text), "\n") + ", referrer: \"https://shop.example.com/?tim=" + mark + "\"\n"
+	}
+	marks := tag("192.0.2.9", "прошлая", "old") + tag("192.0.2.30", "наша", "new") + line(8, "192.0.2.9", "shop.example.com", "/", "без метки")
+	for call, bare := range map[string]string{"MARK=new": "1", "MARK=new; BEGUN=1": "0"} {
+		out := digest(t, "echo @@errors; "+call+"; faults", marks)
+		for _, want := range []string{"|0|0|[error] прошлая", "|1|0|[error] наша", "|" + bare + "|0|[error] без метки"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: нет %q\n%s", call, want, out)
+			}
+		}
+	}
 	// Имя с обратной чертой, ", server:" в тексте PHP, рукопожатие с приложением и одна ошибка у двух адресов.
 	odd := line(2, "192.0.2.9", `~^(www\.)?shop\.example\.com$`, "/", "FastCGI sent in stderr: \"PHP message: PHP Fatal error:  Uncaught Error: LDAP failed, server: ldap.test\" while reading response header from upstream") +
 		line(2, "192.0.2.9", `~^(www\.)?shop\.example\.com$`, "/", "SSL_do_handshake() failed while SSL handshaking to upstream") +

@@ -116,6 +116,7 @@ func ParseWhy(out string) Why {
 	w.lost(sec["lost"])
 	w.boxes(sec["docker"])
 	w.watch(sec["ready"])
+	w.caddy(sec)
 	return w
 }
 

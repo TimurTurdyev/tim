@@ -39,7 +39,7 @@ func (j *judge) neighbors() {
 	}
 	for i, e := range j.w.Events {
 		name, what := strings.TrimSuffix(e.Unit, ".service"), happens[e.Kind]
-		if strings.Contains(said, name) && o.From.Sub(e.At).Abs() < 2*time.Second || j.byApt(e.At) {
+		if strings.Contains(strings.ToLower(said), name) && o.From.Sub(e.At).Abs() < 2*time.Second || j.byApt(e.At) {
 			continue // уже сказано в самом ответе или следует из работы apt
 		}
 		if j.restart(i) || e.Kind == srvinfo.Failed && j.outOfMemory(e.At) {
@@ -169,11 +169,25 @@ func (j *judge) facts() {
 				continue // тот же безымянный вид, что и у ошибки на наш запрос
 			}
 			if !slices.ContainsFunc(others, func(s string) bool { return strings.HasSuffix(s, ": "+text) }) && len(others) < 2 {
-				others = append(others, "На сайте есть и другая ошибка, "+ui.Count(e.Count, "раз", "раза", "раз")+" за сутки: "+text)
+				others = append(others, "На сайте есть и другая ошибка, "+j.times(e.Count)+": "+text)
 			}
 		}
 		a.Facts = append(a.Facts, others...)
 	}
+}
+
+// times: сколько раз и за какое время. Журнал ошибок бывает короче суток.
+func (j *judge) times(n int) string {
+	out := ui.Count(n, "раз", "раза", "раз")
+	if from := j.w.ErrorsSince; from.After(j.w.Now.Add(-day)) {
+		return out + " с " + stamp(from, j.a.Asked) + ", раньше журнал не прочитан"
+	}
+	return out + " за сутки"
+}
+
+// unread: что не прочитано и почему.
+func unread(u srvinfo.WhyUnread) string {
+	return strings.Replace(u.What, " journal:", " службы ", 1) + ": " + unreadWhy[u.Why]
 }
 
 // alike: одна и та же ошибка, разные в ней только числа.
