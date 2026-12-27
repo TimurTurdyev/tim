@@ -11,8 +11,10 @@ import (
 )
 
 // signs по порядку: первое совпадение и есть ответ. Отказ в соединении сам по себе ничего не говорит о базе: так же
-// выглядит недоступный чужой сервис, поэтому нужна и ее примета.
-var signs = []sign{
+// выглядит недоступный чужой сервис, поэтому нужна и ее примета. Ошибки PHP у веб-серверов общие.
+var signs = slices.Concat(nginxSigns, apacheSigns)
+
+var nginxSigns = []sign{
 	{re: regexp.MustCompile(`No space left on device|Disk quota exceeded`), key: "space", text: "Кончилось место на диске"},
 	{re: regexp.MustCompile(`connect\(\) .*failed \((?:2|111):`), key: "backend"},
 	{re: regexp.MustCompile(`connect\(\) .*failed \(11:`), key: "busy", text: "Все процессы приложения заняты, очередь полна"},
@@ -72,8 +74,9 @@ func (j *judge) mine() []srvinfo.WhyError {
 // signed ищет причину среди ошибок от нашего запроса. Одна запись PHP бывает из нескольких сообщений, поэтому важнее
 // порядок примет, а не строк. Но когда страница упала, остальное сайт пережил, и причина - в самом падении.
 func (j *judge) signed() bool {
-	mine, aside := survivors(j.mine())
-	for _, e := range aside {
+	mine, late := j.outcome(j.mine())
+	mine, aside := survivors(mine)
+	for _, e := range append(late, aside...) {
 		j.fact("На тот же запрос PHP записал еще: " + kindOf(e))
 	}
 	best, rest := -1, []string{}
@@ -133,6 +136,9 @@ func (j *judge) fits(key string, e srvinfo.WhyError) bool {
 	if strings.Contains(e.Text, "while logging request") {
 		return false // ответ к этому времени уже ушел
 	}
+	if ok, known := j.apacheFits(key, e); known {
+		return ok
+	}
 	status := j.r.Status
 	auth := status == 500 && (j.dead() != "" || slices.ContainsFunc(j.mine(), func(e srvinfo.WhyError) bool { return strings.Contains(e.Text, "auth request unexpected status") }))
 	switch key {
@@ -165,6 +171,9 @@ func (j *judge) fits(key string, e srvinfo.WhyError) bool {
 
 func (j *judge) sign(s sign, e srvinfo.WhyError) bool {
 	s.text = about(s.text, j.web())
+	if j.apacheSign(&s, e) {
+		return true
+	}
 	switch s.key {
 	case "space":
 		return j.full(s.text)

@@ -65,8 +65,14 @@ func (j *judge) webDown() bool {
 
 // fallen: служба unit остановилась или не запустилась; so - что из этого следует.
 func (j *judge) fallen(unit string, e srvinfo.WhyEvent, so string) bool {
-	if emerg := j.w.Emerg; unit == j.w.WebUnit && emerg.Text != "" && (e.Kind == srvinfo.StartFailed || e.Kind == srvinfo.Failed) && e.At.Sub(emerg.At).Abs() < slack {
+	if emerg := j.w.Emerg; unit == j.w.WebUnit && j.emerged(e) {
+		if j.taken() {
+			return true
+		}
 		j.a.Proof = &Proof{Line: srvinfo.Redact(emerg.Text), Source: "журнал " + j.web(), At: emerg.At}
+		if j.w.Web == srvinfo.Apache && !confish.MatchString(emerg.Text) {
+			return j.say("web-down", j.web()+" не запустился: "+so)
+		}
 		j.check()
 		return j.say("web-conf", j.web()+" не запустился: не принимает свою настройку")
 	}
@@ -91,6 +97,9 @@ func (j *judge) check() {
 // asleep: ошибку отдает кто-то впереди, а веб-сервер, в котором настроен сайт, остановился. Был ли он за ним, не видно,
 // поэтому это только похоже на причину.
 func (j *judge) asleep(by string) bool {
+	if j.taken() {
+		return true
+	}
 	e, _ := j.last(j.w.WebUnit + ".service")
 	state := j.w.Units[j.w.WebUnit+".service"]
 	if by != "" && by != "haproxy" { // caddy или docker могли его заменить
@@ -146,6 +155,8 @@ func (j *judge) closed(silent bool) bool {
 		return j.unsure("flaky", "Сайт открывается не всегда: одна попытка соединиться не прошла, другая прошла")
 	}
 	switch {
+	case j.taken(), j.crowded():
+		return true
 	case j.r.Stop == reach.TLS:
 		return j.handshake()
 	case silent:

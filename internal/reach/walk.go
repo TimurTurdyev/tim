@@ -343,6 +343,9 @@ func (w *walk) request(conn *tls.Conn) {
 	var resp *http.Response
 	if err == nil {
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh) tim")
+		if w.o.Mark != "" { // как переход внутри сайта: чужой referer часть сайтов не принимает
+			req.Header.Set("Referer", "https://"+w.r.Host+"/?tim="+w.o.Mark)
+		}
 		resp, err = t.RoundTrip(req)
 	}
 	if err != nil {

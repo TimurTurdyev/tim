@@ -265,7 +265,11 @@ func (j *judge) deeper() {
 	switch l := j.w.Lost; {
 	case l.Below != "":
 		dir, name := path.Split(l.Below)
-		j.fact(name + " лежит глубже, в " + path.Join(l.Root.Path, dir) + ": похоже, root в настройке должен указывать туда")
+		root := "root"
+		if j.w.Web == srvinfo.Apache {
+			root = "DocumentRoot"
+		}
+		j.fact(name + " лежит глубже, в " + path.Join(l.Root.Path, dir) + ": похоже, " + root + " в настройке должен указывать туда")
 	case l.Other != "":
 		j.fact("В папке сайта есть " + l.Other + ", но в настройке index его не называет")
 	}

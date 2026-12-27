@@ -161,6 +161,7 @@ func TestMasked(t *testing.T) {
 	for in, want := range map[string]string{
 		"PHP Fatal error: visitor 192.0.2.88 alice@example.org Stack trace: HIDDEN": "PHP Fatal error: visitor *** ***",
 		"order of +7 (900) 123-45-67 by card 2200123412341234 failed":               "order of *** by card *** failed",
+		"paid by 4111 1111 1111 1111 in /a.php:3":                                   "paid by *** in /a.php:3",
 		"call 8 (900) 123-45-67 back":                                               "call *** back",
 		"visitor 2001:db8::17 at 12:00:05":                                          "visitor *** at 12:00:05",
 		"Allowed memory size of 134217728 bytes exhausted in /a.php:3":              "Allowed memory size of 134217728 bytes exhausted in /a.php:3",

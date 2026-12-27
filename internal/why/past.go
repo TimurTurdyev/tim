@@ -199,20 +199,19 @@ func (j *judge) fallOf(e srvinfo.WhyEpisode) Fall {
 	p := &judge{a: &a, w: j.w, kind: code, r: &reach.Result{Status: f.Code}, Visit: j.Visit}
 	p.w.Errors = e.Errors
 	kept, _ := survivors(e.Errors)
-	best, times := -1, map[int]int{}
-	for _, x := range kept {
-		if i := signOf(x); i >= 0 && p.fitted(signs[i].key, x) {
-			times[i] += x.Count
+	fit := slices.DeleteFunc(kept, func(x srvinfo.WhyError) bool { i := signOf(x); return i < 0 || !p.fitted(signs[i].key, x) })
+	times, all := map[int]int{}, map[int]int{} // во втором и те строки, про которые не видно, чьи они
+	for _, x := range fit {
+		if all[signOf(x)] += x.Count; !x.Near {
+			times[signOf(x)] += x.Count
 		}
 	}
-	for i, n := range times {
-		switch enough := n*2 >= e.Bad; {
-		case best < 0, enough && (times[best]*2 < e.Bad || i < best), !enough && times[best]*2 < e.Bad && (n > times[best] || n == times[best] && i < best):
-			best = i
-		}
+	best := frequent(times, e.Bad)
+	if best < 0 || times[best]*2 < e.Bad {
+		best = frequent(all, e.Bad)
 	}
 	if best >= 0 {
-		x := kept[slices.IndexFunc(kept, func(x srvinfo.WhyError) bool { return signOf(x) == best && p.fitted(signs[best].key, x) })]
+		x := fit[slices.IndexFunc(fit, func(x srvinfo.WhyError) bool { return signOf(x) == best })]
 		f.Key, f.Times = signs[best].key, times[best]
 		f.Proof = &Proof{Line: x.Text, Source: "журнал ошибок " + j.web(), At: x.First}
 		if f.Sure = Near; f.Times*2 >= e.Bad {
@@ -227,6 +226,18 @@ func (j *judge) fallOf(e srvinfo.WhyEpisode) Fall {
 	return f
 }
 
+// frequent: примета, которая объясняет хотя бы половину плохих ответов. Таких несколько - первая по порядку, таких нет - самая частая.
+func frequent(times map[int]int, bad int) int {
+	best := -1
+	for i, n := range times {
+		switch enough := n*2 >= bad; {
+		case best < 0, enough && (times[best]*2 < bad || i < best), !enough && times[best]*2 < bad && (n > times[best] || n == times[best] && i < best):
+			best = i
+		}
+	}
+	return best
+}
+
 // fitted: такая ошибка объясняет такой ответ. Состояние служб сейчас о прошлом не говорит, поэтому отказ одного адреса
 // из нескольких объяснением не считается, пока не отказали и остальные.
 func (j *judge) fitted(key string, e srvinfo.WhyError) bool {
@@ -238,6 +249,9 @@ func (j *judge) fitted(key string, e srvinfo.WhyError) bool {
 		}
 	}
 	status := j.r.Status
+	if codes, ok := apacheCodes[key]; ok && j.w.Web == srvinfo.Apache {
+		return status >= 500 && slices.Contains(codes, status)
+	}
 	switch key {
 	case "limited", "backend", "busy", "socket", "pool":
 		return status == 502 || status == 503
@@ -247,7 +261,7 @@ func (j *judge) fitted(key string, e srvinfo.WhyError) bool {
 		return status == 503 || status == 504
 	case "broke":
 		return status == 502 || status == 503
-	case "rule", "noindex":
+	case "rule", "noindex", "waf", "crash":
 		return false // это ответ 403, а он сбоем не считается
 	}
 	return !strings.Contains(e.Text, "while logging request")

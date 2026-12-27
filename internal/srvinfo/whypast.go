@@ -99,7 +99,7 @@ func (w *Why) pastErrors(lines []string) {
 			continue
 		}
 		window, rest, _ := strings.Cut(rest, "|")
-		e, ok := errorOf("e|" + rest)
+		e, ok := w.failure("e|" + rest)
 		if !ok {
 			continue
 		}

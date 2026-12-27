@@ -34,6 +34,9 @@ func (j *judge) neighbors() {
 	if j.a.Proof != nil {
 		said += j.a.Proof.Line
 	}
+	if strings.Contains(said, j.web()) {
+		said += " " + j.w.WebUnit
+	}
 	for i, e := range j.w.Events {
 		name, what := strings.TrimSuffix(e.Unit, ".service"), happens[e.Kind]
 		if strings.Contains(said, name) && o.From.Sub(e.At).Abs() < 2*time.Second || j.byApt(e.At) {

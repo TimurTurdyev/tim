@@ -46,8 +46,13 @@ func TestPast(t *testing.T) {
 			return w
 		}, Down, "backend", Seen, "снова запущен в", "никто не отвечал"},
 		"ошибок в журнале меньше, чем плохих ответов": {func() *srvinfo.Why { return slept(502, refused(3)) }, Down, "backend", Near, "похоже", "собирает страницы"},
-		"ошибка не о том коде":                        {func() *srvinfo.Why { return slept(500, timeout) }, Down, "", Unknown, "не нашел", "не успевало"},
-		"журнал ошибок молчит":                        {func() *srvinfo.Why { return slept(500) }, Down, "", Unknown, "не нашел", ""},
+		"чьи ошибки, не видно": {func() *srvinfo.Why {
+			e := refused(400)
+			e.Near = true
+			return slept(502, e)
+		}, Down, "backend", Near, "похоже", "собирает страницы"},
+		"ошибка не о том коде": {func() *srvinfo.Why { return slept(500, timeout) }, Down, "", Unknown, "не нашел", "не успевало"},
+		"журнал ошибок молчит": {func() *srvinfo.Why { return slept(500) }, Down, "", Unknown, "не нашел", ""},
 		"перед сбоем запускалась копия базы": {func() *srvinfo.Why {
 			w := slept(504, timeout)
 			w.Jobs = []srvinfo.WhyJob{{At: ago(start + 40*time.Second), Name: "mysqldump", Who: "root"}, {At: ago(start + 5*time.Minute), Name: "certbot"}}

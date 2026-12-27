@@ -1,4 +1,4 @@
-# Что на сервере происходит с одним сайтом. Только чтение, без временных файлов. SITE, PAGE, SINCE, CODE и NET задает tim.
+# Что на сервере происходит с одним сайтом. Только чтение, без временных файлов. SITE, PAGE, ADDR, SINCE, CODE и NET задает tim.
 # NET: 0 - TLS прошел, 1 - не соединиться, 2 - не принят сертификат. PAST=1: нужны все сбои за это время, а не только нынешний.
 export LC_ALL=C PATH="$PATH:/usr/sbin:/sbin"
 S=; if [ "$(id -u)" != 0 ]; then sudo -n true 2>/dev/null && S="sudo -n" || echo @@nosudo; fi
@@ -28,6 +28,10 @@ size() { case $1 in journal:*) echo 0; return;; esac; { stat -c %s "$1" || $S st
 CIV='function civ(y,m,d){y+=0;m+=0;d+=0;if(m<3){y--;m+=12} return 365*y+int(y/4)-int(y/100)+int(y/400)+int((153*(m-3)+2)/5)+d-719469}
 function tz(o){return (substr(o,1,1)=="-"?-1:1)*(substr(o,2,2)*3600+substr(o,4,2)*60)}
 function clean(s){gsub(/[\001-\037\177|]/," ",s); return s}'
+# add и sums: одинаковые ошибки - одной строкой со счетом. mine - наша ли (2 - похоже), app - пишет ли ее само приложение, win - номер прошлого сбоя.
+ADD='function add(m,u,t,mine,app,  q,v){ m=substr(m,1,260); q=(mine?"m":"o") substr(m,1,200); v=PAST?win:""; gsub(/[0-9]+/,"N",q); if(match(u,/:\/\/(unix:[^:]*|[^\/]*)/)) q=q substr(u,RSTART,RLENGTH); q=v "|" q
+  if(!(q in n)){ if(++d>300){split("",n);split("",a);split("",w);split("",z);split("",y);d=1} a[q]=t } w[q]=clean(m u); y[q]=mine "|" app; n[q]++; z[q]=t }
+function sums(  q){ for(q in n) print (PAST?"p|" substr(q,1,index(q,"|")-1):"e") "|" a[q] "|" z[q] "|" n[q] "|" y[q] "|" w[q] }'
 # pcre: регулярка nginx словами awk; "?" - так не перевести. На чужом синтаксисе awk падает, поэтому разбираем каждый знак.
 # atom - где начался последний кусок, к нему относится {8,}: старые awk такого не знают, и кусок повторяем сами.
 PCRE='function pcre(s,  r,i,c,d,n,m,x,q,in1,dash,pr,at,g,G){ r=""; at=0; g=0; in1=0; n=length(s)
@@ -51,7 +55,8 @@ PCRE='function pcre(s,  r,i,c,d,n,m,x,q,in1,dash,pr,at,g,G){ r=""; at=0; g=0; in
 
 # outages <имя>: журнал запросов со входа - в сбои и посетителей
 # FMT: log_format этого журнала, если он свой, "?" - разбирать нельзя; пусто - обычный combined. COMMON: в него пишут и соседи.
-outages() { PAGE="$PAGE" FMT="$FMT" SITE="$SITE" $NICE awk -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" -v COMMON="${COMMON:-0}" -v PAST="${PAST:-0}" -v BOOT="${BOOT:-0}" -v SLOW="${SLOW:-0}" "$CIV"'
+# TLS: в этот журнал пишут только блоки на 443. APACHE: у него свои имена полей и нет кода для ушедшего посетителя.
+outages() { PAGE="$PAGE" MARK="$MARK" FMT="$FMT" SITE="$SITE" VHOST="$VHOST" $NICE awk -v TLS="${TLS:-0}" -v APACHE="$([ "$WEB" != apache ] || echo 1)" -F'"' -v FROM="$FROM" -v NOW="$NOW" -v CODE="$CODE" -v FILE="$1" -v IPS="$IPS" -v SELF="$SELF" -v COMMON="${COMMON:-0}" -v PAST="${PAST:-0}" -v BOOT="${BOOT:-0}" -v SLOW="${SLOW:-0}" "$CIV"'
 # loose: сколько в слове переменных, где бывает не ровно одно слово. Их задает посетитель, и считать слова после них нельзя.
 function loose(x,  v,c){ c=0; while(match(x,/\$[{]?[A-Za-z0-9_]+/)){ v=substr(x,RSTART+1,RLENGTH-1); if(!(v in Plain)) c++; x=substr(x,RSTART+RLENGTH) } return c }
 # seek: где в строке стоит переменная: кусок между кавычками, слово в нем и что к ней приклеено.
@@ -63,26 +68,30 @@ function seek(n,names,  v,a,i,j,k,w,p,e,z,sum,was){ k=split(names,a," "); for(v=
 function get(n,  x,q){ if(!(n in Qs)) return ""; if(Qs[n]!=cs){ cs=Qs[n]; cn=split($cs,wd," ") } if((cs in Sn) && cn!=Sn[cs]) return ""; x=wd[Qw[n]]
   if(Qp[n]!=""){ if(index(x,Qp[n])!=1) return ""; x=substr(x,length(Qp[n])+1) }
   if(n=="ip" && Qe[n]==":") sub(/:[^:]*$/,"",x); else if(Qe[n]!="" && (q=index(x,Qe[n]))) x=substr(x,1,q-1); return x }
+# folder: в %U вместо папки уже ее главная страница.
+function folder(u){ return match(u,/\/(index|default|home)[.][a-z0-9]+(\?|$)/) ? substr(u,1,RSTART) (substr(u,RSTART+RLENGTH-1,1)=="?"?substr(u,RSTART+RLENGTH-1):"") : u }
 function whole(v,  i){ for(i=1;i<=ns;i++) if(S[i]==v) return i; return 0 }
 # named: место слова не посчитать, но у него есть имя: rt=$request_time. tagged верит ему, только если такое имя в куске одно.
 function named(v,  i,j,k,w,e){ for(i=1;i<=ns;i++){ k=split(S[i],w," "); for(j=1;j<=k;j++){ e=index(w[j],"$" v); if(e>1 && substr(w[j],e)=="$" v && substr(w[j],1,e-1) ~ /^[A-Za-z_]+[=:]$/){ Ni=i; Np=substr(w[j],1,e-1); return 1 } } } return 0 }
 function tagged(  j,k,w,n,r){ k=split($Ni,w," "); for(j=1;j<=k;j++) if(index(w[j],Np)==1){ n++; r=substr(w[j],length(Np)+1) } return n==1?r:"" }
-BEGIN{ PAGE=ENVIRON["PAGE"]; FMT=ENVIRON["FMT"]; SITE=ENVIRON["SITE"]; way=(FMT==""?"usual":"none")
-  k=split("time_iso8601 time_local zone msec remote_addr remote_port status bytes_sent body_bytes_sent request_time request_length request_method server_protocol scheme host server_port connection connection_requests pipe request_id",a," "); for(i=1;i<=k;i++) Plain[a[i]]
+BEGIN{ PAGE=ENVIRON["PAGE"]; MARK=ENVIRON["MARK"]; FMT=ENVIRON["FMT"]; SITE=ENVIRON["SITE"]; way=(FMT==""?"usual":"none")
+  k=split("time_iso8601 time_local zone msec remote_addr remote_port status bytes_sent body_bytes_sent request_time request_length request_method server_protocol scheme host server_port connection connection_requests pipe request_id apache_vhost apache_out",a," "); for(i=1;i<=k;i++) Plain[a[i]]
   while(match(FMT,/\$[{][A-Za-z0-9_]+[}]/)){ z=substr(FMT,RSTART+RLENGTH); FMT=substr(FMT,1,RSTART-1) "$" substr(FMT,RSTART+2,RLENGTH-3) (z ~ /^[A-Za-z0-9_]/ ? "\002" : "") z }
   gsub(/\$time_local/,"$time_local $zone",FMT); ns=split(FMT,S,"\"")
-  if(seek("time","time_iso8601 time_local msec") && seek("ip","remote_addr") && seek("code","status") && ((Rq=whole("$request")) || seek("url","request_uri"))) way="own"
+  if(seek("time","time_iso8601 time_local msec") && seek("ip","remote_addr") && seek("code","status") && ((Rq=whole("$request")) || seek("url","request_uri apache_path"))) way="own"
   else if(S[1] ~ /\[\$time_local \$zone\] *$/ && S[2]=="$request" && S[3] ~ /^ \$status( |$)/) way="usual"
-  if(way=="own"){ timed=seek("rt","request_time upstream_response_time") || named("request_time"); Rf=whole("$http_referer"); seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host") } }
+  if(way=="own"){ if(Qv["url"]=="apache_path") PAGE=folder(PAGE); timed=seek("rt","request_time upstream_response_time") || named("request_time"); Rf=whole("$http_referer"); seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host apache_vhost"); if(Qv["host"]=="apache_vhost") SITE=ENVIRON["VHOST"]; seek("out","apache_out") } }
 function local(x,z){ zone=z; if(x!=pk){ pk=x; t=civ(substr(x,8,4),M[substr(x,4,3)],substr(x,1,2))*86400+substr(x,13,2)*3600+substr(x,16,2)*60-tz(z) } }
 # own: строка в своем формате. Посетитель может прислать что угодно, поэтому форма строки сверяется целиком.
 function own(  x,z){ if(index($0,"\\\"")){ gsub(/\\\\/,""); gsub(/\\"/,"") } if(NF!=ns) return 0; cs=0; ip=get("ip"); c=get("code"); x=get("time")
   if(ip !~ /^([0-9.]+|[0-9a-fA-F]*:[0-9a-fA-F:.]+)$/ || c !~ /^[1-5][0-9][0-9]$/) return 0
   if(Qv["time"]=="msec"){ if(x !~ /^[0-9]+[.][0-9]+$/) return 0; s=int(x) }
   else if(Qv["time"]=="time_local"){ z=substr(wd[Qw["time"]+1],1,5); if(x !~ /^[0-9][0-9]\/[A-Z][a-z][a-z]\/[0-9][0-9][0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ || z !~ /^[+-][0-9][0-9][0-9][0-9]$/) return 0; local(substr(x,1,17),z); s=t+substr(x,19,2) }
-  else { if(x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9][+-][0-9][0-9]:[0-9][0-9]$/) return 0; zone=substr(x,20,3) substr(x,24,2)
+  else { if(APACHE && length(x)==24) x=substr(x,1,22) ":" substr(x,23); if(x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9][+-][0-9][0-9]:[0-9][0-9]$/) return 0; zone=substr(x,20,3) substr(x,24,2)
     if(substr(x,1,16) zone!=pk){ pk=substr(x,1,16) zone; t=civ(substr(x,1,4),substr(x,6,2),substr(x,9,2))*86400+substr(x,12,2)*3600+substr(x,15,2)*60-tz(zone) } s=t+substr(x,18,2) }
   rt=timed?(Ni?tagged():get("rt")):""; rt=rt ~ /^[0-9]+[.][0-9]+$/?rt+0:""; if(Rq){ split($Rq,rq," "); url=rq[2]; h2=$Rq ~ / HTTP\/2/ } else { url=get("url"); h2=get("proto") ~ /^HTTP\/2/ }
+  if(Qv["url"]=="apache_path") url=folder(url)
+  if(h2 && get("out")=="0") c=(c==200?499:c ~ /^5/?0:c) # HTTP/2 без единого байта: посетитель ушел, а 5xx - вторая строка о том же запросе
   ua=Ua?$Ua:""; if(!Ua) short++; if(!byhost) return 1
   host=tolower(get("host")); if(host=="") return 0; sub(/:[0-9]+$/,"",host); sub(/[.]$/,"",host); return 1 }
 # usual: combined, в том числе с именем сайта впереди.
@@ -124,6 +133,11 @@ function past(){ if(c>=500){ if(sole()) return; lbp=p; ok=0
     eb++; TB++; g1=TG; eg+=egs; egs=0; en=0; el=s; Ec[c]++; if(p==PP) em=1
     if(kept<30000){ if(!(ip in Ei)){ Ei[ip]; kept++ } if(!(p in Eu)){ Eu[p]; np++; kept++ } } else np=2 }
   else if(c ~ /^2/){ ok=1; if(p in Pb) again(p,s); elg=s; TG++; Gm[int(s/600)]++; if(eb){ if(!egs) en=s; if(++egs>=5) shut() } } }
+# trace: кто и когда получал ошибку (b) и что еще открывал незадолго до нее и после: страницу (g) или отказ вроде 404 (n). В записи
+# Apache об ошибке есть только адрес посетителя, и по этому списку видно, от сбоя ли она. Сверх предела не помним ничего.
+function trace(  k){ if(over) return; if(c>=500){ fell("b",s); if((("g",ip) in Lg) && s-Lg["g",ip]<=10) fell("g",Lg["g",ip]); if((("n",ip) in Lg) && s-Lg["n",ip]<=10) fell("n",Lg["n",ip]); Lb[ip]=s; return }
+  k=(c<400 || c==499)?"g":"n"; if((ip in Lb) && s-Lb[ip]<=310) fell(k,s); if(!((k,ip) in Lg) && ++nl>30000) over=s; Lg[k,ip]=s }
+function fell(k,t){ if((k,ip,t) in Tr) return; if(++nt>60000){ over=t; return } Tr[k,ip,t]; print "fall|" k "|" ip "|" t }
 # beat: запросы ко всем сайтам по минутам и паузы от двух минут. Тишина что-то значит, только если до и после нее шли без пауз.
 function beat(){ PM[int(s/60)]++; if(bl && s-bl>=120 && ng<200){ Ga[++ng]=bl; Gb[ng]=s } if(BOOT>FROM){ if(s<BOOT) lb=s; else if(!fb) fb=s } if(s>bl) bl=s }
 function busy(a,b,  m,k){ k=0; for(m=int(a/60);m<=int(b/60);m++){ if(!((m) in PM)) return 0; k+=PM[m] } return k>=100 }
@@ -146,6 +160,7 @@ function told(  i,x,q,k,u,z,T,m,a){ for(i=1;i<=ng;i++) if(busy(Ga[i]-1800,Ga[i])
 # pace: сколько собирались страницы. Страницу называем, только если ее открывали трое: в адресе бывает личное.
 function pace(){ if(!(p in Vn)){ if(kept>=30000) return; kept++ } Vn[p]++; if(rt>=(SLOW?SLOW:2)){ Vs[p]++; Vt[p]+=rt; if(rt>Vm[p]) Vm[p]=rt; Vl[p]=s; if(Vi[p]<3 && !((p SUBSEP ip) in Vp)){ Vp[p SUBSEP ip]; Vi[p]++ } } }
 function paces(  k,x,z){ for(k=0;k<5;k++){ z=""; for(x in Vs) if(Vs[x]>=3 && Vi[x]>=3 && (z=="" || Vt[x]>Vt[z] || Vt[x]==Vt[z] && x<z)) z=x; if(z=="") return; print "pace|" Vn[z] "|" Vs[z] "|" Vt[z] "|" Vm[z] "|" Vl[z] "|" z; delete Vs[z] } }
+function still(p){ return p ~ /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|txt|xml|mp4|webm|pdf|zip)(\?|$)/ }
 function inner(a){ return a ~ /^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|f[cd])/ }
 # missed: названная страница, которой нет. Регистр важен. Ссылки на нее: со своего сайта - страница, с чужого - только имя.
 function missed(  r,h,q){ if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) return; q=url; sub(/\?.*/,"",q); if(whole1 ? url!=PAGE : q!=PE) return; asked++; saw("r"); if(c!=404 && c!=410) return
@@ -159,20 +174,25 @@ $0=="\001late"{ late=1; next }
   if(LOST && !our && !(byhost && host!=SITE)) missed()
   if(our && s>=NOW-120) near[ip]
   alien=byhost && host!=SITE; if(!alien) here=1
+  # Когда начался наш запрос, когда сайт отвечал ошибкой и что еще открывали: в журнале самого PHP ни страницы, ни посетителя нет.
+  if(APACHE && s>=NOW-120){ if(MARK!="" && index($0,MARK)) begun=s; else if(url==PAGE && !alien && (our || !COMMON && ip==SELF) && s>last_) last_=s; if(!alien && c>=500 && nf<500){ nf++; fails=fails s " " }
+    z=url; sub(/\?.*/,"",z); if(!alien && z ~ /^\/[A-Za-z0-9_.\/-]*[.]php$/ && z !~ /\/index[.]php$/ && tolower(z)!=PP && !(z in Op) && nop<300){ Op[z]; nop++; opened=opened z " " } }
   if(s<FROM) next
-  same=url==PAGE && (c==CODE || !CODE && (c==499 || c==444))
+  if(!c) next
+  same=url==PAGE && (c==CODE || !CODE && (c==499 || c==444 || APACHE))
   # Наш запрос под чужим именем: CDN подменил Host, и сказать, что его здесь не было, нельзя.
   if(our){ if(alien){ if(same && s>=NOW-120) odd=1; next } ours++; ol=s; oc=c; if(same){ hit=s; ot=rt } next }
   # Проверки самого сервера ничего не говорят о том, пускает ли он людей.
   if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) next
   # Что 443 открыт для людей, доказывает только HTTP/2: по HTTP/1.1 ходят и на 80, и балансировщик изнутри. Соседи годятся тоже.
-  if(h2 && !inner(ip) && !(ip in mine)){ seen++; if(!sf)sf=s; if(s>NOW-10800){ n3++; if(sl && s-sl>gap) gap=s-sl } sl=s; if(!alien) site=s }
+  if((h2 || TLS) && !inner(ip) && !(ip in mine)){ seen++; if(!sf)sf=s; if(s>NOW-10800){ n3++; if(sl && s-sl>gap) gap=s-sl } sl=s; if(!alien) site=s }
   if(PAST) beat()
   if(alien) next
   if(s>NOW-900 && U[ip]<4){ k=ip SUBSEP (length(ua)>60?substr(ua,length(ua)-60):ua); if(!(k in UA) && kept<30000){keep(UA,k); U[ip]++} }
   if(LOST || SLOW && rt=="") next
   p=tolower(url); if(sub(/^https?:\/\/[^\/?]*/,"",p) && p !~ /^\//) p="/" p # так просят прокси и боты
-  if(p ~ /\.(css|js|mjs|map|png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|eot|txt|xml|mp4|webm|pdf|zip)(\?|$)/) next
+  if(still(p)) next
+  if(PAST && APACHE) trace()
   sub(/\?.*/,"",p); if((SLOW || PAST) && rt!="" && c ~ /^2/) pace()
   if(PAST){ past(); next }
   saw("p"); if(p==PP) saw("r")
@@ -182,6 +202,7 @@ END{ if(zone) print "zone|" zone; if(late){ print "src|журнал запрос
   if(timed && (SLOW || PAST)){ print "timed"; paces() }
   if(PAST) told()
   if(LOST){ print "asked|" fst+0 "|" asked+0; for(k=0;k<3;k++){ z=""; for(i in Fn) if(Fn[i]>=3 && (z=="" || Fn[i]>Fn[z] || Fn[i]==Fn[z] && i<z)) z=i; if(z=="") break; print z "|" Fn[z]; delete Fn[z] } }
+  if(begun || last_) print "begun|" (begun?begun:last_); if(fails) print "fails|" fails; if(opened) print "opened|" opened; if(over) print "fall|o||" over
   for(i in near) print "me|" i; for(i in me) if(U[i]>=4) sh=1
   split("r p",J," "); for(k=1;k<=2;k++){ j=J[k]; if(lg[j]) print "good|" j "|" lg[j]; flush(j); for(i=(g[j]>4?g[j]-3:1);i<=g[j];i++) print O[j,i]; if(g[j]) print "who|" j "|" count(B,j) "|" count(G,j) "|" sh+0 } }'; }
 # plans: таймеры, запуски служб и строки cron со входа - в редкие задания. Команду не отдаем: в ней бывает пароль.
@@ -197,11 +218,9 @@ $1=="timer"{ T[$2]; next }
 END{ for(i=1;i<=n;i++) if(C[K[i]]<=12 && L[i] !~ /[|](motd-news|update-notifier-[a-z]*|sysstat-[a-z]*|sa[12]|systemd-tmpfiles-clean|atop-rotate|e2scrub_[a-z]*|dpkg-db-backup|fwupd-refresh|cron[.]hourly)[|]/) print L[i] }'; }
 # faults: журнал ошибок со входа - в разные ошибки со счетом. Имена наших блоков в HU, "_" - блок без имени.
 # Имена идут через окружение: в -v awk разбирает обратную косую черту, а она бывает в регулярном имени.
-faults() { H=" $HU " AU=" $AU " ME=" $ME " PAGE="$PAGE" $NICE awk -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v NET="$NET" -v PAST="${PAST:-0}" -v WINS="$WINS" -v CODE="$CODE" "$CIV"'
+faults() { H=" $HU " AU=" $AU " ME=" $ME " PAGE="$PAGE" $NICE awk -v FROM="$FROM" -v NOW="$NOW" -v OFF="${NOFF:-$OFF}" -v NET="$NET" -v PAST="${PAST:-0}" -v WINS="$WINS" -v CODE="$CODE" "$CIV$ADD"'
 BEGIN{ if(PAST){ nw=split(WINS,W0," "); for(i=1;i<=nw;i++){ split(W0[i],w1,"-"); W2[i]=substr(W0[i],length(w1[1])+length(w1[2])+3); W0[i]=w1[1]; W1[i]=w1[2]; if(W2[i]!="") Lone[W2[i]] } }
   H=ENVIRON["H"]; AU=ENVIRON["AU"]; ME=ENVIRON["ME"]; PAGE=ENVIRON["PAGE"] }
-function add(m,u,t,mine,app,  q,v){ m=substr(m,1,260); q=(mine?"m":"o") substr(m,1,200); v=PAST?win:""; gsub(/[0-9]+/,"N",q); if(match(u,/:\/\/(unix:[^:]*|[^\/]*)/)) q=q substr(u,RSTART,RLENGTH); q=v "|" q
-  if(!(q in n)){ if(++d>300){split("",n);split("",a);split("",w);split("",z);split("",y);d=1} a[q]=t } w[q]=clean(m u); y[q]=mine "|" app; n[q]++; z[q]=t }
 function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r,nofile){ if(m=="") return
   t=civ(substr(m,1,4),substr(m,6,2),substr(m,9,2))*86400+substr(m,12,2)*3600+substr(m,15,2)*60+substr(m,18,2)-tz(OFF); if(!first) first=t; if(t<FROM) return
   if(PAST){ x=match(m,/, request: "[A-Z]+ [^ "?]*/)?tolower(substr(m,RSTART,RLENGTH)):""; sub(/^.* /,"",x); if(!(x in Lone)) x=""
@@ -230,7 +249,7 @@ function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r,nofile){ if(m=="") ret
 $0=="\001late"{ late=1; next }
 /^[0-9][0-9][0-9][0-9]\/[0-9][0-9]\/[0-9][0-9] [0-9:]* \[[a-z]*\] [0-9]*#[0-9]*: /{ rec(b); b=$0; next }
 { if(b!="" && length(b)<6000) b=b " " $0 }
-END{ rec(b); if(late) print "src|журнал ошибок|timeout"; if(PAST) print "esince|" first+0; if(cut) print "cut|" cut; for(q in n) print (PAST?"p|" substr(q,1,index(q,"|")-1):"e") "|" a[q] "|" z[q] "|" n[q] "|" y[q] "|" w[q] }'; }
+END{ rec(b); if(late) print "src|журнал ошибок|timeout"; if(PAST) print "esince|" first+0; if(cut) print "cut|" cut; sums() }'; }
 # Журналы Apache и Caddy приводят к общему виду функции из whyapache.sh и whycaddy.sh.
 requests() { case $WEB in caddy) caddy_requests;; *) cat;; esac; }
 mistakes() { case $WEB in apache) apache_faults;; caddy) caddy_faults;; *) faults;; esac; }
@@ -294,7 +313,7 @@ UNIT=$WEB; [ "$WEB" != apache ] || { UNIT=apache2; case $BIN in */httpd) UNIT=ht
 echo "web|$WEB|${ON:+yes}|$UNIT"
 IPS=$({ hostname -I || ip -o addr | awk '{sub(/\/.*/,"",$4); print $4}'; } 2>/dev/null | tr '\n' ' ')
 echo "ip|$IPS"
-if [ -n "$SOCKS" ]; then echo "443|$([ -n "$W" ] && echo listen || echo silent)|$(printf '%s' "$W" | sed -n 's/.*(("\([^"]*\)".*/\1/p' | head -1)"
+if [ -n "$SOCKS" ]; then echo "443|$([ -n "$W" ] && echo listen || echo silent)|$(printf '%s' "$W" | sed -n 's/.*(("\([^"]*\)".*/\1/p' | head -1)|$(printf '%s\n' "$W" | awk '$2+0>q || !l{q=$2+0; l=$3+0} END{print q+0 "|" l+0}')"
 else echo "443|unknown|"; fi
 
 echo @@conf
@@ -434,11 +453,11 @@ END{ walk(MAIN,0); if(!b) exit
 case $WEB in apache) apache_conf;; caddy) caddy_conf;; *) nginx_conf;; esac
 echo "conf|$HOW"; [ "$HOW" != none ] || [ -z "$ON" ] || { echo "src|настройки веб-сервера|none"; echo "src|журнал ошибок|none"; }
 # Часть файлов закрыта, и нужного блока среди открытых нет: чужой блок за него не выдаем.
-case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок|denied";; esac
-[ "$HOW" != part ] || echo "src|настройки веб-сервера|denied"
+case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок|${PARTLY:-denied}";; esac
+[ "$HOW" != part ] || echo "src|настройки веб-сервера|${PARTLY:-denied}"
 printf '%s\n' "$N" | grep -v '^loc \|^do \|^file '
 get() { printf '%s\n' "$N" | awk -v K="$1" '$1==K && $2 ~ /^(\/|journal:)/{print $2}'; }
-A=$(get access_log); E=$(get error_log); ROOT=$(get root | head -1)
+A=$(get access_log); E=$(get error_log); ROOT=$(printf '%s\n' "$N" | sed -n 's/^root \(\/.*\)/\1/p' | head -1)
 case "$N" in *"access_log off"*) echo "src|журнал запросов|off";; *"access_log syslog"*) echo "src|журнал запросов|syslog";; esac
 case "$N" in *"error_log syslog"*) echo "src|журнал ошибок|syslog";; *"error_log stderr"*|*"error_log memory:"*) echo "src|журнал ошибок|special";; *"error_log "*" crit"*|*"error_log "*" alert"*|*"error_log "*" emerg"*) echo "src|журнал ошибок|level";; esac
 printf '%s\n' "$N" | awk '$1=="ssl_certificate" && $2 ~ /^\//{print $2}' | while read -r c; do
@@ -454,17 +473,23 @@ for d in $DIRS; do echo "logs|$($TO df -kP "$d" 2>/dev/null | awk 'NR==2{print $
 
 echo @@log
 MOST=67108864; [ -z "$PAST" ] || MOST=268435456 # за сутки пишут больше, чем за последние часы
-ME=$SELF; WINS=; NOFF= # пояс для error.log: nginx живет с тем, с каким запустился, а виден он только в журнале запросов
+ME=$SELF; WINS=; BEGUN=; FAILS=; OPENED=; FALLS=; NOFF= # пояс для error.log: nginx живет с тем, с каким запустился, а виден он только в журнале запросов
 for f in $A; do
   late "журнал запросов" && break
   st=$(state "$f"); [ "$st" = ok ] || { echo "src|журнал запросов $f|$st"; continue; }
   FMT=$(printf '%s\n' "$N" | awk -v F="$f" '$1=="format" && $2==F{print substr($0,length(F)+9); exit}')
   COMMON=$(printf '%s\n' "$N" | grep -cxF "common $f")
+  case ${HTTPS:-} in *" $f "*) TLS=1;; *) TLS=;; esac
   R=$({ prev "$f" $((MOST - $(size "$f"))); rd "$f" $MOST; } | requests | outages "$f")
+  BEGUN=${BEGUN:-$(printf '%s\n' "$R" | sed -n 's/^begun|//p')}
+  FAILS=$FAILS$(printf '%s\n' "$R" | sed -n 's/^fails|//p')
+  OPENED=$OPENED$(printf '%s\n' "$R" | sed -n 's/^opened|//p')
+  FALLS="$FALLS$(printf '%s\n' "$R" | sed -n 's/^fall|//p')
+"
   ME="$ME $(printf '%s\n' "$R" | sed -n 's/^me|//p' | tr '\n' ' ')"
   Z=$(printf '%s\n' "$R" | sed -n 's/^zone|//p'); NOFF=${NOFF:-$Z}
   WINS="$WINS$(printf '%s\n' "$R" | awk -F'|' '$1=="ep"{print $2 "-" $3 "-"} $1=="sole"{print $2 "-" $3 "-" $8}' | tr '\n' ' ')"
-  printf '%s\n' "$R" | grep -v '^me|\|^zone|'
+  printf '%s\n' "$R" | grep -v '^me|\|^zone|\|^begun|\|^fails|\|^opened|\|^fall|'
 done
 
 echo @@errors
@@ -477,7 +502,12 @@ done)
 printf '%s\n' "$ER"
 
 echo @@up
-UX=$($TO $S ss -xlpnH 2>/dev/null)
+UX=$($TO $S ss -xlpnH 2>/dev/null); UE=; TE=
+# Пока ответа нет, Apache о запросе не пишет. Тогда смотрим, сколько запросов сейчас ждет ответа от приложения.
+[ "$WEB$CODE" != apache0 ] || { UE=$($TO ss -xnH state connected 2>/dev/null); TE=$($TO ss -tinH state established 2>/dev/null); }
+# waits <адрес>: по сокету видны только сами соединения, по TCP - еще и что после запроса уже 3 с ничего не пришло.
+waits() { case $1 in localhost:*) set -- "127.0.0.1:${1#*:}";; esac; case $1 in unix:*) printf '%s\n' "$UE" | awk -v p="${1#unix:}" -v r="$real" '$4==p || $5==p || $4==r || $5==r{n++} END{print n+0}';;
+  *) printf '%s\n' "$TE" | awk -v p="$1" '/^[0-9]/{ on=($4==p); next } on && match($0,/lastsnd:[0-9]+/){ s=substr($0,RSTART+8,RLENGTH-8)+0; r=match($0,/lastrcv:[0-9]+/)?substr($0,RSTART+8,RLENGTH-8)+0:0; if(s>=3000 && (s<r || !/bytes_received:/)) n++ } END{print n+0}';; esac; }
 # Имя из upstream разворачиваем в адреса, свои адреса сервера проверяем как 127.0.0.1.
 UL=$({ printf '%s\n' "$N" | awk '$1=="up"{print} $1 ~ /_pass$/{to=to "to " $2 "\n"} END{printf "%s",to}'; printf '%s\n' "$ER" | sed -n 's/^e|.* -> \([a-z]*:\/\/[^ ]*\)$/er \1/p'; } |
 awk 'function out(x){ if(x !~ /^unix:/ && x !~ /:[0-9]+$/) x=x ":80"; if(!s[x]++) print "a|" x }
@@ -496,7 +526,7 @@ printf '%s\n' "$UL" | while IFS='|' read -r k u more; do
   esac
   [ -z "$w" ] || st=listen
   pid=$(echo "$w" | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -1)
-  echo "l|$u|$have|$st|$(echo "$w" | sed -n 's/.*(("\([^"]*\)".*/\1/p' | head -1)|$([ -n "$pid" ] && $S sed -n 's/.*\/\([^/]*\.service\).*/\1/p' "/proc/$pid/cgroup" 2>/dev/null | head -1)"
+  echo "l|$u|$have|$st|$(echo "$w" | sed -n 's/.*(("\([^"]*\)".*/\1/p' | head -1)|$([ -n "$pid" ] && $S sed -n 's/.*\/\([^/]*\.service\).*/\1/p' "/proc/$pid/cgroup" 2>/dev/null | head -1)$(full=$(echo "$w" | awk '$1=="LISTEN" && $2+0>$3+0 || $2=="LISTEN" && $3+0>$4+0{print "full"}'); hold=; [ -z "$UE$TE" ] || hold=$(waits "$u"); [ -z "$full${hold#0}" ] || echo "|$full|$hold")"
 done
 
 echo @@units
@@ -542,6 +572,9 @@ if [ -n "$ROOT" ]; then
   # WordPress сам забывает о своем режиме через 10 минут, а файл остается.
   T=; [ "$(state "$ROOT/.maintenance")" != ok ] || T=$($TO $S head -c 4096 "$ROOT/.maintenance" 2>/dev/null | sed -n 's/.*upgrading *= *\([0-9]\{9,\}\).*/\1/p' | head -1); M=$ROOT/.maintenance; [ $((NOW - ${T:-$NOW})) -lt 600 ] || M=
   for f in "$M" "$ROOT/../storage/framework/down" "$ROOT/storage/framework/down"; do T=$($TO $S stat -c %Y "$f" 2>/dev/null) && echo "maint|$T|$f"; done
+  # Apache не нашел главную страницу. Файлы при этом бывают на месте, а неверен список DirectoryIndex.
+  d=$(printf '%s\n' "$ER" | sed -n 's/^e|[^|]*|[^|]*|[^|]*|1|.*AH01276: Cannot serve directory \(\/.*\): No matching DirectoryIndex.*/\1/p' | head -1)
+  [ -z "$d" ] || $TO $S sh -c 'cd "$1" && set -- * && { [ -e "$1" ] || shift; } && printf "index|%s|" $# && for x; do case $x in [Ii]ndex.*|[Dd]efault.*|[Hh]ome.*) [ ! -f "$x" ] || printf "%s " "$x";; esac; done; echo' sh "$d" 2>/dev/null
   for d in "$ROOT/../storage/logs" "$ROOT/storage/logs" "$ROOT/../var/log" "$ROOT/wp-content/debug.log" "$ROOT/bitrix"; do $S test -e "$d" 2>/dev/null && echo "applog|$d"; done
 fi
 if [ "$NET" = 1 ] && [ -n "$SELF" ]; then

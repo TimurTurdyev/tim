@@ -45,9 +45,11 @@ var whyMain string
 var whyScript = whyApache + whyCaddy + whyLost + whySlow + whyMain
 
 // WhyAsk: о чем спросить сервер. Page - страница, которую открывали; Status - чем она ответила, 0 - не ответила;
-// Blocked - соединиться не вышло, BadCert - не принят сертификат.
+// Blocked - соединиться не вышло, BadCert - не принят сертификат. Addr - по какому адресу соединились: блок Apache зависит и от него.
+// Mark - метка нашего запроса.
 type WhyAsk struct {
-	Site, Page       string
+	Site, Page, Addr string
+	Mark             string
 	Status           int
 	Blocked, BadCert bool
 	Past             bool // нужны все сбои за сутки, а не нынешний
@@ -77,7 +79,7 @@ func WhyScript(a WhyAsk) string {
 	if a.Slow > 0 {
 		watch += "SLOW=" + strconv.FormatFloat(a.Slow.Seconds(), 'f', 1, 64) + "\n"
 	}
-	return watch + "SITE=" + shellq.Quote(a.Site) + "\nPAGE=" + shellq.Quote(cmp.Or(a.Page, "/")) + "\nSINCE=" + strconv.Itoa(int(whySince.Seconds())) + "\nCODE=" + strconv.Itoa(a.Status) + "\nNET=" + net + "\nPAST=" + past + "\n" + whyScript
+	return watch + "SITE=" + shellq.Quote(a.Site) + "\nADDR=" + shellq.Quote(a.Addr) + "\nMARK=" + shellq.Quote(a.Mark) + "\nPAGE=" + shellq.Quote(cmp.Or(a.Page, "/")) + "\nSINCE=" + strconv.Itoa(int(whySince.Seconds())) + "\nCODE=" + strconv.Itoa(a.Status) + "\nNET=" + net + "\nPAST=" + past + "\n" + whyScript
 }
 
 // AskWhy: один заход только для чтения. Ошибка - *Trouble или отмена; оборванный на середине ответ ошибкой не считается.

@@ -17,7 +17,7 @@ var (
 	spoken    = regexp.MustCompile(`(?i)(?:exception|error)["'\]]*\s*:\s*$|^(?:connection|curl|sqlstate|failed|could|cannot|operation|the|no|not|invalid|expired|missing|unable|undefined)[.,;]?$`)
 	word      = regexp.MustCompile(`^\w`)
 	mails     = regexp.MustCompile(`[\w.+-]+@[\w-]+(?:\.[\w-]+)+`)
-	numbers   = regexp.MustCompile(`(?:\+\d|\b8)[\d ()-]{8,}\d|\b\d{11,19}\b`)
+	numbers   = regexp.MustCompile(`(?:\+\d|\b8)[\d ()-]{8,}\d|\b\d{11,19}\b|\b\d{4}(?:[ -]\d{4}){3}\b`)
 	addresses = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}`)
 	// Куски чужих данных, которые PHP и базы пишут прямо в сообщение: место опечатки, строка .env, запрос, значение, имя.
 	quoted = []struct {

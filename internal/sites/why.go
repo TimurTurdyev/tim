@@ -2,6 +2,7 @@ package sites
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net"
 	"net/netip"
@@ -115,7 +116,7 @@ func blocked(r *reach.Result) bool {
 // question: о чем спросить сервер после взгляда снаружи.
 func question(v why.Views, page string) srvinfo.WhyAsk {
 	r := v.First
-	return srvinfo.WhyAsk{Site: r.Host, Page: page, Status: r.Status, Blocked: blocked(r), BadCert: r.Leaf != nil && r.Stop == reach.TLS}
+	return srvinfo.WhyAsk{Site: r.Host, Page: page, Mark: r.Mark, Addr: r.Peer, Status: r.Status, Blocked: blocked(r), BadCert: r.Leaf != nil && r.Stop == reach.TLS}
 }
 
 // askHome: один заход на сервер. reason - почему не вышло.
@@ -128,6 +129,9 @@ func askHome(ctx context.Context, home servers.Home, ask srvinfo.WhyAsk) (w srvi
 	}
 	return w, reason, err
 }
+
+// newMark: у каждого запроса своя метка, чтобы ошибку соседней страницы или прошлой проверки не принять за нынешнюю.
+func newMark() string { return strings.ToLower(rand.Text()[:16]) }
 
 // visit: заход, каким его видят правила. Took - от начала проверки снаружи до начала чтения на сервере.
 func visit(ctx context.Context, home servers.Home, r *reach.Result, w srvinfo.Why, asked time.Time) why.Visit {
@@ -175,7 +179,7 @@ func follow(ctx context.Context, host, asked string, tell func(string)) (v why.V
 	}
 	retried := false
 	ask := func(host, page string) *reach.Result {
-		r := reach.Run(ctx, host, reach.Options{Refusal: true, Path: page})
+		r := reach.Run(ctx, host, reach.Options{Refusal: true, Path: page, Mark: newMark()})
 		if retried || !why.Broken(r) || ctx.Err() != nil {
 			return r
 		}
@@ -185,7 +189,7 @@ func follow(ctx context.Context, host, asked string, tell func(string)) (v why.V
 		case <-ctx.Done():
 		case <-time.After(whyPause):
 		}
-		again := reach.Run(ctx, host, reach.Options{Refusal: true, Path: page})
+		again := reach.Run(ctx, host, reach.Options{Refusal: true, Path: page, Mark: newMark()})
 		if ctx.Err() != nil {
 			return r
 		}
@@ -258,7 +262,7 @@ func lookAround(ctx context.Context, host, asked string, tell func(string)) (v w
 	v.Inner = page != "/"
 	if p := v.Public; first.Stop == reach.DNS && p != nil && len(p.Addrs) > 0 && p.Verdict.Level != report.OK && ctx.Err() == nil {
 		// Свой DNS молчит, но сайт сломан и без этого: разбираем его по адресу из публичного.
-		if r := reach.Run(ctx, name, reach.Options{Refusal: true, Path: page, Lookup: func(context.Context, string) ([]netip.Addr, error) { return p.Addrs, nil }}); r.Stop != "" || r.Status >= 400 {
+		if r := reach.Run(ctx, name, reach.Options{Refusal: true, Path: page, Mark: newMark(), Lookup: func(context.Context, string) ([]netip.Addr, error) { return p.Addrs, nil }}); r.Stop != "" || r.Status >= 400 {
 			v.First, v.NoName = r, true
 		}
 	}

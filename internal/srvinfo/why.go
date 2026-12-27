@@ -22,6 +22,8 @@ const (
 	Syslog   = "syslog"  // пишется не в файл
 	Special  = "special" // не обычный файл
 	HighOnly = "level"   // пишутся только самые тяжелые ошибки
+	Partial  = "partly"  // понято не все
+	Mixed    = "shared"  // в общем журнале ошибок не видно, чья это
 )
 
 // WhyRequests и WhyErrors: так в Unread названы журналы веб-сервера, дальше бывает путь.
@@ -60,6 +62,7 @@ type Why struct {
 	Addrs       []string // адреса самого сервера
 	Port        string   // 443: listen, silent, unknown
 	PortBy      string   // кто держит 443
+	Queue, Room int      // сколько соединений ждет на 443 и сколько там помещается
 	Emerg       WhyNote  // почему веб-сервер не запустился
 	Jobs        []WhyJob // что запускалось по расписанию не чаще 12 раз за это время
 	Conf        string   // files - прочитан целиком; part, none - нет
@@ -73,6 +76,8 @@ type Why struct {
 	CutAt       time.Time           // последняя запись журнала ошибок, которую веб-сервер обрезал: чья она, не видно
 	Certs       []WhyCert
 	Root        string
+	Index       []string // какие главные страницы лежат в папке, где Apache их не нашел
+	Entries     int      // сколько в ней всего файлов; меньше нуля - не смотрели
 	Disks       []WhyDisk
 	LogsOn      []string // разделы с журналами сайта
 	Logs        []WhyLog
@@ -165,17 +170,24 @@ type WhyWho struct {
 }
 
 // WhyError: одинаковые строки журнала ошибок. Mine - ее вызвал запрос tim, App - текст написал не веб-сервер, а приложение.
+// Near - похожа на нашу по времени, но кто ее вызвал, в журнале нет. Late - ее записали, когда уже собирали страницу ошибки.
 // Whole - строка до чистки: по ней только ищут причину, показывать ее нельзя.
 type WhyError struct {
 	First, Last time.Time
 	Count       int
 	Mine, App   bool
+	Near, Late  bool
 	Text, Addr  string
 	Whole       string `json:"-"`
 }
 
-// WhyBackend: куда веб-сервер отдает запросы.
-type WhyBackend struct{ Addr, Socket, State, Program, Unit string }
+// WhyBackend: куда веб-сервер отдает запросы. Full - соединений там ждет больше, чем помещается в очередь, Waits - столько
+// запросов прямо сейчас без ответа.
+type WhyBackend struct {
+	Addr, Socket, State, Program, Unit string
+	Full                               bool
+	Waits                              int
+}
 
 type WhyEvent struct {
 	At                 time.Time

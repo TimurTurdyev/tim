@@ -60,7 +60,7 @@ at() { $S stat -c %Z "$1" 2>/dev/null; }
 lost() {
   Q=${PAGE%%\?*}; case $Q in *%*) Q=$(printf '%b' "$(printf '%s' "$Q" | awk '{ h="0123456789abcdef"; while(match($0,/%[0-9A-Fa-f][0-9A-Fa-f]/)){ x=tolower(substr($0,RSTART+1,2)); r=r substr($0,1,RSTART-1) sprintf("\\0%03o",(index(h,substr(x,1,1))-1)*16+index(h,substr(x,2,1))-1); $0=substr($0,RSTART+3) } print r $0 }')");; esac
   case $Q in */../*|*/..|*'|'*) return;; esac
-  PLAN=$(printf '%s\n' "$N" | grep '^loc \|^do '); INDEX=index.html; R=$ROOT; F=$ROOT$Q; EP=
+  PLAN=$(printf '%s\n' "$N" | grep '^loc \|^do '); INDEX='index.php index.html index.htm'; R=$ROOT; F=$ROOT$Q; EP=
   if [ -n "$PLAN" ]; then
     L=$(printf '%s\n' "$PLAN" | trace "$Q"); part() { printf '%s' "$L" | cut -d'|' -f"$1"; }
     INDEX=$(part 6); INDEX=${INDEX:-index.html}; F=

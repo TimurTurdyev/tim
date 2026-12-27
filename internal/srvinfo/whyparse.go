@@ -1,6 +1,7 @@
 package srvinfo
 
 import (
+	"encoding/hex"
 	"path"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 var (
 	ported   = regexp.MustCompile(`:\d+$`)
+	coded    = regexp.MustCompile(`(?:\\x[89a-f][0-9a-f])+`)
 	whyParts = []string{"clock", "load", "web", "conf", "disk", "log", "errors", "up", "units", "apt", "site", "lost", "docker", "watch"}
 	whyNames = map[string]string{"conf": "настройки веб-сервера", "disk": "место на дисках", "log": WhyRequests, "errors": WhyErrors,
 		"up": "приложение", "units": "журнал системы", "apt": "история apt", "site": "папка сайта", "lost": "файлы сайта", "docker": "docker", "watch": "процессы сервера"}
@@ -43,7 +45,7 @@ func moment(s string) time.Time {
 func ParseWhy(out string) Why {
 	sec := Sections(out)
 	_, noSudo := sec["nosudo"]
-	w := Why{NoSudo: noSudo, Units: map[string]string{}, Pools: map[string][]string{}, Zone: time.UTC}
+	w := Why{NoSudo: noSudo, Units: map[string]string{}, Pools: map[string][]string{}, Zone: time.UTC, Entries: -1}
 	if _, ended := sec["end"]; !ended {
 		// Последний начатый раздел тоже мог оборваться.
 		whole := len(whyParts)
@@ -80,9 +82,9 @@ func ParseWhy(out string) Why {
 	w.errors(sec["errors"])
 	w.pastErrors(sec["errors"])
 	for _, l := range sec["up"] {
-		switch f := fields(l, 6); f[0] {
+		switch f := fields(l, 8); f[0] {
 		case "l":
-			w.Backends = append(w.Backends, WhyBackend{Addr: plain(f[1]), Socket: f[2], State: f[3], Program: plain(f[4]), Unit: plain(f[5])})
+			w.Backends = append(w.Backends, WhyBackend{Addr: plain(f[1]), Socket: f[2], State: f[3], Program: plain(f[4]), Unit: plain(f[5]), Full: f[6] == "full", Waits: number(f[7])})
 		case "g":
 			pool := strings.Fields(plain(f[2]))
 			for i, a := range pool {
@@ -105,6 +107,8 @@ func ParseWhy(out string) Why {
 			w.Closed = append(w.Closed, WhyNote{moment(f[1]), path.Clean(plain(f[2]))})
 		case "applog":
 			w.AppLogs = append(w.AppLogs, path.Clean(plain(f[1])))
+		case "index":
+			w.Entries, w.Index = number(f[1]), strings.Fields(plain(f[2]))
 		case "ban":
 			w.Bans = append(w.Bans, plain(f[1]))
 		}
@@ -134,13 +138,13 @@ func (w *Why) clock(line string) {
 func (w *Why) web(lines []string) {
 	w.Port = "unknown"
 	for _, l := range lines {
-		switch f := fields(l, 4); f[0] {
+		switch f := fields(l, 5); f[0] {
 		case "web":
 			w.Web, w.WebOn, w.WebUnit = f[1], f[2] == "yes", plain(f[3])
 		case "ip":
 			w.Addrs = strings.Fields(plain(f[1]))
 		case "443":
-			w.Port, w.PortBy = f[1], plain(f[2])
+			w.Port, w.PortBy, w.Queue, w.Room = f[1], plain(f[2]), number(f[3]), number(f[4])
 		}
 	}
 }
@@ -164,7 +168,7 @@ func (w *Why) conf(lines []string) {
 		case f[0] == "access_log" && f[len(f)-1] == "soft":
 			w.SoftLog = true
 		case f[0] == "root" && w.Root == "":
-			w.Root = plain(f[1])
+			w.Root = plain(strings.TrimPrefix(l, "root "))
 		case f[0] == "cert" && len(f) == 3:
 			w.Certs = append(w.Certs, WhyCert{plain(f[1]), moment(f[2])})
 		}
@@ -257,13 +261,41 @@ func (w *Why) errors(lines []string) {
 		if at, ok := strings.CutPrefix(l, "cut|"); ok {
 			w.CutAt = moment(at)
 		}
-		if e, ok := errorOf(l); ok {
+		if e, ok := w.failure(l); ok {
 			w.Errors = append(w.Errors, e)
 		}
 	}
 }
 
-// errorOf: строка "e|первая|последняя|сколько|наша|приложение|текст -> адрес".
+// failure: ошибка из строки ответа. В записях Apache бывают слова приложения и посетителя, показываем только известные.
+func (w *Why) failure(l string) (WhyError, bool) {
+	e, ok := errorOf(w.legible(l))
+	switch {
+	case w.Web != Apache:
+	case e.App:
+		e.Text = hushed(e.Text, w.Root)
+	default:
+		e.Text = official(e.Text)
+	}
+	return e, ok
+}
+
+// legible: Apache пишет все, кроме латиницы, кодами вида \xd0\xbf.
+func (w *Why) legible(l string) string {
+	if w.Web != Apache || !strings.Contains(l, `\x`) {
+		return l
+	}
+	return coded.ReplaceAllStringFunc(l, func(s string) string {
+		b, err := hex.DecodeString(strings.ReplaceAll(s, `\x`, ""))
+		if err != nil {
+			return s
+		}
+		return strings.ToValidUTF8(string(b), "")
+	})
+}
+
+// errorOf: строка "e|первая|последняя|сколько|наша|приложение|текст -> адрес". Наша - 0, 1 или 2, если только похожа; приложение - 2,
+// если это уже страница ошибки.
 func errorOf(l string) (WhyError, bool) {
 	f := strings.SplitN(l, "|", 7)
 	if len(f) < 7 || f[0] != "e" {
@@ -282,8 +314,8 @@ func errorOf(l string) (WhyError, bool) {
 	} else {
 		addr, _, _ = strings.Cut(addr, "/")
 	}
-	return WhyError{First: moment(f[1]), Last: moment(f[2]), Count: number(f[3]), Mine: f[4] == "1", App: f[5] == "1",
-		Text: plain(masked(text, f[5] == "1")), Addr: plain(addr), Whole: plain(text)}, true
+	return WhyError{First: moment(f[1]), Last: moment(f[2]), Count: number(f[3]), Mine: f[4] == "1", Near: f[4] == "2", App: f[5] != "0", Late: f[5] == "2",
+		Text: plain(masked(text, f[5] != "0")), Addr: plain(addr), Whole: plain(text)}, true
 }
 
 func (w *Why) units(lines []string) {
@@ -302,6 +334,9 @@ func (w *Why) units(lines []string) {
 			}
 		case "n":
 			w.Emerg = WhyNote{moment(f[1]), plain(f[2])}
+			if w.Web == Apache {
+				w.Emerg.Text = refused(w.Emerg.Text)
+			}
 		case "j":
 			w.Jobs = append(w.Jobs, WhyJob{moment(f[1]), plain(f[2]), plain(f[3])})
 		}

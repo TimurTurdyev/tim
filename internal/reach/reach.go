@@ -87,6 +87,7 @@ type Result struct {
 	Next     string       `json:"-"`                  // страница, на которую он отправил, если в ее адресе нет ничего необычного
 	Cookie   bool         `json:"-"`                  // ответ ставил cookie
 	Proxy    bool         `json:"proxy,omitempty"`    // для адреса задан прокси, запроса не было
+	Mark     string       `json:"-"`                  // Options.Mark
 
 	// Err и Leaf нужны только сразу после проверки: чем оборвалось и какой сертификат показал сервер, даже непринятый.
 	Err  error             `json:"-"`
@@ -124,6 +125,8 @@ type Options struct {
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	// Path: какую страницу открыть; пусто - главную.
 	Path string
+	// Mark: метка запроса. Она уходит в Referer, и веб-сервер дописывает ее к своей записи об ошибке.
+	Mark string
 	// Page: сколько байт страницы прочитать после ответа; 0 - тело не читается. На итог шагов чтение не влияет.
 	Page int64
 	// Refusal: при коде 4xx прочитать начало страницы ошибки.
@@ -168,7 +171,7 @@ func Run(ctx context.Context, host string, o Options) *Result {
 	if o.Lookup == nil {
 		o.Lookup = webnet.Lookup
 	}
-	w := &walk{ctx: ctx, o: o, r: &Result{Host: host, Started: time.Now(), Steps: Blank()}}
+	w := &walk{ctx: ctx, o: o, r: &Result{Host: host, Started: time.Now(), Steps: Blank(), Mark: o.Mark}}
 	w.all()
 	return w.r
 }

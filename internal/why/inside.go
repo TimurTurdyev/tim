@@ -29,6 +29,7 @@ var (
 		srvinfo.OutOfMemory: "остановлен ядром: не хватило памяти"}
 	unreadWhy = map[string]string{srvinfo.Denied: "нет прав", srvinfo.Absent: "нет такого файла", srvinfo.TimedOut: "не ответил за 4 с", srvinfo.Down: "не отвечает",
 		srvinfo.TooLate: "не успел", srvinfo.Turned: "выключен", srvinfo.Syslog: "пишется в syslog", srvinfo.Special: "не обычный файл", srvinfo.HighOnly: "пишутся только тяжелые ошибки",
+		srvinfo.Partial: "понял не все", srvinfo.Mixed: "общий с другими сайтами, и чья в нем ошибка, не видно",
 		"format": "свой формат строк"}
 )
 
@@ -293,7 +294,7 @@ func (j *judge) cause() bool {
 		j.a.Proof = &Proof{Line: "есть файл " + j.w.Closed[0].Text, Source: "папка сайта", At: j.w.Closed[0].At}
 		return j.say("maintenance", "Сайт переведен в режим обслуживания")
 	}
-	return j.space() || j.quiet()
+	return j.space() || j.swamped() || j.quiet() || j.likely()
 }
 
 func (j *judge) published(port string) bool {
