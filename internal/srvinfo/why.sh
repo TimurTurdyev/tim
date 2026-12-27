@@ -409,6 +409,8 @@ function rx(s){ sub(/^~\*?/,"",s); s=pcre(tolower(s)); return s=="?" ? 0 : H ~ s
 # Сначала точное имя, потом маска подлиннее, потом первое подошедшее регулярное.
 function class(w){ if(w==H || w=="." H) return 4000; if(substr(w,1,2)=="*." && w!="*." H && under(substr(w,2))) return 3000+length(w)-1; if(under(w)) return 3000+length(w)
   if(substr(w,length(w)-1)==".*" && index(H,substr(w,1,length(w)-1))==1) return 2000+length(w); if(substr(w,1,1)=="~" && rx(w)) return 1000; return 0 }
+# dead: имя, которое nginx отбросил: на этом адресе оно уже занято. ".example.com" после "example.com" пропадает вместе с поддоменами.
+function dead(w,  x){ if(w ~ /^~/) return 0; if(w ~ /^[.]./){ x=substr(w,2); if(("=" x) in Nm) return 1; Nm["=" x]; x="*." x } else x=(w ~ /^[*][.]|[.][*]$/ ? "" : "=") w; if(x in Nm) return 1; Nm[x]; return 0 }
 function logs(k,w,  i,f,n){ if(bare(w[2])=="off") return "off"; f=""; n="combined"; for(i=3;i<=k;i++) if(w[i] ~ /^(buffer=|gzip|flush=|if=)/) f=" soft"; else n=bare(w[i]); return bare(w[2]) " " n f }
 # format: строка log_format, склеенная из кусков в кавычках. С escape=none посетитель может дописать в журнал что угодно.
 function format(t,  r,c,p){ if(t ~ /^log_format [^ ]+ escape=none /) return "?"; sub(/^log_format [^ ]+ (escape=[a-z]+ )?/,"",t); gsub(/\\"/,"\001",t); gsub(/\\t/," ",t); r=""
@@ -417,11 +419,11 @@ function format(t,  r,c,p){ if(t ~ /^log_format [^ ]+ escape=none /) return "?";
     r=r substr(t,1,p-1); t=substr(t,p+1) }
   gsub(/\001/,"\"",r); return r }
 function path(x){ return x ~ /^(\/|off$|syslog:|stderr$|memory:|\$)/ ? x : PR "/" x }
-function shut(  i,k,w,c,t){ b++; if(quiet<0) quiet=(pass==""); first=""; c=0; k=split(names,w," "); for(i=1;i<=k;i++){ w[i]=tolower(bare(w[i])); if(i==1){ first=w[i]; sub(/^\./,"",first) } t=class(w[i]); if(t>c) c=t }
+function shut(  i,k,w,c,t){ b++; if(quiet<0) quiet=(pass==""); first=""; c=0; k=split(names,w," "); for(i=1;i<=k;i++){ w[i]=tolower(bare(w[i])); if(i==1){ first=w[i]; sub(/^\./,"",first) } t=any4 && dead(w[i]) ? 0 : class(w[i]); if(t>c) c=t }
   Bc[b]=c; Bt[b]=tls; Bd[b]=def; Bn[b]=first; Bq[b]=quiet; Br[b]=val(root!=""?root:lroot); Bs[b]=pass; Bk[b]=certs; Bv[b]=soft
   Ba[b]=valued(acc); Be[b]=err; Bl[b]="file " F0 "\ndo 0 index " idx "\ndo 0 root " (root!=""?full(val(root)):"") "\n" locs; srv=0 }
 function valued(s,  l,w,k,n,i,r){ r=""; n=split(s,l,"\n"); for(i=1;i<n;i++){ k=split(l[i],w," "); r=r path(val(w[1])) (k>1?" " w[2]:"") (k>2?" " w[3]:"") "\n" } return r }
-function open(){ F0=F1; srv=depth; names=""; tls=0; def=0; quiet=0; root=""; lroot=""; acc=""; err=""; pass=""; certs=""; soft=0; idx=""; locs=""; nl=0; split("",V) }
+function open(){ F0=F1; srv=depth; names=""; any4=0; tls=0; def=0; quiet=0; root=""; lroot=""; acc=""; err=""; pass=""; certs=""; soft=0; idx=""; locs=""; nl=0; split("",V) }
 # place и rule: location и правила в них, по ним видно, кто и почему ответил 404.
 function place(w,k,  p,i,q){ p=substr(T[F1,I1],10); q="-"; if(match(p,/^(\^~|~\*|~|=)/)){ q=substr(p,1,RLENGTH); p=substr(p,RLENGTH+1); sub(/^ /,"",p) } else if(substr(p,1,1)=="@") q="@"
   i=node(depth-1); At[depth]=++nl; locs=locs "loc " nl " " i " " q " " bare(p) "\n" }
@@ -443,7 +445,7 @@ function walk(f,d,  i,k,w,t,e,v,m,fl,x,loc){ if(d>8) return
     if(lost) rule(k,w,t)
     if(w[1] ~ /^(fastcgi|proxy|uwsgi)_pass$/){ pass=pass w[1] " " val(w[2]) "\n"; continue }
     if(depth==srv){
-      if(w[1]=="listen"){ if(t ~ /( |:)443( |$)/) tls=2; else if(!tls && t ~ / ssl( |$)/) tls=1; if(t ~ / default(_server)?( |$)/) def=1 }
+      if(w[1]=="listen"){ if(w[2] ~ /^([*]:|0[.]0[.]0[.]0:)?443$/) any4=1; if(t ~ /( |:)443( |$)/) tls=2; else if(!tls && t ~ / ssl( |$)/) tls=1; if(t ~ / default(_server)?( |$)/) def=1 }
       else if(w[1]=="server_name") names=names " " substr(t,13)
       else if(w[1]=="set") V[substr(w[2],2)]=val(w[3])
       else if(w[1]=="root") root=w[2]
