@@ -207,6 +207,18 @@ END{ if(zone) print "zone|" zone; if(late){ print "src|журнал запрос
   if(begun || last_) print "begun|" (begun?begun:last_); if(fails) print "fails|" fails; if(opened) print "opened|" opened; if(over) print "fall|o||" over
   for(i in near) print "me|" i; for(i in me) if(U[i]>=4) sh=1
   split("r p",J," "); for(k=1;k<=2;k++){ j=J[k]; if(lg[j]) print "good|" j "|" lg[j]; flush(j); for(i=(g[j]>4?g[j]-3:1);i<=g[j];i++) print O[j,i]; if(g[j]) print "who|" j "|" count(B,j) "|" count(G,j) "|" sh+0 } }'; }
+# turns: записи systemd со входа - в остановки, падения и запуски служб.
+turns() { awk -v BOOT="${BOOT:-0}" '
+function g(k){ return match($0,"\"" k "\":\"[^\"]*\"") ? substr($0,RSTART+length(k)+4,RLENGTH-length(k)-5) : "" }
+BEGIN{ split("39f53479d3a045ac8e11786248231fbf start 9d1aaa27d60140bd96365438aad20286 stop be02cf6855d2428ba40df7e9d022f03d startfail d9b373ed55a64feb8242e02dbe79a49c fail fe6faa94e7774663a0da52717891d8ef oom",a," "); for(i=1;i in a;i+=2) K[a[i]]=a[i+1] }
+{ u=g("UNIT"); k=K[g("MESSAGE_ID")]; if(u !~ /\.service$/ || u ~ /^(user@|user-runtime-dir@|session-|atop)/) next # atop сам перезапускается каждую полночь
+  if(k!="start") hot[u]=1; if(k=="oom") oom[u]; e[++n]=u; l[n]="u|" substr(g("__REALTIME_TIMESTAMP"),1,10) "|" k "|" u "|" g("UNIT_RESULT") }
+# Служба "сообщить@другая.service" запускается сразу после сбоя другой и причиной быть не может.
+END{ for(i=1;i<=n;i++){ u=e[i]; split(l[i],q,"|"); if(q[3]!="start") fell[u]=q[2]; if(!(u in hot) || u ~ /\.service\.service$/) continue
+  if(!(u in oom) && sub(/^[^@]*@/,"",u) && (u in fell) && q[2]-fell[u]<=5) continue; u=e[i]; if(q[3]=="start" && was[u]=="start" && (at[u]+0>=BOOT+0 || q[2]+0<BOOT+0)) continue; was[u]=q[3]; at[u]=q[2]; L[++m]=l[i]; U[m]=u }
+  # Служба по таймеру пишет "start" при каждом срабатывании: это не запуск после остановки, и веб-сервер вытеснять не должно.
+  for(i=m;i;i--) if(U[i] ~ /^(nginx|apache2|httpd|caddy|angie|haproxy|php|mysql|maria|postgres|redis|memcached|docker)|fpm/ ? ++c[U[i]]<=60 : ++c[U[i]]<=12 && ++b<=200) keep[i]
+  for(i=1;i<=m;i++) if(i in keep) print L[i] }'; }
 # plans: таймеры, запуски служб и строки cron со входа - в редкие задания. Команду не отдаем: в ней бывает пароль.
 plans() { $NICE awk '
 function word(c,  w,i,k,x,f){ k=split(c,w,/[^A-Za-z0-9_.\/=-]+/); for(i=1;i<=k;i++){ x=w[i]; sub(/^.*\//,"",x); if(x ~ /^[A-Za-z0-9_][A-Za-z0-9_.-]*[.](sh|php|py|pl|rb|js)$/) return x; if((x in Tool) && (f=="" || Tool[x]<Tool[f])) f=x } return f }
@@ -559,14 +571,7 @@ elif [ -z "$S" ] && [ "$(id -u)" != 0 ] && ! id -nG | grep -qwE 'adm|systemd-jou
 elif ! late "журнал системы"; then
   J="$S journalctl"
   R=$($TO $J -q --no-pager -o json --output-fields=UNIT,MESSAGE_ID,UNIT_RESULT --since "@$FROM" _PID=1 MESSAGE_ID=39f53479d3a045ac8e11786248231fbf MESSAGE_ID=9d1aaa27d60140bd96365438aad20286 MESSAGE_ID=be02cf6855d2428ba40df7e9d022f03d MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef 2>/dev/null); [ $? != 124 ] || echo "src|журнал системы|timeout"
-  printf '%s\n' "$R" | awk '
-function g(k){ return match($0,"\"" k "\":\"[^\"]*\"") ? substr($0,RSTART+length(k)+4,RLENGTH-length(k)-5) : "" }
-BEGIN{ split("39f53479d3a045ac8e11786248231fbf start 9d1aaa27d60140bd96365438aad20286 stop be02cf6855d2428ba40df7e9d022f03d startfail d9b373ed55a64feb8242e02dbe79a49c fail fe6faa94e7774663a0da52717891d8ef oom",a," "); for(i=1;i in a;i+=2) K[a[i]]=a[i+1] }
-{ u=g("UNIT"); k=K[g("MESSAGE_ID")]; if(u !~ /\.service$/ || u ~ /^(user@|user-runtime-dir@|session-|atop)/) next # atop сам перезапускается каждую полночь
-  if(k!="start") hot[u]=1; if(k=="oom") oom[u]; e[++n]=u; l[n]="u|" substr(g("__REALTIME_TIMESTAMP"),1,10) "|" k "|" u "|" g("UNIT_RESULT") }
-# Служба "сообщить@другая.service" запускается сразу после сбоя другой и причиной быть не может.
-END{ for(i=1;i<=n;i++){ u=e[i]; split(l[i],q,"|"); if(q[3]!="start") fell[u]=q[2]; if(!(u in hot) || u ~ /\.service\.service$/) continue
-  if(!(u in oom) && sub(/^[^@]*@/,"",u) && (u in fell) && q[2]-fell[u]<=5) continue; print l[i] } }' | tail -n 80
+  printf '%s\n' "$R" | turns
   $TO $J -q --no-pager -o short-unix --since "@$FROM" _TRANSPORT=kernel 2>/dev/null | grep -E 'Killed process|oom-kill:|I/O error|EXT4-fs error|emounting filesystem read-only|nf_conntrack: table full|SYN flooding' | tail -n 40 | awk '
 { t=$1; sub(/\..*/,"",t); sub(/^[^ ]+ [^ ]+ kernel: /,"")
   if(/^oom-kill:/){ cg=match($0,/task_memcg=[^,]*/)?substr($0,RSTART+11,RLENGTH-11):""; next }

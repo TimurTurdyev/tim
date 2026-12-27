@@ -143,3 +143,34 @@ func TestWhyJobs(t *testing.T) {
 		t.Errorf("задания %q", got)
 	}
 }
+
+func TestWhyTurns(t *testing.T) {
+	ids := map[string]string{"start": "39f53479d3a045ac8e11786248231fbf", "stop": "9d1aaa27d60140bd96365438aad20286", "fail": "d9b373ed55a64feb8242e02dbe79a49c"}
+	var log strings.Builder
+	put := func(ago int, kind, unit string) {
+		fmt.Fprintf(&log, `{"UNIT":"%s.service","MESSAGE_ID":"%s","__REALTIME_TIMESTAMP":"%d123456"}`+"\n", unit, ids[kind], whyNow-ago)
+	}
+	put(9000, "stop", "nginx")
+	put(8990, "stop", "watch")
+	put(8000, "start", "nginx") // питание пропало, остановки в журнале нет
+	put(7000, "start", "nginx")
+	for ago := 6900; ago > 600; ago -= 60 {
+		put(ago, "start", "watch")
+		put(ago-1, "fail", "mail")
+	}
+	put(500, "stop", "nginx")
+	put(400, "start", "nginx")
+	out := digest(t, fmt.Sprintf("echo; echo @@units; BOOT=%d; turns", whyNow-7100), log.String())
+	got, times := []string{}, map[string]int{}
+	for _, e := range ParseWhy(out + "\n@@end\n").Events {
+		if times[e.Unit]++; e.Unit == "nginx.service" {
+			got = append(got, fmt.Sprintf("%d %s", whyNow-int(e.At.Unix()), e.Kind))
+		}
+	}
+	if want := "9000 stop;8000 start;7000 start;500 stop;400 start"; strings.Join(got, ";") != want {
+		t.Errorf("события nginx %q", got)
+	}
+	if times["watch.service"] != 2 || times["mail.service"] != 12 {
+		t.Errorf("события остальных служб: %v", times)
+	}
+}
