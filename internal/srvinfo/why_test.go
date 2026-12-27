@@ -260,6 +260,7 @@ func TestWhyFaults(t *testing.T) {
 	refused := "connect() to unix:/run/php.sock failed (111: Connection refused) while connecting to upstream"
 	log := line(50, "192.0.2.30", "shop.example.com", "/", refused) + line(3, "192.0.2.9", "shop.example.com", "/", refused) + line(2, "192.0.2.30", "shop.example.com", "/", refused) +
 		line(2, "192.0.2.9", "shop.example.com", "/ws", "чужая страница") + line(300, "192.0.2.9", "shop.example.com", "/", "давний запрос") + line(2, "192.0.2.30", "blog.example.com", "/", "другой сайт") +
+		strings.Replace(line(2, "192.0.2.30", "shop.example.com", "/", "a client request body is buffered to a temporary file /var/cache/nginx/client_temp/0000000001"), "[error]", "[warn]", 1) +
 		line(1, "192.0.2.9", "shop.example.com", "/", "FastCGI sent in stderr: \"PHP message: PHP Fatal error:  Uncaught PDOException: denied in /a.php:3\nStack trace:\n#0 /a.php(3): PDO->__construct('mysql:', 'u', 'S3cretPass')\n#1 {main}\n  thrown in /a.php on line 3\" while reading response header from upstream")
 	at := time.Unix(whyNow-1, 0).In(whyZone).Format("2006/01/02 15:04:05")
 	log += "\n" + strings.Replace(line(2, "192.0.2.30", "shop.example.com", "/", "FastCGI sent in stderr: \"/a.php(9): login('S3cretPass')\n#4 {main}\" while reading upstream"), "\n#4", " #4", 1) +

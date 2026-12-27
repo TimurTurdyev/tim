@@ -239,6 +239,7 @@ function rec(m,  t,sv,cl,i,k,u,x,P,some,mine,hand,next_,r,nofile,tag){ if(m=="")
   t=civ(substr(m,1,4),substr(m,6,2),substr(m,9,2))*86400+substr(m,12,2)*3600+substr(m,15,2)*60+substr(m,18,2)-tz(OFF); if(!first) first=t; if(t<FROM) return
   if(PAST){ x=match(m,/, request: "[A-Z]+ [^ "?]*/)?tolower(substr(m,RSTART,RLENGTH)):""; sub(/^.* /,"",x); if(!(x in Lone)) x=""
     for(win=nw;win>0;win--) if(W2[win]==x && t>=W0[win]-10 && t<=W1[win]+10) break; if(!win) return }
+  if(m ~ /\[warn\].* is buffered to a temporary file/) return # так nginx отмечает любой большой запрос и ответ
   nofile=(m ~ /open\(\) "[^"]*" failed \(2:/); if(nofile && (CODE<400 || CODE>=500)) return
   # r - что дописал сам nginx: клиент, сервер, запрос. Раньше в записи бывает любой текст приложения.
   if(match(m,/, client: [^, ]+, server: /) || match(m,/, client: [^, ]+$/)){ r=substr(m,RSTART); m=substr(m,1,RSTART-1); cl=substr(r,11); sub(/,.*/,"",cl) }
