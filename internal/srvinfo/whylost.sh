@@ -3,7 +3,11 @@
 # Чем: return, internal, try, file, page, kept, php, proxy, "?" - не понять.
 trace() { URI="$1" $NICE awk -v START="${2:-1}" -v CODE="$CODE" "$PCRE"'
 # rx: подходит ли адрес под регулярку; "?" - не понять.
-function rx(s,ci){ s=pcre(s); return s=="?" ? s : (ci ? tolower(URI) : URI) ~ (ci ? tolower(s) : s) }
+function fits(s,ci){ s=pcre(s); return s=="?" ? s : (ci ? tolower(URI) : URI) ~ (ci ? tolower(s) : s) }
+# Без (?!...) и ему подобных под регулярку подходит только больше адресов: не подошел так - не подойдет и с ним.
+function rx(s,ci,  r,x){ r=fits(s,ci); if(r!="?") return r
+  while(match(s,/[(][?]<?[!=]([^()\\[]|\\.|[(][^()\\[]*[)])*[)]/)){ x=substr(s,1,RSTART-1); s=substr(s,RSTART+RLENGTH); if(s ~ /^[*+?{]/) return r
+    s=x s; gsub(/\\./,"",x); if(x ~ /\\$|\[[^]]*$/) return r; if(fits(s,ci)=="0") return 0 } return r }
 # best: точное совпадение и регулярка решают сразу (sure). Приставка - самая длинная, потом вглубь, потом регулярки этого
 # уровня по порядку, если у самой приставки нет ^~. Знак ^~ у вложенной на внешние регулярки не действует.
 function best(up,  i,m,l,r,x){ m=0; l=-1

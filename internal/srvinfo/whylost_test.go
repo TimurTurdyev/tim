@@ -40,6 +40,8 @@ func TestWhyPlace(t *testing.T) {
 	const conf = `http { index main.html; server { listen 443 ssl; server_name shop.example.com; root /srv/shop/public; index index.php;
   location / { try_files $uri $uri/ /index.php?$query_string; }
   location ~ \.php(/|$) { try_files $fastcgi_script_name =404; fastcgi_pass unix:/run/php.sock; }
+  location ~ /\.(?!well-known).* { deny all; }
+  location ~ ^/(?!(ru|en)/)[a-z]+(?<!s)\.pdf$ { return 404; }
   location ~* \.(css|js)$ { access_log off; log_not_found off; }
   location /files/ { alias /srv/files; }
   location /old/ { return 404; }
@@ -83,6 +85,9 @@ func TestWhyPlace(t *testing.T) {
 		"/shop/a":            `php|/srv/shop/public/index.php|/srv/shop/public||index.php|s|||~ \.php(/|$)`,
 		"/bots/a":            `?||/srv/shop/public||index.php||||`,
 		"/index.php/catalog": `php|/srv/shop/public/index.php|/srv/shop/public||index.php|s|||~ \.php(/|$)`,
+		"/.env":              `?||/srv/shop/public||index.php||||`,
+		"/price.pdf":         `?||/srv/shop/public||index.php||||`,
+		"/price2.pdf":        `php|/srv/shop/public/index.php|/srv/shop/public||index.php|s|||~ \.php(/|$)`,
 		"/inner.php":         `internal||/srv/shop/public||index.php||||= /inner.php`,
 		"/inner.php 2":       `file|/srv/shop/public/inner.php|/srv/shop/public||index.php||||= /inner.php`,
 	} {
