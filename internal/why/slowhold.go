@@ -48,16 +48,42 @@ type holding struct {
 	tick      srvinfo.WhyTick // один из них
 }
 
-// held: чем был занят наш запрос. Верим съемке, только если она длилась столько же, сколько ждал ответа tim.
+// sighted: съемка узнала наш запрос. Верим ей, только если она длилась столько же, сколько ждал ответа tim.
+func (j *judge) sighted() bool {
+	x, last := j.w.Watch, cmp.Or(j.Tries.Around, j.Tries.Again)
+	left := last != nil && last.Stop != "" // tim ушел, не дождавшись ответа
+	if (x.End != srvinfo.WatchOurs || left && x.Kept) && (x.End != srvinfo.WatchKept || !left) {
+		return false
+	}
+	return len(x.Ticks) >= enoughTicks && j.direct() && (last == nil || left || x.Lasted >= last.First-time.Second)
+}
+
+// held: чем был занят наш запрос.
 func (j *judge) held() (holding, bool) {
-	x, t := j.w.Watch, j.Tries
-	if x.End != srvinfo.WatchOurs || len(x.Ticks) < enoughTicks || !j.direct() {
+	if !j.sighted() {
 		return holding{}, false
 	}
-	if last := cmp.Or(t.Around, t.Again); last != nil && last.Stop == "" && x.Lasted < last.First-time.Second {
-		return holding{}, false
+	return j.weigh(j.w.Watch), true
+}
+
+// keeper: у кого из приложений сайта стоял наш запрос, если это показала съемка.
+func (j *judge) keeper() (addr string) {
+	at := j.w.Watch.Where
+	if at == "" || !j.sighted() {
+		return ""
 	}
-	return j.weigh(x), true
+	for _, b := range j.w.Backends {
+		to := strings.TrimPrefix(b.Addr, "unix:")
+		_, port := split(to)
+		if _, p := split(at); to != at && (port == "" || port != p || strings.HasPrefix(at, "/")) {
+			continue
+		}
+		if addr != "" && addr != to {
+			return ""
+		}
+		addr = to
+	}
+	return addr
 }
 
 // weigh: что чаще всего видно в снимках.
@@ -75,8 +101,15 @@ func (j *judge) weigh(x srvinfo.WhyWatch) holding {
 			chatty = name
 		}
 	}
+	many := map[int]bool{} // процессы, которые хотя бы раз отвечали сразу многим
+	for _, t := range x.Ticks {
+		many[t.PID] = many[t.PID] || t.Doing == srvinfo.Shared
+	}
 	var first, last srvinfo.WhyTick
 	for i, t := range x.Ticks {
+		if many[t.PID] {
+			t.Doing = srvinfo.Shared
+		}
 		what := t.Doing
 		if i > 0 {
 			p := x.Ticks[i-1]
@@ -151,12 +184,19 @@ func (j *judge) name(h *holding, top, chatty string, busy float64) {
 		set("slow-dial", j.web()+" не может соединиться с приложением "+with, "Сервер не может соединиться с программой, которая собирает страницы", "проверить ее и связь с ней")
 	case top == srvinfo.Dialing:
 		set("slow-dial", "Страница не может соединиться с "+with, "Страница долго и безуспешно соединяется с другим сервисом", "проверить этот сервис и связь с ним")
-	case t.Threads > 1 && !php: // чем занят один поток из многих, снаружи не узнать
+	case t.Threads > 1 && !php, top == srvinfo.Shared: // чем занят один поток из многих, снаружи не узнать
 		if busy > 0.7 && slices.Contains(oneThread, app) {
 			set("slow-cpu", "Приложение "+app+" все это время считало, и остальные запросы ждали", "Программа, которая собирает страницы, долго считает", "найти, что она считает")
 			return
 		}
-		set("slow-app", "Ее собирает приложение "+app+", и чего ждет оно, снаружи не видно", "Программа, которая собирает страницы, отвечает долго", "выяснить, что ее задерживает")
+		text := "Ее собирает приложение " + app + ", и чего ждет оно"
+		if to := j.keeper(); to != "" && j.oneOf() { // это может быть и служба входа, страниц она не собирает
+			text = "Запрос держит программа " + app + " на " + to + ", и чего ждет она"
+		}
+		if t.Threads < 2 && busy > 0.5 {
+			j.fact(fmt.Sprintf("Процессор %s занимал %d%% времени, но он отвечает сразу многим, и ради чьей страницы считал, не видно", app, int(busy*100)))
+		}
+		set("slow-app", text+", снаружи не видно", "Программа, которая собирает страницы, отвечает долго", "выяснить, что ее задерживает")
 	case top == "many":
 		s := services[chatty]
 		if s[0] == "" {
@@ -260,7 +300,7 @@ func (h holding) seen() string {
 		who = t.Name + " " + strconv.Itoa(t.PID)
 	}
 	what := map[string]string{srvinfo.Queued: "ждет в очереди к процессам приложения", srvinfo.OnCPU: "считает", srvinfo.OnDisk: "ждет диск", srvinfo.Asleep: "стоит на паузе", srvinfo.Dialing: "соединяется",
-		srvinfo.Session: "ждет сессию", srvinfo.RedisLock: "ждет замок в Redis", srvinfo.Locked: "ждет файл в папке", srvinfo.Child: "ждет программу", srvinfo.ToClient: "отдает ответ"}[t.Doing]
+		srvinfo.Session: "ждет сессию", srvinfo.RedisLock: "ждет замок в Redis", srvinfo.Locked: "ждет файл в папке", srvinfo.Child: "ждет программу", srvinfo.ToClient: "отдает ответ", srvinfo.Shared: "обслуживает этот запрос"}[t.Doing]
 	if what == "" {
 		what = "ждет ответа"
 		if t.With+t.Program == "" {

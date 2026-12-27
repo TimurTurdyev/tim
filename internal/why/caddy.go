@@ -91,7 +91,7 @@ func (j *judge) unrenewed() bool {
 // itself: эту страницу Caddy закрывает сам, приложение ни при чем.
 func (j *judge) itself() bool {
 	n := j.w.SelfCode
-	if j.kind != code || n == "" || n != strconv.Itoa(j.r.Status) {
+	if j.kind != code || n == "" || n != strconv.Itoa(j.r.Status) || j.w.Lost.How != "" { // о 404 точнее скажет refused
 		return false
 	}
 	j.a.Proof = &Proof{Line: "на эту страницу " + j.web() + " всегда отвечает кодом " + n, Source: "настройка " + j.web(), At: j.w.Now}
@@ -99,17 +99,21 @@ func (j *judge) itself() bool {
 }
 
 // awaited: Caddy ждет приложение без предела и ничего об этом не пишет. Без журнала запросов улики не будет, поэтому это
-// только похоже на причину: сервер тот самый, приложение слушает, а ответа нет.
+// только похоже на причину: сервер тот самый, приложение слушает, а ответа нет. Улика бывает от съемки.
 func (j *judge) awaited() bool {
 	if j.w.Web != srvinfo.Caddy || j.kind != hang || j.log() != nil || j.holder() != "" || !j.tied() || len(j.w.Backends) == 0 ||
 		slices.ContainsFunc(j.w.Backends, func(b srvinfo.WhyBackend) bool { return b.State != "listen" }) {
 		return false
 	}
 	if j.oneOf() {
-		j.fact(j.whichOne())
-		return false
+		if j.fact(j.whichOne()); j.keeper() == "" {
+			return false
+		}
 	}
 	j.say("slow", "Приложение приняло запрос и не ответило за "+ui.Short(reach.Usual.HTTP))
+	if j.sighted() {
+		return true
+	}
 	j.a.Sure = Near
 	j.fact(j.web() + " о таком ожидании ничего не пишет, а журнал запросов у сайта не ведется: улики нет")
 	return true
@@ -123,7 +127,11 @@ func (j *judge) whichOne() string {
 	for _, b := range j.w.Backends {
 		list = append(list, strings.TrimPrefix(b.Addr, "unix:"))
 	}
-	return "За ответом " + j.web() + " ходит по нескольким адресам: " + strings.Join(list, ", ") + ". Кто из них молчит, не видно"
+	said := "Кто из них молчит, не видно"
+	if to := j.keeper(); to != "" {
+		said = "Запрос стоит у " + to
+	}
+	return "За ответом " + j.web() + " ходит по нескольким адресам: " + strings.Join(list, ", ") + ". " + said
 }
 
 // mayRefuse: такой код веб-сервер может отдать и сам, по условию из своей настройки.

@@ -1,7 +1,9 @@
 package srvinfo
 
 import (
+	"maps"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +14,7 @@ import (
 // Чем кончилась съемка. WatchOurs - узнали, где на сервере был наш запрос.
 const (
 	WatchOurs   = "ours"
+	WatchKept   = "kept"   // то же, но запрос к приложению остался, когда соединение с tim закрылось: он наш, если tim ответа не дождался
 	WatchMany   = "many"   // под него подходят несколько
 	WatchNone   = "none"   // не подходит ни один
 	WatchLost   = "lost"   // подходящие были, но кончились раньше нашего
@@ -36,11 +39,14 @@ const (
 	Itself    = "self" // сайт открыл сам себя
 	Outer     = "net"  // другая служба, по порту ее не узнать
 	ToClient  = "client"
+	Shared    = "app" // его выполняет процесс, который отвечает сразу многим: чем он занят, о нашем запросе не говорит
 )
 
 // WhyWatch: чем был занят сервер, пока tim открывал страницу еще раз.
 type WhyWatch struct {
 	End    string // пусто - съемки не было
+	Kept   bool   // остались запросы к PHP: если tim не дождался ответа, наш среди них
+	Where  string // на каком из своих адресов приложение приняло наш запрос
 	Lasted time.Duration
 	Ticks  []WhyTick
 	Queue  []WhyQueue
@@ -96,20 +102,24 @@ type WhySystem struct {
 }
 
 func (w *Why) watch(lines []string) {
-	x := &w.Watch
+	x, at := &w.Watch, map[string]int{}
 	for _, l := range lines {
 		f := fields(l, 15)
 		switch f[0] {
 		case "watch":
-			x.End, x.Lasted = f[1], seconds(f[3])
+			x.End, x.Lasted, x.Kept = f[1], seconds(f[3]), number(f[5]) > 0
 		case "w":
 			t := WhyTick{At: seconds(f[2]), Doing: f[3], PID: number(f[4]), Name: plain(f[5]), Threads: number(f[7]), With: plain(f[9]), Program: plain(f[10]), Sent: time.Duration(number(f[11])) * time.Millisecond,
 				CPU: time.Duration(number(f[12])) * 10 * time.Millisecond, Faults: number(f[13]), Switches: number(f[14])}
 			if t.Doing == "work" {
 				t.Doing = f[8]
 			}
+			if t.Doing == Elsewhere {
+				at[t.With]++
+			}
 			x.Ticks = append(x.Ticks, t)
 		case "q":
+			at[plain(f[2])]++
 			x.Queue = append(x.Queue, WhyQueue{number(f[3]), number(f[5]), number(f[6]), number(f[7])})
 		case "b":
 			if x.Busy == nil {
@@ -138,6 +148,11 @@ func (w *Why) watch(lines []string) {
 				return -1
 			}
 			x.System = WhySystem{CPU: float64(number(f[2])) / 100, IO: part(f[3]), Memory: part(f[4]), Starved: part(f[5]), SwappedBack: number(f[6])}
+		}
+	}
+	for _, addr := range slices.Sorted(maps.Keys(at)) {
+		if at[addr] > at[x.Where] {
+			x.Where = addr
 		}
 	}
 }

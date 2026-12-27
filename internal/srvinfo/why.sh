@@ -485,7 +485,7 @@ echo "conf|$HOW"; [ "$HOW" != none ] || [ -z "$ON" ] || { echo "src|настро
 # Часть файлов закрыта, и нужного блока среди открытых нет: чужой блок за него не выдаем.
 case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок|${PARTLY:-denied}";; esac
 [ "$HOW" != part ] || echo "src|настройки веб-сервера|${PARTLY:-denied}"
-printf '%s\n' "$N" | grep -v '^loc \|^do \|^file '
+printf '%s\n' "$N" | grep -v '^loc[ |]\|^do \|^file '
 get() { printf '%s\n' "$N" | awk -v K="$1" '$1==K && $2 ~ /^(\/|journal:)/{print $2}'; }
 A=$(get access_log); E=$(get error_log); ROOT=$(printf '%s\n' "$N" | sed -n 's/^root \(\/.*\)/\1/p' | head -1)
 case "$N" in *"access_log off"*) echo "src|журнал запросов|off";; *"access_log syslog"*) echo "src|журнал запросов|syslog";; esac
@@ -631,6 +631,7 @@ elif [ "$(left)" -lt 6 ]; then echo "src|процессы сервера|late"
 else
   APPS=$(printf '%s\n' "$UL" | sed -n 's/^a|\(unix:\)*//p' | while read -r u; do case $u in /*) u="$u $(readlink -f "$u" 2>/dev/null)";; esac; printf '%s ' "$u"; done)
   [ -n "$APPS" ] || [ "$HOW" != files ] || APPS=-
+  APPS=$APPS$(caddy_apps)
   [ "$LOOK" -lt "$(left)" ] || LOOK=$(($(left) - 1)); watched "$LOOK"
 fi
 echo @@spent; echo "$(($(date +%s) - NOW))"

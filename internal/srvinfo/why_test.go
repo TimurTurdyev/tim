@@ -3,6 +3,8 @@ package srvinfo
 import (
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -188,7 +190,12 @@ func digest(t *testing.T, call, log string) string {
 	if !ok {
 		t.Fatal("в скрипте нет начала")
 	}
-	out, err := runner.OutputStdin(log, "sh", "-c", fmt.Sprintf("SITE=shop.example.com PAGE=/ SINCE=86400 CODE=502 NET=0\n%s\nNOW=%d; FROM=$((NOW-86400)); OFF=+0500; ME=192.0.2.9; HU=shop.example.com; IPS=192.0.2.17; SELF=198.51.100.7; %s", defs, whyNow, call))
+	// Одно слово командной строки в Linux не длиннее 128 КБ, поэтому функции - из файла.
+	file := filepath.Join(t.TempDir(), "defs.sh")
+	if err := os.WriteFile(file, []byte(defs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runner.OutputStdin(log, "sh", "-c", fmt.Sprintf("SITE=shop.example.com PAGE=/ SINCE=86400 CODE=502 NET=0\n. %s\nNOW=%d; FROM=$((NOW-86400)); OFF=+0500; ME=192.0.2.9; HU=shop.example.com; IPS=192.0.2.17; SELF=198.51.100.7; %s", file, whyNow, call))
 	if err != nil {
 		t.Fatal(err)
 	}

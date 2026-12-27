@@ -17,7 +17,7 @@ import (
 const shutDir = "basedir"
 
 // same: чего нет на диске или в настройке, того нет ни для кого.
-var same = []string{"noroot", "nofile", "case", "noindex", "route", "stale", "stranger", "php-old", "php-blind", "kept"}
+var same = []string{"noroot", "nofile", "case", "noindex", "route", "misset", "stale", "stranger", "php-old", "php-blind", "kept"}
 
 // missing: сайт говорит, что страницы нет.
 func (j *judge) missing() bool {
@@ -38,6 +38,9 @@ func (j *judge) refused() bool {
 	}
 	if body != nil && body.Said != "" {
 		return j.noScript(body.Said)
+	}
+	if j.w.Web == srvinfo.Caddy {
+		return j.refusedByCaddy()
 	}
 	own := body.Own()
 	silent := l.Said.State == "" && !j.blindErrors() // веб-сервер ни о каком файле не писал, хотя написал бы
@@ -165,7 +168,7 @@ func (j *judge) noFile() bool {
 		}
 		return false
 	}
-	if j.noMain(f) {
+	if j.noEntry(f) || j.noMain(f) {
 		return true
 	}
 	j.onDisk("нет " + f.Part)
@@ -209,6 +212,10 @@ func (j *judge) noMain(f srvinfo.WhyPath) bool {
 // fallback: запрос искал только файл, а у сайта есть общий вход, который знает и остальные адреса.
 func (j *judge) fallback() {
 	l, p := j.w.Lost, j.page()
+	if j.w.Web == srvinfo.Caddy {
+		j.caddyFallback()
+		return
+	}
 	if l.How != srvinfo.ByFile || p == "/" || l.Index == "" {
 		return
 	}
@@ -270,6 +277,8 @@ func (j *judge) deeper() {
 			root = "DocumentRoot"
 		}
 		j.fact(name + " лежит глубже, в " + path.Join(l.Root.Path, dir) + ": похоже, " + root + " в настройке должен указывать туда")
+	case l.Other == "index.php" && j.w.Web == srvinfo.Caddy:
+		j.fact("В папке сайта есть index.php, но этот адрес достался file_server, а не php_fastcgi")
 	case l.Other != "":
 		j.fact("В папке сайта есть " + l.Other + ", но в настройке index его не называет")
 	}
@@ -309,7 +318,11 @@ func (j *judge) noScript(said string) bool {
 		j.again()
 		return j.say("php-old", "PHP не находит "+name+", хотя файл на месте: похоже, PHP помнит прежнюю папку сайта")
 	case f.State == srvinfo.PathOK || f.State == srvinfo.PathShut:
-		j.fact("Так бывает, когда PHP работает в контейнере или под пользователем, которому папка закрыта, либо в настройке назван другой SCRIPT_FILENAME")
+		other := "в настройке назван другой SCRIPT_FILENAME"
+		if j.w.Web == srvinfo.Caddy {
+			other = "папка сайта для него названа другая: root внутри php_fastcgi"
+		}
+		j.fact("Так бывает, когда PHP работает в контейнере или под пользователем, которому папка закрыта, либо " + other)
 		return j.say("php-blind", "PHP не находит "+name+", хотя файл на месте")
 	}
 	return j.say("php-blind", "PHP не находит "+name)

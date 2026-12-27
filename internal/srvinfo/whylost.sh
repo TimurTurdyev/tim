@@ -57,20 +57,23 @@ look() { g=$(gone "$1"); case $g in ok*) ;; *) echo "$g"; return;; esac
 born() { for w in /proc/[0-9]*; do { read -r l < "$w/stat"; } 2>/dev/null || continue; case ${l##*) } in ?" $PID "*) grep -q 'shutting down' "$w/cmdline" 2>/dev/null || echo "$l";; esac; done |
   awk -v B="$BOOT" '{ sub(/^.*\) /,""); t=int(B+$20/100); if(!m || t<m) m=t } END{ if(m) print m }'; }
 at() { $S stat -c %Z "$1" 2>/dev/null; }
+# unescape <страница>: ее адрес без параметров и без знаков %.
+unescape() { u=${1%%\?*}; case $u in *%*) u=$(printf '%b' "$(printf '%s' "$u" | awk '{ h="0123456789abcdef"; while(match($0,/%[0-9A-Fa-f][0-9A-Fa-f]/)){ x=tolower(substr($0,RSTART+1,2)); r=r substr($0,1,RSTART-1) sprintf("\\0%03o",(index(h,substr(x,1,1))-1)*16+index(h,substr(x,2,1))-1); $0=substr($0,RSTART+3) } print r $0 }')");; esac; printf '%s\n' "$u"; }
 lost() {
-  Q=${PAGE%%\?*}; case $Q in *%*) Q=$(printf '%b' "$(printf '%s' "$Q" | awk '{ h="0123456789abcdef"; while(match($0,/%[0-9A-Fa-f][0-9A-Fa-f]/)){ x=tolower(substr($0,RSTART+1,2)); r=r substr($0,1,RSTART-1) sprintf("\\0%03o",(index(h,substr(x,1,1))-1)*16+index(h,substr(x,2,1))-1); $0=substr($0,RSTART+3) } print r $0 }')");; esac
+  Q=$(unescape "$PAGE")
   case $Q in */../*|*/..|*'|'*) return;; esac
   PLAN=$(printf '%s\n' "$N" | grep '^loc \|^do '); INDEX='index.php index.html index.htm'; R=$ROOT; F=$ROOT$Q; EP=
-  if [ -n "$PLAN" ]; then
-    L=$(printf '%s\n' "$PLAN" | trace "$Q"); part() { printf '%s' "$L" | cut -d'|' -f"$1"; }
+  # Caddy считает свой ответ сам и отдает готовую строку loc.
+  L=$(printf '%s\n' "$N" | grep '^loc|'); if [ -n "$PLAN$L" ]; then
+    [ -n "$L" ] || L=$(printf '%s\n' "$PLAN" | trace "$Q"); part() { printf '%s' "$L" | cut -d'|' -f"$1"; }
     INDEX=$(part 6); INDEX=${INDEX:-index.html}; F=
     # У папки nginx сам открывает ее главную страницу, и отвечает уже другой location.
-    case $(part 2)$(part 7) in file*|php*|page*|kept*|try*d*) F=$(part 3); case $F in */) x=$(main "${F%/}" "$INDEX"); [ -z "$x" ] || { L=$(printf '%s\n' "$PLAN" | trace "${Q%/}/$x" 2); F=$(part 3); };; esac;; try*) F=$(part 3);; esac
+    case $(part 2)$(part 7) in file*|php*|page*|kept*|hide*|try*d*) F=$(part 3); case $F in */) x=$(main "${F%/}" "$INDEX"); [ -z "$PLAN" ] || [ -z "$x" ] || { L=$(printf '%s\n' "$PLAN" | trace "${Q%/}/$x" 2); F=$(part 3); };; esac;; try*) F=$(part 3);; esac
     R=$(part 4); EP=$(part 9); echo "$L"
   fi
   case $R in /*) ;; *) R=$ROOT;; esac
   if [ -n "$R" ]; then
-    R=${R%/}; g=$(gone "$R"); case $g in ok*) if ! is -d "$R"; then g="file|$R"; elif ! { is -r "$R" && is -x "$R"; }; then g="shut|$R"; elif [ -z "$($S ls -A "$R" 2>/dev/null | head -1)" ]; then g="empty|$R"; fi;; esac
+    R=${R%/}; r=${R:-/}; g=$(gone "$r"); case $g in ok*) if ! is -d "$r"; then g="file|$r"; elif ! { is -r "$r" && is -x "$r"; }; then g="shut|$r"; elif [ -z "$($S ls -A "$r" 2>/dev/null | head -1)" ]; then g="empty|$r"; fi;; esac
     echo "root|$g"
     case $g in ok*) i=$(main "$R" "$INDEX"); echo "index|${i:-none}"
       [ -n "$i" ] || { for d in public web www html htdocs httpdocs public_html dist build out; do i=$(main "$R/$d" "$INDEX index.php index.html"); [ -z "$i" ] || { echo "below|$d/$i"; break; }; done; i=$(main "$R" 'index.php index.html index.htm'); [ -z "$i" ] || echo "other|$i"; }
@@ -86,6 +89,7 @@ lost() {
   case $E in nopage*) printf '%s\n' "$E" | head -1;; esac; E=$(printf '%s\n' "$E" | sed -n 's/^e|//p')
   [ -z "$F" ] || echo "file|$(look "$F")"
   case $E in /*) echo "err|$(look "$E")"; F=$E;; esac
+  [ -z "$HINTS" ] || printf '%s\n' "$HINTS"
   g=$(gone "${F:-/}"); case $g in none*) x=${g##*|}; b=${x##*/}; D=${x%/*}
     if is -f "$D"; then echo slash
     elif [ -n "$D" ]; then echo "dep|$(at "$D")|in|$D"

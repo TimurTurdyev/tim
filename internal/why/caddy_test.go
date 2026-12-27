@@ -28,6 +28,15 @@ func caddied() *srvinfo.Why {
 	return w
 }
 
+// keeping: все время съемки наш запрос стоял у приложения на адресе where.
+func keeping(where string) srvinfo.WhyWatch {
+	x := srvinfo.WhyWatch{End: srvinfo.WatchOurs, Lasted: 10 * time.Second, Where: where}
+	for i := range 30 {
+		x.Ticks = append(x.Ticks, srvinfo.WhyTick{At: time.Duration(i) * 300 * time.Millisecond, PID: 700, Threads: 2, Name: "python3", Doing: "other"})
+	}
+	return x
+}
+
 func TestCaddyInside(t *testing.T) {
 	const caa = "HTTP 403 urn:ietf:params:acme:error:caa - CAA record for shop.example.com prevents issuance"
 	hung, noTLS, refusal := stopped(reach.HTTP, context.DeadlineExceeded), stopped(reach.TLS, errors.New("remote error: tls: internal error")), stopped(reach.TCP, syscall.ECONNREFUSED)
@@ -93,6 +102,15 @@ func TestCaddyInside(t *testing.T) {
 			w.Logs = []srvinfo.WhyLog{{Path: "/var/log/caddy/shop.log", Lines: 100, Sorted: true, Own: 1, OwnLast: ago(time.Second), OwnHit: ago(time.Second), OwnCode: 499}}
 			w.Backends = up("127.0.0.1:3001 listen", "127.0.0.1:3000 silent")
 		}, "hang", Seen, Nobody, "Кто из них молчит, не видно", "риложение приняло"},
+		"съемка видит, что молчит служба входа": {hung, func(w *srvinfo.Why) {
+			w.Backends = up("127.0.0.1:3001 listen", "127.0.0.1:3000 listen")
+			w.Watch = keeping("*:3001")
+		}, "slow", Seen, Nobody, "Запрос держит программа python3 на 127.0.0.1:3001", "Кто из них"},
+		"съемка видит, что молчит приложение, журнала нет": {hung, func(w *srvinfo.Why) { w.Watch = keeping("127.0.0.1:3000") }, "slow", Seen, Nobody, "Ее собирает приложение python3", "улики нет"},
+		"съемка узнала запрос, а адрес не из настройки": {hung, func(w *srvinfo.Why) {
+			w.Backends = up("127.0.0.1:3001 listen", "127.0.0.1:3000 listen")
+			w.Watch = keeping("127.0.0.1:9000")
+		}, "slow", Seen, Nobody, "Кто из них молчит, не видно", "Запрос держит"},
 		"журнал короче суток": {code5(502), func(w *srvinfo.Why) {
 			mine(w, "127.0.0.1:3000", noAnswer)
 			other := w.Errors[0]
@@ -199,5 +217,30 @@ func TestCaddyPast(t *testing.T) {
 	w.Logs[0].Past.Episodes[0].Bad = 100
 	if d, _ = look(w); len(d.Falls) != 1 {
 		t.Errorf("настоящий сбой пропал")
+	}
+}
+
+// Запрос к PHP Caddy не обрывает, даже если посетитель ушел: оставшийся наш, только если ответа tim не дождался.
+func TestCaddyKept(t *testing.T) {
+	hung, late := stopped(reach.HTTP, context.DeadlineExceeded), code5(200)
+	late.First = 5 * time.Second
+	for name, c := range map[string]struct {
+		end   string
+		kept  bool
+		again *reach.Result
+		want  bool
+	}{
+		"остался, ответа не было":                         {srvinfo.WatchKept, true, hung, true},
+		"остался, а ответ пришел":                         {srvinfo.WatchKept, true, late, false},
+		"кончился с ответом, рядом чужой":                 {srvinfo.WatchOurs, true, late, true},
+		"ушли без ответа, а кончился не тот, что остался": {srvinfo.WatchOurs, true, hung, false},
+		"кончился вместе с уходом":                        {srvinfo.WatchOurs, false, hung, true},
+	} {
+		w := caddied()
+		w.Watch = keeping("127.0.0.1:3000")
+		w.Watch.End, w.Watch.Kept = c.end, c.kept
+		if got := newJudge(&Answer{Asked: asked}, hung, *w, Visit{Tries: Tries{Again: c.again}}).sighted(); got != c.want {
+			t.Errorf("%s: %v, жду %v", name, got, c.want)
+		}
 	}
 }

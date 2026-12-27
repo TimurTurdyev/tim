@@ -29,3 +29,21 @@ func TestRefusal(t *testing.T) {
 		}
 	}
 }
+
+// Кто прислал ответ через Caddy: новый пишет себя в Via, старый оставляет рядом оба заголовка Server.
+func TestPassed(t *testing.T) {
+	for name, c := range map[string]struct {
+		header http.Header
+		want   bool
+	}{
+		"сам Caddy": {http.Header{"Server": {"Caddy"}}, false},
+		"новый, ответ приложения":            {http.Header{"Server": {"gunicorn"}, "Via": {"1.1 Caddy"}}, true},
+		"старый, ответ приложения":           {http.Header{"Server": {"Caddy", "gunicorn"}}, true},
+		"старый, а приложение молчит о себе": {http.Header{"Server": {"Caddy"}, "X-Powered-By": {"PHP/8.2"}}, false},
+		"чужой Via": {http.Header{"Server": {"Caddy"}, "Via": {"1.1 varnish"}}, false},
+	} {
+		if got := readRefusal(&http.Response{Header: c.header, Body: http.NoBody}); got.Passed != c.want {
+			t.Errorf("%s: %v, жду %v", name, got.Passed, c.want)
+		}
+	}
+}

@@ -430,7 +430,9 @@ func (j *judge) quiet() bool {
 		states[b.State] = true
 	}
 	if delete(states, "silent"); j.oneOf() {
-		j.fact(j.whichOne())
+		if j.fact(j.whichOne()); j.keeper() != "" {
+			return j.say("slow", "Приложение приняло запрос и не ответило за "+ui.Short(reach.Usual.HTTP))
+		}
 	} else if len(states) == 1 && states["listen"] {
 		return j.say("slow", "Приложение приняло запрос и не ответило за "+ui.Short(reach.Usual.HTTP))
 	}

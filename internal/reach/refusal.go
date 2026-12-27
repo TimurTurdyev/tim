@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -31,9 +32,10 @@ var (
 
 // Refusal: что пришло вместо страницы. Stock - чья это стандартная страница ошибки: nginx, apache; пусто - своя.
 // Said - короткий ответ PHP, Auth - каким входом закрыта страница: basic, bearer. Empty - ответ без тела.
+// Passed - по заголовкам видно, что Caddy взял ответ у приложения, а не отвечал сам; без пометки может быть и так и так.
 type Refusal struct {
 	Stock, Said, Auth string
-	Empty             bool
+	Empty, Passed     bool
 }
 
 // Own: страницу ошибки собрал сам сайт.
@@ -43,6 +45,10 @@ func readRefusal(resp *http.Response) *Refusal {
 	out := &Refusal{}
 	auth, _, _ := strings.Cut(strings.TrimSpace(resp.Header.Get("WWW-Authenticate")), " ")
 	out.Auth = strings.ToLower(auth)
+	// Новый Caddy пишет себя в Via, старый оставляет рядом со своим Server и тот, что прислало приложение.
+	servers := resp.Header.Values("Server")
+	out.Passed = slices.ContainsFunc(resp.Header.Values("Via"), func(v string) bool { return strings.HasSuffix(v, " Caddy") }) ||
+		len(servers) > 1 && slices.Contains(servers, "Caddy")
 	data, err := io.ReadAll(io.LimitReader(resp.Body, refusalLimit))
 	if err != nil && len(data) == 0 {
 		return nil

@@ -188,7 +188,7 @@ func (j *judge) blind() string {
 		return "одновременно шло несколько похожих запросов, и какой из них наш, не понять"
 	case x.End == srvinfo.WatchNone:
 		return "среди запросов, которые " + j.web() + " передал приложению, нашего не видно"
-	case x.End == srvinfo.WatchLost:
+	case x.End == srvinfo.WatchLost, x.End == srvinfo.WatchKept:
 		return "по дороге к приложению наш запрос потерялся из виду"
 	}
 	return "ответ пришел раньше, чем это стало видно"
@@ -201,7 +201,11 @@ func (j *judge) slowSince() {
 		return
 	}
 	if !l.Timed {
-		j.fact("С какого времени так, не знаю: в журнале запросов нет времени ответа ($request_time)")
+		field := "$request_time"
+		if j.w.Web == srvinfo.Caddy {
+			field = "duration в секундах"
+		}
+		j.fact("С какого времени так, не знаю: в журнале запросов нет времени ответа (" + field + ")")
 		return
 	}
 	for _, o := range l.Outages {

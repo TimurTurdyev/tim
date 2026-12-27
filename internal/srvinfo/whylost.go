@@ -30,6 +30,7 @@ const (
 	ByProxy    = "proxy"
 	ByPage     = "page" // файла нет, и error_page передает запрос приложению
 	ByKept     = "kept" // то же, но без знака =, и код остается прежним, что бы приложение ни ответило
+	ByHide     = "hide" // файл есть, но веб-серверу велено его прятать
 )
 
 // WhyLost: почему страницы может не быть - что говорит настройка веб-сервера и что лежит на диске.
@@ -60,6 +61,23 @@ type WhyLost struct {
 	ConfAt      time.Time // когда менялась настройка
 	ConfFile    string
 	WebAt       time.Time // с какого времени веб-сервер работает с нынешней
+
+	// Остальное бывает только от Caddy.
+	To       []string // кому отдан запрос
+	OneOf    bool     // ответил кто-то из To, а кто именно, по настройке не видно
+	Sent     string   // какой адрес получило приложение, если его начало Caddy отрезал
+	Erred    bool     // у ByReturn: директива error, а не respond
+	Worded   bool     // у ByReturn: вместе с кодом отдается и текст
+	Homeless bool     // папка сайта в настройке не названа
+	Entry    bool     // File - не сама страница, а общий вход из try_files, через который открываются все адреса без своего файла
+	Ruled    bool     // файла нет, и на этот случай в настройке стоит respond или error
+	Gate     bool     // To - служба входа; To пуст - она есть где-то на пути запроса
+	Swapped  bool     // код на ответе приложения мог поставить сам Caddy
+	While    string   // правило действует, пока этот файл есть на диске или, при Absent, пока его нет
+	Absent   bool
+	Barred   string // что на диске закрыто для самого Caddy
+	Dropped  string // чего в файле настройки уже нет, хотя Caddy с этим работает
+	Top      bool   // try_files ищет папку, но саму папку сайта новый Caddy так не находит
 }
 
 // WhyPath: путь на диске. State пусто - не проверяли.
@@ -73,6 +91,22 @@ func (p WhyPath) Missing() bool { return p.State == PathNone || p.State == PathL
 type WhyMove struct {
 	At         time.Time
 	What, Path string
+}
+
+// caddy: пометки, которые ставит разбор настройки Caddy.
+func (l *WhyLost) caddy(f []string) {
+	has := func(mark string) bool { return strings.Contains(f[6], mark) }
+	l.OneOf, l.Erred, l.Worded, l.Homeless = has("o"), has("r"), has("b"), has("w")
+	l.Entry, l.Ruled, l.Gate, l.Swapped = has("g"), has("n"), has("t"), has("x")
+	if l.How != ByProxy && l.How != "" {
+		return
+	}
+	for _, to := range strings.Fields(f[2]) {
+		l.To = append(l.To, plain(to))
+	}
+	if l.Alias = ""; has("c") {
+		l.Sent = plain(f[4])
+	}
 }
 
 func (w *Why) lost(lines []string) {
@@ -106,6 +140,9 @@ func (w *Why) lost(lines []string) {
 			}
 			l.OwnLog, l.OwnErrors = strings.Contains(f[6], "a"), strings.Contains(f[6], "e")
 			l.Strict, l.Folder = strings.Contains(f[6], "s"), strings.Contains(f[6], "d")
+			if w.Web == Caddy {
+				l.caddy(f)
+			}
 		case "root":
 			l.Root = on(f[1:])
 		case "file":
@@ -136,6 +173,14 @@ func (w *Why) lost(lines []string) {
 			if at := moment(f[1]); !at.IsZero() {
 				l.Moves = append(l.Moves, WhyMove{at, plain(f[2]), plain(f[3])})
 			}
+		case "bar":
+			l.Barred = path.Clean(ui.Plain(f[1]))
+		case "drop":
+			l.Dropped = plain(f[1])
+		case "while":
+			l.While, l.Absent = path.Clean(ui.Plain(f[2])), f[1] == "no"
+		case "top":
+			l.Top = true
 		case "conf":
 			l.ConfAt, l.WebAt, l.ConfFile = moment(f[1]), moment(f[2]), plain(f[3])
 		}
