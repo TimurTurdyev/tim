@@ -33,6 +33,15 @@ const (
 	ByHide     = "hide" // файл есть, но веб-серверу велено его прятать
 )
 
+// Почему адрес не дошел до index.php в Apache.
+const (
+	FrontOverride = "override" // .htaccess есть, но AllowOverride его не разрешает
+	FrontModule   = "module"   // не включен mod_rewrite
+	FrontEngine   = "engine"   // правила есть, но не включены
+	FrontNone     = "none"     // .htaccess нет
+	FrontRules    = "rules"    // .htaccess есть, а таких правил в нем нет
+)
+
 // WhyLost: почему страницы может не быть - что говорит настройка веб-сервера и что лежит на диске.
 type WhyLost struct {
 	Place       string // образец location, который отвечает за страницу; пусто - ни один
@@ -45,6 +54,7 @@ type WhyLost struct {
 	Strict      bool   // запрос идет приложению, только если файл File есть
 	OwnLog      bool   // у этого location свой журнал запросов или его нет
 	OwnErrors   bool   // то же с журналом ошибок
+	Swapped     bool   // код или страницу ошибки приложения мог подменить сам веб-сервер
 	Root        WhyPath
 	File        WhyPath // что должно открыться по настройке, которая лежит на диске
 	Said        WhyPath // что искал сам веб-сервер, отвечая tim
@@ -54,13 +64,20 @@ type WhyLost struct {
 	Other       string  // она же, но под именем, которого в настройке нет
 	Alike       string  // то же имя, но другими буквами: большими или маленькими
 	Near        []string
-	Slash       bool   // путь обрывается на файле: в адресе после имени файла еще косая черта
-	App         string // wordpress, laravel, symfony, bitrix, spa
-	StaleRoutes bool   // кэш маршрутов Laravel старше самих маршрутов
+	Rule        string   // директива Apache, которая дала отказ
+	RuleIn      string   // в каком она .htaccess; пусто - в общей настройке
+	Front       []string // чего не хватает, чтобы адрес дошел до index.php
+	FrontIn     string   // о каком .htaccess речь
+	Spare       string   // рядом лежит похожий на него файл
+	Hidden      string   // файл страницы лежит в папке сайта, но адрес забрал Alias
+	Slash       bool     // путь обрывается на файле: в адресе после имени файла еще косая черта
+	App         string   // wordpress, laravel, symfony, bitrix, spa
+	StaleRoutes bool     // кэш маршрутов Laravel старше самих маршрутов
 	Moves       []WhyMove
 	ConfAt      time.Time // когда менялась настройка
 	ConfFile    string
-	WebAt       time.Time // с какого времени веб-сервер работает с нынешней
+	ConfSoft    bool      // у файла настройки новое только время записи: могли сменить и одни права
+	WebAt       time.Time // с какого времени веб-сервер работает с нынешней; пусто - не узнать
 
 	// Остальное бывает только от Caddy.
 	To       []string // кому отдан запрос
@@ -72,7 +89,6 @@ type WhyLost struct {
 	Entry    bool     // File - не сама страница, а общий вход из try_files, через который открываются все адреса без своего файла
 	Ruled    bool     // файла нет, и на этот случай в настройке стоит respond или error
 	Gate     bool     // To - служба входа; To пуст - она есть где-то на пути запроса
-	Swapped  bool     // код на ответе приложения мог поставить сам Caddy
 	While    string   // правило действует, пока этот файл есть на диске или, при Absent, пока его нет
 	Absent   bool
 	Barred   string // что на диске закрыто для самого Caddy
@@ -140,9 +156,22 @@ func (w *Why) lost(lines []string) {
 			}
 			l.OwnLog, l.OwnErrors = strings.Contains(f[6], "a"), strings.Contains(f[6], "e")
 			l.Strict, l.Folder = strings.Contains(f[6], "s"), strings.Contains(f[6], "d")
-			if w.Web == Caddy {
+			if l.Swapped = w.Web == Apache && strings.Contains(f[6], "o"); w.Web == Caddy {
 				l.caddy(f)
 			}
+		case "rule":
+			if f = strings.SplitN(line, "|", 3); len(f) == 3 {
+				l.RuleIn, l.Rule = plain(f[1]), masked(plain(f[2]), false)
+				if long := []rune(l.Rule); len(long) > 200 {
+					l.Rule = string(long[:200]) + "..."
+				}
+			}
+		case "front":
+			l.Front, l.FrontIn = strings.Fields(f[1]), path.Clean(ui.Plain(f[2]))
+		case "spare":
+			l.Spare = plain(f[1])
+		case "hidden":
+			l.Hidden = path.Clean(ui.Plain(f[1]))
 		case "root":
 			l.Root = on(f[1:])
 		case "file":
@@ -183,6 +212,7 @@ func (w *Why) lost(lines []string) {
 			l.Top = true
 		case "conf":
 			l.ConfAt, l.WebAt, l.ConfFile = moment(f[1]), moment(f[2]), plain(f[3])
+			l.ConfSoft = f[4] == "?"
 		}
 	}
 }

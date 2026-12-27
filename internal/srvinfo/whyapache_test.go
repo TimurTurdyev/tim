@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -37,6 +38,7 @@ func told(out string) (list []string) {
 
 // В записях Apache нет ни сайта, ни страницы, есть только referer. Наша ошибка - с нашей меткой в нем.
 func TestApacheFaults(t *testing.T) {
+	t.Parallel()
 	const nope = "[error] PHP Fatal error:  Uncaught Error: Call to undefined function nope() in /var/www/shop/public/a.php:1"
 	const sock = "[proxy:error] (2)No such file or directory: AH02454: FCGI: attempt to connect to Unix domain socket /run/php/php8.2-fpm.sock (localhost:8000) failed -> fcgi://unix:/run/php/php8.2-fpm.sock"
 	const past = "MARK=; PAST=1; WINS='1798316770-1798316779- ';"
@@ -75,6 +77,12 @@ func TestApacheFaults(t *testing.T) {
 ` + ours(`[Sat Dec 26 20:26:18.221945 2026] [auth_basic:error] [pid 5757:tid 5793] [remote 192.0.2.9:48764] AH01617: user ivan: authentication failure for "/": Password Mismatch
 [Sat Dec 26 20:26:18.850005 2026] [authz_core:error] [pid 5756:tid 5796] [remote 192.0.2.9:48686] AH01630: client denied by server configuration: /var/www/shop/public/
 `), []string{"1 1 0 [authz_core:error] AH01630: client denied by server configuration: /var/www/shop/public/"}},
+		"файла нет: нужна только своя запись, и только когда спросили о пропаже": {"ASKED=1;", `[Sat Dec 26 20:26:18.350005 2026] [core:info] [pid 5756:tid 5796] [client 192.0.2.30:48686] AH00128: File does not exist: /var/www/shop/public/.env
+` + ours(`[Sat Dec 26 20:26:18.850005 2026] [core:info] [pid 5756:tid 5796] [client 192.0.2.9:48686] AH00128: File does not exist: /var/www/shop/public/price.pdf
+[Sat Dec 26 20:26:18.850105 2026] [cgid:error] [pid 5756:tid 5796] [client 192.0.2.9:48686] AH01264: stderr from /var/www/shop/cgi/x: script not found or unable to stat
+[Sat Dec 26 20:26:18.850205 2026] [php:error] [pid 5756:tid 5756] [client 192.0.2.9:48686] script '/var/www/shop/public/old.php' not found or unable to stat
+`), []string{"1 1 0 [cgid:error] AH01264: stderr from /var/www/shop/cgi/x: script not found or unable to stat", "1 1 0 [core:info] AH00128: File does not exist: /var/www/shop/public/price.pdf", "1 1 0 [php:error] script '/var/www/shop/public/old.php' not found or unable to stat"}},
+		"а об ошибке 500 такие записи не говорят":                 {"", ours("[Sat Dec 26 20:26:18.850005 2026] [core:info] [pid 5756:tid 5796] [client 192.0.2.9:48686] AH00128: File does not exist: /var/www/shop/public/price.pdf\n"), nil},
 		"с нашего адреса в ту же секунду открыли другую страницу": {"", phpFatal + ours(fpmDown), []string{"1 0 1 " + nope, "1 1 0 " + sock}},
 		"отказал сам Apache, а потом упала страница ошибки":       {"", ours(fpmDown + phpFatal), []string{"1 1 0 " + sock, "1 1 2 " + nope}},
 		"ошибку приложения заменяет страница на том же PHP":       {"DOC=/err.php;", ours(phpFatal), []string{"1 2 2 " + nope}},
@@ -149,13 +157,22 @@ func treeOf(t *testing.T, files map[string]string) string {
 			t.Fatal(err)
 		}
 	}
-	out := digest(t, "S=; TO=; WEB=apache; ADDR=192.0.2.17; PID=; W=; SOCKS=; NOW=$(date +%s); BIN="+dir+"/sbin/apache2; CMD=\"$BIN -d "+dir+" -k start\"; "+`apache_conf; echo; echo @@tree; echo "how $HOW"; printf '%s\n' "$N"; echo "https$HTTPS"; echo "mixed$MIXED"`, "")
+	out := digest(t, "getent() { case $* in *'ahosts shop.example.com') echo '192.0.2.17 STREAM';; esac; }; S=; TO=; WEB=apache; ADDR=192.0.2.17; PID=; W=; SOCKS=; NOW=$(date +%s); BIN="+dir+"/sbin/apache2; CMD=\"$BIN -d "+dir+" -k start\"; "+`apache_conf; echo; echo @@tree; echo "how $HOW"; printf '%s\n' "$N"; echo "https$HTTPS"; echo "mixed$MIXED"`, "")
 	_, out, _ = strings.Cut(out, "@@tree\n")
 	return strings.TrimSpace(strings.ReplaceAll(out, dir, "/etc/apache2"))
 }
 
+// Имя, которое стоит в VirtualHost вместо адреса, тоже подходит сайту, хотя в ServerName другое.
+func TestApacheNamedAddress(t *testing.T) {
+	got := treeOf(t, map[string]string{"apache2.conf": "Listen 443\n<VirtualHost 192.0.2.17:443>\nServerName a.test\n</VirtualHost>\n<VirtualHost shop.example.com:443>\nServerName b.test\n</VirtualHost>\n"})
+	if !strings.HasPrefix(got, "how files\nblock exact\nname b.test\n") {
+		t.Error(got)
+	}
+}
+
 // Блок сайта Apache выбирает не так, как nginx: сначала по адресу, потом по порядку файлов, и маска раньше точного имени.
 func TestApacheBlock(t *testing.T) {
+	t.Parallel()
 	const (
 		main = "ServerRoot /etc/apache2\nErrorLog /l/error.log\nLoadModule ssl_module /m/mod_ssl.so\nListen 80\nListen 443\nInclude sites/*.conf\n"
 		shop = "<VirtualHost *:443>\nServerName shop.example.com\nDocumentRoot /w/shop\nCustomLog /l/a.log combined\nErrorLog /l/e.log\n</VirtualHost>\n"
@@ -205,6 +222,7 @@ func TestApacheBlock(t *testing.T) {
 
 // LogFormat переводится в строку log_format, и журнал дальше разбирается так же, как у nginx.
 func TestApacheFormats(t *testing.T) {
+	t.Parallel()
 	for format, line := range map[string]string{
 		`"%h %l %u %t \"%r\" %>s %b" common`:                                                                           `192.0.2.9 - - [26/Dec/2026:20:26:18 +0000] "GET / HTTP/1.1" 500 3`,
 		`"%v:%p %h %l %u %t \"%r\" %>s %O \"%{Referer}i\" \"%{User-Agent}i\"" vhost_combined`:                          `shop.example.com:443 192.0.2.9 - - [26/Dec/2026:20:26:18 +0000] "GET / HTTP/1.1" 500 245 "-" "Mozilla/5.0 (Macintosh) tim"`,
@@ -315,6 +333,50 @@ func TestHushed(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%s ->\n%q, жду\n%q", in, got, want)
+		}
+	}
+}
+
+// Время ответа Apache пишет в микросекундах, миллисекундах или целых секундах.
+func TestApacheTook(t *testing.T) {
+	t.Parallel()
+	for field, c := range map[string]struct {
+		slow, quick, tim string
+		took             time.Duration
+	}{
+		"%D":            {"2500000", "90000", "3200000", 3200 * time.Millisecond},
+		"rt=%{ms}T":     {"rt=2500", "rt=90", "rt=3200", 3200 * time.Millisecond},
+		"%T/%D":         {"2/2500000", "0/90000", "3/3200000", 0},
+		"%T":            {"2", "0", "3", 0}, // целые секунды: 1 - это и почти 2
+		"%{s}T %{us}T":  {"2 2500000", "0 90000", "3 3200000", 3200 * time.Millisecond},
+		`\"%{us}T\" %I`: {`"2500000" 300`, `"90000" 300`, `"3200000" 300`, 3200 * time.Millisecond},
+	} {
+		tree := treeOf(t, map[string]string{"apache2.conf": "Listen 443\nLogFormat \"%h %l %u %t \\\"%r\\\" %>s %O \\\"%{User-Agent}i\\\" " + field + "\" took\n<VirtualHost *:443>\nServerName shop.example.com\nCustomLog /l/a.log took\n</VirtualHost>\n"})
+		_, format, _ := strings.Cut(tree, "\nformat /l/a.log ")
+		format, _, _ = strings.Cut(format, "\n")
+		log := ""
+		add := func(ago, ip int, page, agent, took string) {
+			log += fmt.Sprintf("192.0.2.%d - - [%s] \"GET %s HTTP/1.1\" 200 245 \"%s\" %s\n", ip, stampAgo(ago), page, agent, took)
+		}
+		for i := range 40 {
+			took := c.quick
+			if i >= 25 {
+				took = c.slow
+			}
+			add(4000-i*100, 20+i%4, "/lag.php", "Mozilla/5.0 guest", took)
+		}
+		add(2, 9, "/lag.php", "Mozilla/5.0 (Macintosh) tim", c.tim)
+		out := digest(t, `echo; echo @@log; WEB=apache; SLOW=1.2; CODE=200; PAGE=/lag.php; FMT='`+format+`'; outages /a.log`, log)
+		w := ParseWhy(out + "\n@@end\n")
+		if len(w.Logs) != 1 || !w.Logs[0].Timed || w.Logs[0].OwnTook != c.took {
+			t.Errorf("%s: время ответа не прочитано: %s\n%s", field, format, out)
+			continue
+		}
+		if o := w.Logs[0].Outages; len(o) == 0 || o[0].Bad != 15 || whyNow-int(o[0].From.Unix()) != 1500 {
+			t.Errorf("%s: медленная %+v; жду 15 раз и 1500 с назад", field, o)
+		}
+		if s := w.Logs[0].Slow; len(s) != 1 || s[0].Page != "/lag.php" || s[0].Slow != 15 {
+			t.Errorf("%s: медленные страницы %+v", field, s)
 		}
 	}
 }

@@ -23,12 +23,7 @@ apache_read() {
     printf '%s\n' "$I"
     IFS=$NL; set -- $(printf '%s\n' "$I" | awk '!/^\001/ && !s[$0]++'); unset IFS
     if [ -z "$S" ]; then L=; for x; do if [ -r "$x" ]; then L="$L$x$NL"; else printf '\001closed %s\n' "$x"; fi; done; IFS=$NL; set -- $L; unset IFS; fi
-    [ $# = 0 ] || $TO $S awk '
-function put(s,  k){ sub(/^[ \t]+/,"",s); sub(/[ \t]+$/,"",s); if(s=="" || substr(s,1,1)=="#") return; k=tolower(s); if(k ~ /^<macro[ \t>]/) m++
-  if(m || k ~ /^(<|include|define|undefine|loadmodule|serverroot|use[ \t]|undefmacro|servername|serveralias|errorlog|customlog|globallog|transferlog|logformat|bufferedlogs|loglevel|documentroot|listen|sslcertificatefile|proxypass|proxyerroroverride|errordocument|sethandler|balancermember|redirect|rewriterule|rewritecond|hostnamelookups|usecanonicalname|[$][{])/) print s; if(k ~ /^<\/macro/) m-- }
-FNR==1{ put(b); b=""; m=0; print "\001file " FILENAME }
-{ sub(/\r$/,""); s=b $0; b=""; k=length(s); if(substr(s,k)=="\\"){ if(substr(s,k-1,1)!="\\"){ b=substr(s,1,k-1); next } s=substr(s,1,k-1) } put(s) }
-END{ put(b); print "\001read" }' "$@" 2>/dev/null
+    [ $# = 0 ] || $TO $S awk -v MORE="${WAY:+$APMORE}" "$APUT" "$@" 2>/dev/null
   fi
   want has | while read -r x; do if $S test -e "$x" 2>/dev/null; then printf '\001has 1 %s\n' "$x"; else printf '\001has 0 %s\n' "$x"; fi; done
   # DNS бывает и молчит, а ждать его на каждом имени некогда: после первого молчания спрашиваем только /etc/hosts.
@@ -46,12 +41,12 @@ END{ put(b); print "\001read" }' "$@" 2>/dev/null
 }
 
 # apache_tree: прочитанное со входа - в строки о блоке сайта, а чего не хватает - в строки "need". Строки с "+" - для самой apache_conf.
-apache_tree() { $NICE awk -v H="$SITE" -v NET="$NET" -v ROOT="$RT" -v MAIN="$CONF" -v CMD="$CMD" -v IPS="$IPS" -v AT="$ADDR" -v CODE="${CODE:-0}" -v HELD="$1" -v ENVOK="$2" "$APW"'
+apache_tree() { $NICE awk -v H="$SITE" -v NET="$NET" -v ROOT="$RT" -v MAIN="$CONF" -v CMD="$CMD" -v IPS="$IPS" -v AT="$ADDR" -v CODE="${CODE:-0}" -v HELD="$1" -v ENVOK="$2" -v KEEP="$WAY" "$APW"'
 # part: прочитано или понято не все. Hole - сколько блоков было до этого места: в их порядке мы уверены.
 function part(shut){ if(!Part) Hole=b; Part=1; if(shut) Shut=1 }
 function need(kind,x){ if(!((kind,x) in Asked)){ Asked[kind,x]; print "need " kind " " x } needs++ }
 function var(s,  i,j,o,k){ o=""; while(i=index(s,"${")){ j=index(substr(s,i),"}"); if(!j) break; k=substr(s,i+2,j-3); o=o substr(s,1,i-1) ((k in D) ? D[k] : (k in Env) ? Env[k] : "${" k "}"); s=substr(s,i+j) } return o s }
-function full(x){ return x ~ /^\// ? x : ROOT "/" x }
+function full(x){ if(x !~ /^\//) x=ROOT "/" x; while(match(x,/\/\.(\/|$)/)) x=substr(x,1,RSTART) substr(x,RSTART+3); while(match(x,/\/[^\/]+\/\.\.(\/|$)/) && substr(x,RSTART,4) != "/../") x=substr(x,1,RSTART) substr(x,RSTART+RLENGTH); return x }
 # module: у каждого модуля два имени - свое и исходника. У обработчиков запросов и PHP 8 исходник назван не по файлу.
 function module(id,f,  x){ Mod[id]; sub(/^.*\//,"",f); x=f; sub(/[.]so([.-].*)?$/,"",x); if(x ~ /^mod_mpm_/) x=substr(x,9); else if(x ~ /^libphp(8[0-9.]*)?$/) x="mod_php"; else if(x ~ /^libphp[57]/) x="mod_php" substr(x,7,1); Mod[x ".c"] }
 function version(op,v,  a,c,i,k){ split(v,a,"."); k=split(Ver,c,"."); if(!k || v !~ /^[0-9.]+$/){ part(); return 0 }
@@ -67,11 +62,13 @@ function pass(u,p,  k,x,fcgi){ if(u=="!" || u=="") return; fcgi=(u ~ /(^|[|])fcg
     if(u !~ /^balancer:/ && x !~ /:[0-9]+$/) x=x ":" (u ~ /^(https|wss|h2):/?443:fcgi?8000:u ~ /^ajp:/?8009:u ~ /^scgi:/?4000:80) }
   Ps[cur]=Ps[cur] (fcgi?"fastcgi_pass ":u ~ /^unix:/?"proxy_pass ":"proxy_pass http://") x "\n"; if(fcgi) Pf[cur]=1; if(p=="/" || p ~ /^\^\/?(\(?[.][*]\)?)?\$?$/) Pr[cur]=1 }
 # run: содержимое файла или развернутого макроса f по порядку, как его исполняет Apache.
-function run(f,d,  i,n,s,c,a,k,w,skip,mac,deep,x,z,p,q,maybe){ if(d>30){ part(); return } n=N[f]
+function run(f,d,  i,n,s,c,a,k,w,skip,mac,deep,x,z,p,q,maybe,old){ if(d>30){ part(); return } n=N[f]; old=Here; if(f !~ /^use /) Here=f
   for(i=1;i<=n;i++){ s=T[f,i]; c=s; sub(/[ \t>].*/,"",c); c=tolower(c)
     if(mac!=""){ if(c ~ /^<\/macro/ && !--deep){ mac=""; continue } if(c=="<macro") deep++; T["macro " mac,++N["macro " mac]]=s; continue }
     if(skip){ if(maybe && c !~ /^<(\/|if|directory|files|location|limit|require)/){ part(); maybe=0 } if(c ~ /^<\//) skip--; else if(c ~ /^</) skip++; continue }
     if(index(s,"${")){ s=var(s); c=s; sub(/[ \t>].*/,"",c); c=tolower(c) }
+    if(c !~ /^<\/?(virtualhost|if)/) Uses[cur,Here]
+    if(KEEP && c !~ /^(<\/?(virtualhost|macro|if(module|define|file|version|directive|section)|perl)|include.*|define|undefine|loadmodule|use|undefmacro|.*log|listen|server.*|sslcert.*)$/) Kp[cur,++Kn[cur]]=s
     a=substr(s,length(c)+1)
     if(c ~ /^<\//){ c=substr(c,3); if(c=="virtualhost") cur=0; else if(c !~ /^if(module|define|file|version)$/ && in_){ in_--; if(c=="proxy") bal=""; if(c ~ /^location/) loc="" } continue }
     if(c ~ /^</){ c=substr(c,2); x=0; for(k=length(a);k>0;k--) if(substr(a,k,1)==">"){ x=k; break } if(x) a=substr(a,1,x-1)
@@ -115,7 +112,7 @@ function run(f,d,  i,n,s,c,a,k,w,skip,mac,deep,x,z,p,q,maybe){ if(d>30){ part();
     else if(c=="redirect"){ if(k==2){ w[3]=w[2]; w[2]=w[1] } if(w[2]=="/" && w[3] ~ /^https:/) Bq[cur]=1 }
     else if(c=="redirectpermanent" || c=="redirecttemp"){ if(w[1]=="/" && w[2] ~ /^https:/) Bq[cur]=1 }
     else if(c=="redirectmatch"){ z=w[k-1]; if(z ~ /^\^?\/?(\(\.\*\)|\.\*)?\$?$/ && w[k] ~ /^https:/) Bq[cur]=1 }
-    else if(c=="sslcertificatefile") Ct[cur]=Ct[cur] "ssl_certificate " full(w[1]) "\n" } }
+    else if(c=="sslcertificatefile") Ct[cur]=Ct[cur] "ssl_certificate " full(w[1]) "\n" } Here=old }
 # use: тело макроса m с подставленными значениями. Из двух имен параметров, подходящих в одном месте, берется длинное.
 function use(m,w,  key,i,j,s,o,p,at,best){ key="use " (++uses); N[key]=N["macro " m]
   for(i=1;i<=N[key];i++){ s=T["macro " m,i]; o=""; for(;;){ best=0; for(j=1;j<=Mp[m];j++){ p=index(s,Mv[m,j]); if(p && (!best || p<at || p==at && length(Mv[m,j])>length(Mv[m,best]))){ best=j; at=p } }
@@ -132,9 +129,12 @@ function glob(p,s,  c){ while(p!=""){ c=substr(p,1,1); if(c=="*"){ while(substr(
     if(s=="" || c!="?" && c!=substr(s,1,1)) return 0; p=substr(p,2); s=substr(s,2) } return s=="" }
 # class: подходит ли блоку имя сайта: 2 - точно, 1 - по маске.
 function class(i,  w,k,j,r){ if(nameof(i)==H) return 2; r=0; k=split(Sa[i],w," "); for(j=1;j<=k;j++){ if(w[j]==H) return 2; if(w[j] ~ /[*?]/ && glob(w[j],H)) r=1 } return r }
-# choose: кто ответит на соединение с адресом A и портом P. Группа одна, самая точная; в ней первый с подходящим именем, иначе просто первый.
-function choose(A,P,  i,t,best,first){ best=9; for(i=1;i<=b;i++){ t=tier(i,A,P); if(t && t<best) best=t } first=0; Cc=0
-  if(best<9) for(i=1;i<=b;i++) if(tier(i,A,P)==best){ if(!first) first=i; if(Cc=class(i)) return i } if(!first) Cc=(nameof(0)==H?2:0); return first }
+# choose: кто ответит на соединение с адресом A и портом P. Группа одна, самая точная; в ней первый с подходящим именем, потом
+# тот, у кого это имя стоит вместо адреса в VirtualHost, иначе просто первый.
+function choose(A,P,  i,k,t,best,first){ best=9; for(i=1;i<=b;i++){ t=tier(i,A,P); if(t && t<best) best=t } first=0; Cc=0
+  if(best<9) for(i=1;i<=b;i++) if(tier(i,A,P)==best){ if(!first) first=i; if(Cc=class(i)) return i }
+  if(best<9) for(i=1;i<=b;i++) if(tier(i,A,P)==best) for(k=1;k<=An[i];k++) if(tolower(Ah[i,k])==H && (Ap[i,k]=="*" || Ap[i,k]==P)){ Cc=2; return i }
+  if(!first) Cc=(nameof(0)==H?2:0); return first }
 # ask: то же, когда местный адрес соединения неизвестен. Если по имени подходят разные блоки, ответа нет.
 function ask(P,  k,q,j,i){ Bb=-1; Bc=0; for(j=1;j<=la;j++){ i=choose(LA[j],P); if(Bb>=0 && i!=Bb){ if(Cc && Bc || !Cc && !Bc) dim=1; else vague=1 } if(Bb<0 || Cc && !Bc){ Bb=i; Bc=Cc } } return Bb }
 # one: переменная журнала Apache словами nginx. Свои имена у того, чего в nginx нет.
@@ -143,7 +143,8 @@ function one(c,a,c_,old,m,  x){ x=tolower(a); if(c_) return "maybe"
   if(c=="r") return "request"; if(c=="s") return old?"connection":"status"; if(c=="m") return "request_method"; if(c=="H") return "server_protocol"
   if(c=="U") return "apache_path"; if(c=="q") return "args"; if(c=="u") return "remote_user"; if(c=="v" || c=="V" && Uc[Uc[m]!=""?m:0]=="on") return vh?"apache_vhost":"connection"; if(c=="V") return "host"
   if(c=="b" || c=="B") return "body_bytes_sent"; if(c=="O") return "apache_out"; if(c=="l") return ("ident_module" in Mod)?"ident":"pipe"
-  if(c ~ /^[ADIkLPpSTX]$/) return "connection"; if(c=="i") return x=="user-agent"?"http_user_agent":"http_" under(x); if(c=="x" && x ~ /^ssl_(protocol|cipher)$/) return "pipe"
+  if(c=="D" || c=="T" && x=="us") return "apache_us"; if(c=="T" && x ~ /^m?s?$/) return x=="ms"?"apache_ms":"apache_s"
+  if(c ~ /^[AIkLPpSTX]$/) return "connection"; if(c=="i") return x=="user-agent"?"http_user_agent":"http_" under(x); if(c=="x" && x ~ /^ssl_(protocol|cipher)$/) return "pipe"
   if(c=="t"){ sub(/^(begin|end):/,"",a); if(a=="%d/%b/%Y:%H:%M:%S %z") return "time_local"; if(a=="%FT%T%z" || a=="%Y-%m-%dT%H:%M:%S%z") return "time_iso8601"; if(a=="sec" || a=="%s") return "sec"; if(a ~ /^(msec|usec)(_frac)?$/) return a; return "when" }
   return "apache_" under(tolower(c) "_" x) }
 function under(x){ gsub(/[^A-Za-z0-9]/,"_",x); return x }
@@ -202,7 +203,7 @@ END{ if(!(MAIN in Inc)){ need("inc",MAIN); exit } for(x in Inc) for(i=1;i<=Inc[x
     if(!c && pq>=0){ m=pq; c=pc } }
   if(needs) exit; if(m<0) m=0
   if(dim || c && Part && (Hole<m || !m)){ print "+how part"; if(Shut) print "+why denied"; exit }
-  print "+how " (Part || vague?"part":"files"); if(Shut) print "+why denied"; out("block " (front?"plain":c==2?"exact":c?"wild":"default")); vn=nameof(m); if(needs) exit
+  print "+how " (Part || vague?"part":"files"); if(Shut) print "+why denied"; out("block " (front?"plain":c==2?"exact":c?"wild":"default") (!c && Sn[m]==""?" unnamed":"")); vn=nameof(m); if(needs) exit
   out("name " (vn==""?"_":vn)); k=split(Sa[m],w," "); for(i=1;i<=k && i<=30;i++) if(w[i] !~ /[|]/) out("name " w[i]); if(also>=0) out("also " (Sn[also]==""?"_":Sn[also]))
   at=home(m); if(at!="") out("root " at)
   # Соседи: чьи еще строки попадают в журнал. Блок, который только отправляет на https, и блок с тем же сайтом - не соседи.
@@ -219,10 +220,15 @@ END{ if(!(MAIN in Inc)){ need("inc",MAIN); exit } for(x in Inc) for(i=1;i<=Inc[x
   if(needs) exit; list(Ct[m]!=""?Ct[m]:Ct[0])
   # Чужую ошибку в общем журнале от своей отличают папка сайта и адрес приложения, если соседи их не делят.
   for(i in near){ x=home(i); if(at!="" && index(x "/",at "/")==1) print "+nest " x } k=split(Ps[m] Ps[0],w,"\n"); for(j=1;j<k;j++){ z=1; for(i in near) if(index("\n" Ps[i] Ps[0],"\n" w[j] "\n")) z=0; x=w[j]; sub(/^[a-z_]* (http:\/\/)?/,"",x); if(z) print "+solo " x }
-  list(Ps[m]); if(m && !Pr[m] && !(Pf[m] && Pf[0])) list(Ps[0]); for(x in Up) out("up " x Up[x]) }'; }
+  if("mpm_prefork_module" in Mod) print "+mpm prefork"; else if(("mpm_event_module" in Mod) || ("mpm_worker_module" in Mod)) print "+mpm threads"
+  list(Ps[m]); if(m && !Pr[m] && !(Pf[m] && Pf[0])) list(Ps[0]); for(x in Up) out("up " x Up[x])
+  if(KEEP){ for(x in Mod) print "+set mod " x; print "+set root " at; print "+set vhost " (m>0); if(any && !front) print "+set tls on"; x=(Lv[m]!=""?Lv[m]:Lv[0]); if(x ~ /^(info|debug|trace)/) print "+set loud " x
+    for(k=1;k<=Kn[0];k++) print "+set cfg 0 " Kp[0,k]; if(m) for(k=1;k<=Kn[m];k++) print "+set cfg 1 " Kp[m,k]; for(x in Seen_) if(((0,x) in Uses) || ((m,x) in Uses)) print "+read " x; print "+life " place(errlog(0)) } }'; }
 
 # apache_conf: дерево настроек читаем сами. Из программ Apache на диск точно не пишут только -v и -l, остальные ключи звать нельзя.
 apache_conf() {
+  # Путь запроса по настройке нужен, когда страницы нет и когда смотрим, кто собирает медленную.
+  ASKED=; case $CODE in 403|404|410) ASKED=1;; esac; WAY=${ASKED:-${WATCH:+1}}
   key() { printf '%s\n' "$CMD" | sed -n "s/.* -$1 *\([^ ]*\).*/\1/p"; }
   B=$BIN; [ -n "$B" ] || for x in /usr/sbin/apache2 /usr/sbin/httpd /usr/local/apache2/bin/httpd; do [ -x $x ] && { B=$x; break; }; done
   D=$(key d); f=$(key f); case $f in ''|/*) ;; *) f="+$f";; esac; CONF=; HOW=none; N=
@@ -247,8 +253,10 @@ $(printf '%s\n' "$x" | apache_read)"; case $C in *"$(printf '\001')mute"*) MUTE=
   # С ProxyErrorOverride ошибку приложения заменяет страница ErrorDocument, и если она сама на PHP, их сообщения не различить.
   DOC=$(up page); case $DOC in '?'*) DOC=$($TO $S sed -n "s/^[[:space:]]*[Ee]rror[Dd]ocument[[:space:]]\{1,\}${CODE}[[:space:]]\{1,\}\(\/[^[:space:]?#]*\).*/\1/p" "${DOC#?}" 2>/dev/null | tail -1);; esac; case $DOC in *.html|*.htm|*.shtml|*.txt) DOC=;; esac
   # О пределе процессов Apache пишет только в основной журнал.
-  CORE=$(up main); [ -z "$CORE" ] || [ "$(state "$CORE")" != ok ] || N="$N
+  CORE=$(up main); MPM=$(up mpm); [ -z "$CORE" ] || [ "$(state "$CORE")" != ok ] || N="$N
 error_log $CORE warn"
+  [ -z "$ASKED" ] || [ "$HOW" = none ] || apache_gone
+  [ -z "$WATCH" ] || [ "$HOW" != files ] || apache_goes
   # У PHP бывает свой журнал, тогда в журнале Apache его ошибок нет. Его путь - в пуле, который слушает адрес из настроек.
   L=; for x in /etc/php-fpm.d/*.conf /etc/php/*/fpm/pool.d/*.conf /etc/opt/remi/php*/php-fpm.d/*.conf; do [ ! -f "$x" ] || L="$L $x"; done
   PLOG=; [ -z "$L" ] || for x in $(printf '%s\n' "$N" | sed -n 's/^fastcgi_pass \(unix:\)\{0,1\}//p'); do
@@ -271,7 +279,7 @@ AHEAD='function head(l,  h,i,d){ if(!match(l,/^\[[A-Z][a-z][a-z] [A-Z][a-z][a-z]
 apache_faults() {
   [ "$f" != "$PLOG" ] || { apache_php; return; }
   what=own; case $MIXED in *" $f "*) what=mixed;; esac; [ "$f" != "$CORE" ] || what=core; soft=0; case "$N" in *" soft"*) soft=1;; esac
-  { [ -z "$PAST" ] || printf '%s\n' "$FALLS" | sed -n "s/^[bgno]|/$(printf '\001')&/p"; cat; } | MARK="$MARK" ROOT="$ROOT" INNER="$INNER" SOLO="$SOLO" ONE="$(printf '%s\n' "$N" | sed -n 's/^fastcgi_pass //p' | sort -u | awk '{x=$0} END{if(NR==1) print x}')" $NICE awk -v FROM="$FROM" -v OFF="${NOFF:-$OFF}" -v PAST="${PAST:-0}" -v WINS="$WINS" -v WHAT="$what" -v SOFT="$soft" -v DOC="$DOC" -v FILE="$f" "$CIV$APW$ADD$AHEAD"'
+  { [ -z "$PAST" ] || printf '%s\n' "$FALLS" | sed -n "s/^[bgno]|/$(printf '\001')&/p"; cat; } | MARK="$MARK" ROOT="$ROOT" INNER="$INNER" SOLO="$SOLO" ONE="$(printf '%s\n' "$N" | sed -n 's/^fastcgi_pass //p' | sort -u | awk '{x=$0} END{if(NR==1) print x}')" $NICE awk -v FROM="$FROM" -v OFF="${NOFF:-$OFF}" -v PAST="${PAST:-0}" -v WINS="$WINS" -v WHAT="$what" -v SOFT="$soft" -v DOC="$DOC" -v FILE="$f" -v GONE="$ASKED" "$CIV$APW$ADD$AHEAD"'
 BEGIN{ MARK=ENVIRON["MARK"]; ROOT=ENVIRON["ROOT"]; SOLO=ENVIRON["SOLO"]; ONE=ENVIRON["ONE"]; nn=split(ENVIRON["INNER"],Nest,"\n")
   if(PAST){ MARK=""; nw=split(WINS,W0," "); for(i=1;i<=nw;i++){ split(W0[i],w1,"-"); W2[i]=substr(W0[i],length(w1[1])+length(w1[2])+3); W0[i]=w1[1]; W1[i]=w1[2] } } }
 # inside: в записи есть путь из папки этого сайта, но не из папки соседа внутри нее.
@@ -311,6 +319,8 @@ function free(k,cl,own,  n,i,q){ n=split(Wait[k],q,"\001"); for(i=1;i<n;i++) put
   if(ah ~ /^AH0(0484|0161|0485|0288|3490|0052)$/){ if(!PAST) add(pre r,"",t,0,0); next } if(WHAT=="core") next
   if(ah=="AH00959") next; if(ah=="AH00957" || ah=="AH02454"){ if(cl==""){ Wait[k]=Wait[k] pre er r "\001"; Wt[k]=t; next } put(pre er r,where(r),t,cl,0,"",own); next }
   if(k in Wait){ free(k,cl,own); if(ah=="AH01079" || ah=="AH01114") next }
+  # О файле, которого нет, Apache пишет только при LogLevel info. Чужих таких записей много, а своя называет сам файл.
+  if(own && GONE && (ah ~ /^AH001(28|30)$/ || r ~ /^(AH0[0-9]+: )?(stderr from [^ ]*: )?script (\047.*\047 )?not found or unable to stat/)){ sub(/, referer: .*/,"",r); add(pre er un(r),"",t,1,0); next }
   script=(mod=="" || mod ~ /^(php[0-9]*|cgi|cgid|fcgid|wsgi|perl|lsapi|suphp)$/); if(!script && lvl !~ /^(error|crit|alert|emerg)$/) next
   # О самом сайте эти записи не говорят: пароль не подошел, посетитель не дослал запрос или ушел, не дождавшись ответа.
   if(ah ~ /^AH(01617|01618|01631|01095|01097|00127|00128|00244|10244|10159|02311)$/ || ah=="AH01075" && r ~ /passing brigade/ || r ~ /^SSL Library Error: / || script && r ~ /^script \047.*\047 not found or unable to stat/) next

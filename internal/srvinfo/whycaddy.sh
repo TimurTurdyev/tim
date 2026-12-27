@@ -259,7 +259,7 @@ elif [ "$(state "$f")" = ok ]; then
 elif [ -n "$P" ] && [ "$(state "$f")" = denied ]; then LACK=denied; fi
 [ -n "$J" ] || [ -z "$P" ] || J=$(caddy_admin)
 EYES=; case $CODE in 403|404|410) caddy_eyes;; esac
-[ -z "$J" ] || { N=$(printf '%s\n' "$J" | PAGE="$PAGE" WHERE="$(unescape "$PAGE")" EYES="$EYES" ROOTS="$ROOTS" CWD="$CWD" APART="$APART" BLIND="$BLIND" ERR="$(caddy_fd 2)" OUT="$(caddy_fd 1)" caddy_block); J=; HOW=$(printf '%s\n' "$N" | sed -n 's/^#how //p'); }
+[ -z "$J" ] || { N=$(printf '%s\n' "$J" | PAGE="$PAGE" WHERE="$(decode "${PAGE%%\?*}")" EYES="$EYES" ROOTS="$ROOTS" CWD="$CWD" APART="$APART" BLIND="$BLIND" ERR="$(caddy_fd 2)" OUT="$(caddy_fd 1)" caddy_block); J=; HOW=$(printf '%s\n' "$N" | sed -n 's/^#how //p'); }
 D=$(printf '%s\n' "$N" | sed -n 's/^#store //p'); [ -n "$D" ] || D=${XD:-$H/.local/share}/caddy
 case ${HOW:-none} in files) LACK=
   # Остановленный Caddy помнит последнюю удачную настройку, и о том, чего в ней нет, она молчит.

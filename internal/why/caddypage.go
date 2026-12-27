@@ -35,7 +35,7 @@ func (j *judge) refusedByCaddy() bool {
 	case l.Page == "" && !bare && !l.Worded:
 		return false
 	case l.How == srvinfo.ByReturn && l.Code == status:
-		return j.byRule()
+		return j.caddyRule()
 	case l.How == srvinfo.ByHide && status == 404:
 		j.a.Proof = &Proof{Line: "есть " + l.File.Path, Source: "диск", At: j.w.Now}
 		return j.say("route", "Файл на месте, но "+j.web()+" его не показывает: так задано в hide")
@@ -88,8 +88,8 @@ func (j *judge) word() string {
 	return word + strconv.Itoa(j.r.Status)
 }
 
-// byRule: код стоит в самой настройке.
-func (j *judge) byRule() bool {
+// caddyRule: код стоит в самой настройке.
+func (j *judge) caddyRule() bool {
 	l, word := j.w.Lost, j.word()
 	j.caddyfile(word)
 	switch {

@@ -17,7 +17,7 @@ import (
 const shutDir = "basedir"
 
 // same: чего нет на диске или в настройке, того нет ни для кого.
-var same = []string{"noroot", "nofile", "case", "noindex", "route", "misset", "stale", "stranger", "php-old", "php-blind", "kept"}
+var same = []string{"noroot", "nofile", "case", "noindex", "route", "misset", "stale", "stranger", "php-old", "php-blind", "kept", "front", "covered"}
 
 // missing: сайт говорит, что страницы нет.
 func (j *judge) missing() bool {
@@ -39,7 +39,10 @@ func (j *judge) refused() bool {
 	if body != nil && body.Said != "" {
 		return j.noScript(body.Said)
 	}
-	if j.w.Web == srvinfo.Caddy {
+	switch j.w.Web {
+	case srvinfo.Apache:
+		return j.apacheRefused()
+	case srvinfo.Caddy:
 		return j.refusedByCaddy()
 	}
 	own := body.Own()
@@ -141,7 +144,11 @@ func (j *judge) unread() bool {
 	j.a.Proof = &Proof{Line: l.ConfFile + " изменен в " + stamp(l.ConfAt, j.a.Asked) + ", а " + j.web() + " работает с настройкой от " + stamp(l.WebAt, j.a.Asked), Source: "диск", At: l.ConfAt}
 	j.check()
 	j.remote("перечитать настройку", "systemctl reload", j.w.WebUnit)
-	return j.say("stale", "Настройку "+j.web()+" поправили, но он работает с прежней")
+	j.say("stale", "Настройку "+j.web()+" поправили, но он работает с прежней")
+	if l.ConfSoft {
+		j.a.Sure = Near
+	}
+	return true
 }
 
 // noFile: веб-сервер искал файл и не нашел.
@@ -160,7 +167,11 @@ func (j *judge) noFile() bool {
 	}
 	switch {
 	case f.State == srvinfo.PathOK, f.State == srvinfo.PathDir && f.Part != "":
-		j.fact("Так бывает, когда " + j.web() + " запомнил прежний ответ (open_file_cache) или файл появился только что")
+		if j.w.Web == srvinfo.Apache {
+			j.fact("Так бывает, когда файл появился только что")
+		} else {
+			j.fact("Так бывает, когда " + j.web() + " запомнил прежний ответ (open_file_cache) или файл появился только что")
+		}
 		return j.unsure("unseen", j.web()+" не нашел "+f.Path+", хотя сейчас файл на месте")
 	case !f.Missing():
 		if j.a.Proof != nil {
@@ -168,7 +179,7 @@ func (j *judge) noFile() bool {
 		}
 		return false
 	}
-	if j.noEntry(f) || j.noMain(f) {
+	if j.noEntry(f) || j.noMain(f) || j.covered(f) || j.front() {
 		return true
 	}
 	j.onDisk("нет " + f.Part)
@@ -177,7 +188,11 @@ func (j *judge) noFile() bool {
 	case f.State == srvinfo.PathLink:
 		text = "Вместо файла страницы ссылка в никуда: " + f.Part + " указывает на " + f.To
 	case l.Alias != "" && !strings.HasSuffix(l.Alias, "/") && strings.HasSuffix(l.Place, "/") && strings.HasPrefix(f.Path, l.Alias):
-		j.fact("Путь слипся: у alias " + l.Alias + " в location " + l.Place + " нет косой черты в конце")
+		if j.w.Web == srvinfo.Apache {
+			j.fact("Путь слипся: в Alias " + l.Place + " " + l.Alias + " у папки нет косой черты в конце")
+		} else {
+			j.fact("Путь слипся: у alias " + l.Alias + " в location " + l.Place + " нет косой черты в конце")
+		}
 	case l.Alike != "":
 		j.fact("На диске есть " + l.Alike + ": для сервера большие и маленькие буквы - разные имена")
 		return j.say("case", text)
@@ -216,10 +231,17 @@ func (j *judge) fallback() {
 		j.caddyFallback()
 		return
 	}
+	if l.How == srvinfo.ByFile && l.Index == "" && l.Alias == "" && j.w.Web == srvinfo.Apache {
+		j.deeper()
+	}
 	if l.How != srvinfo.ByFile || p == "/" || l.Index == "" {
 		return
 	}
 	switch {
+	case j.w.Web == srvinfo.Apache:
+		if path.Ext(p) == "" && len(l.Front) == 0 && l.App == "spa" {
+			j.fact("Это одностраничное приложение: такие адреса должен получать index.html, а в настройке не хватает FallbackResource /index.html")
+		}
 	case strings.HasPrefix(l.Place, "~") && l.Index == "index.php":
 		j.fact("За этот адрес отвечает location " + l.Place + ", поэтому до самого сайта запрос не дошел")
 	case path.Ext(p) != "":
@@ -280,7 +302,11 @@ func (j *judge) deeper() {
 	case l.Other == "index.php" && j.w.Web == srvinfo.Caddy:
 		j.fact("В папке сайта есть index.php, но этот адрес достался file_server, а не php_fastcgi")
 	case l.Other != "":
-		j.fact("В папке сайта есть " + l.Other + ", но в настройке index его не называет")
+		index := "index"
+		if j.w.Web == srvinfo.Apache {
+			index = "DirectoryIndex"
+		}
+		j.fact("В папке сайта есть " + l.Other + ", но в настройке " + index + " его не называет")
 	}
 }
 
@@ -319,7 +345,10 @@ func (j *judge) noScript(said string) bool {
 		return j.say("php-old", "PHP не находит "+name+", хотя файл на месте: похоже, PHP помнит прежнюю папку сайта")
 	case f.State == srvinfo.PathOK || f.State == srvinfo.PathShut:
 		other := "в настройке назван другой SCRIPT_FILENAME"
-		if j.w.Web == srvinfo.Caddy {
+		switch j.w.Web {
+		case srvinfo.Apache:
+			other = "в настройке назван другой путь к файлам сайта"
+		case srvinfo.Caddy:
 			other = "папка сайта для него названа другая: root внутри php_fastcgi"
 		}
 		j.fact("Так бывает, когда PHP работает в контейнере или под пользователем, которому папка закрыта, либо " + other)
@@ -347,6 +376,9 @@ func (j *judge) again() {
 
 // stranger: своего блока у сайта нет, и на главной отвечает блок другого сайта.
 func (j *judge) stranger() bool {
+	if j.w.Web == srvinfo.Apache {
+		return j.apacheStranger()
+	}
 	if !j.missing() || j.r.Refusal.Own() && j.w.Lost.How != "" && j.w.Lost.How != srvinfo.ByFile || j.w.Block != "default" || j.page() != "/" || !j.reached() || len(j.w.Names) == 0 || !strings.Contains(j.w.Names[0], ".") {
 		return false
 	}

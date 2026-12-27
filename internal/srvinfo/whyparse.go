@@ -163,7 +163,7 @@ func (w *Why) conf(lines []string) {
 			w.common = append(w.common, plain(strings.Join(f[1:], " ")))
 		case len(f) < 2:
 		case f[0] == "block":
-			w.Block = f[1]
+			w.Block, w.Unnamed = f[1], len(f) > 2
 		case f[0] == "name":
 			w.Names = append(w.Names, plain(f[1]))
 		case f[0] == "access_log" && f[len(f)-1] == "soft":

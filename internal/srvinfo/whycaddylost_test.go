@@ -27,6 +27,7 @@ func planted(t *testing.T, files ...string) string {
 
 // Кто ответил 404: одна и та же настройка в том виде, в каком ее сохранили 2.11.9 и 2.6.2. $D - папка сайта.
 func TestCaddyLost(t *testing.T) {
+	t.Parallel()
 	dir := planted(t, "index.html", "about.html", ".env", "old/x", "docs/", "blog/post.html", "blog/tag/", "dist/404.html", "shut/x.html", "shut/index.php")
 	const files, tried = "|$D||index.html index.txt|e|||", "|$D|||e|||/blog/*"
 	for file, script := range map[string]string{"caddy-lost.json": "index.php", "caddy-lost-262.json": "none.php"} { // новый все равно идет в PHP
@@ -65,7 +66,7 @@ func TestCaddyLost(t *testing.T) {
 			t.Run(file+" "+name, func(t *testing.T) {
 				call := `EYES="sh -c 'case \$1 in */shut/*) echo p \${1%/*};; *) if test -d \"\$1\"; then echo d; elif test -f \"\$1\"; then echo f; else echo n; fi;; esac' sh" ROOTS="sh -c 'test -e \"\$1\" && echo y' sh"
 SITE=` + c.site + `.example.com; CODE=` + c.code + `; PAGE='` + c.page + `'
-PAGE="$PAGE" WHERE="$(unescape "$PAGE")" EYES="$EYES" ROOTS="$ROOTS" CWD=/nowhere ERR=x OUT=x caddy_block | grep '^loc|\|^#lost'; :`
+PAGE="$PAGE" WHERE="$(decode "${PAGE%%\?*}")" EYES="$EYES" ROOTS="$ROOTS" CWD=/nowhere ERR=x OUT=x caddy_block | grep '^loc|\|^#lost'; :`
 				got := strings.TrimSpace(strings.TrimPrefix(digest(t, call, conf), "@@nosudo\n"))
 				if want := strings.ReplaceAll(c.lines, "$D", dir); got != want {
 					t.Errorf("%q, жду\n%q", got, want)
@@ -77,6 +78,7 @@ PAGE="$PAGE" WHERE="$(unescape "$PAGE")" EYES="$EYES" ROOTS="$ROOTS" CWD=/nowher
 
 // Файл настройки новее, чем та, с которой Caddy работает. Говорим об этом, только если из файла пропало то, с чем он ответил.
 func TestCaddyDropped(t *testing.T) {
+	t.Parallel()
 	const (
 		inShop = "loc|file|/srv/old/x.html|/srv/old||index.html|e|||"
 		toApp  = "loc|proxy|127.0.0.1:3000|||||||"

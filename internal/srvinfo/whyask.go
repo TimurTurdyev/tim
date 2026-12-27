@@ -26,6 +26,9 @@ const (
 //go:embed whyapache.sh
 var whyApache string
 
+//go:embed whyapachepage.sh
+var whyApachePage string
+
 //go:embed whycaddy.sh
 var whyCaddy string
 
@@ -42,7 +45,7 @@ var whyWatch string
 var whyMain string
 
 // whyScript: сначала функции для отдельных веб-серверов, потом сам ход.
-var whyScript = whyApache + whyCaddy + whyLost + whySlow + whyMain
+var whyScript = whyApache + whyApachePage + whyCaddy + whyLost + whySlow + whyMain
 
 // WhyAsk: о чем спросить сервер. Page - страница, которую открывали; Status - чем она ответила, 0 - не ответила;
 // Blocked - соединиться не вышло, BadCert - не принят сертификат. Addr - по какому адресу соединились: блок Apache зависит и от него.

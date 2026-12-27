@@ -73,15 +73,15 @@ function get(n,  x,q){ if(!(n in Qs)) return ""; if(Qs[n]!=cs){ cs=Qs[n]; cn=spl
 function folder(u){ return match(u,/\/(index|default|home)[.][a-z0-9]+(\?|$)/) ? substr(u,1,RSTART) (substr(u,RSTART+RLENGTH-1,1)=="?"?substr(u,RSTART+RLENGTH-1):"") : u }
 function whole(v,  i){ for(i=1;i<=ns;i++) if(S[i]==v) return i; return 0 }
 # named: место слова не посчитать, но у него есть имя: rt=$request_time. tagged верит ему, только если такое имя в куске одно.
-function named(v,  i,j,k,w,e){ for(i=1;i<=ns;i++){ k=split(S[i],w," "); for(j=1;j<=k;j++){ e=index(w[j],"$" v); if(e>1 && substr(w[j],e)=="$" v && substr(w[j],1,e-1) ~ /^[A-Za-z_]+[=:]$/){ Ni=i; Np=substr(w[j],1,e-1); return 1 } } } return 0 }
+function named(v,  i,j,k,w,e){ for(i=1;i<=ns;i++){ k=split(S[i],w," "); for(j=1;j<=k;j++){ e=index(w[j],"$" v); if(e>1 && substr(w[j],e)=="$" v && substr(w[j],1,e-1) ~ /^[A-Za-z_]+[=:]$/){ Ni=i; Nv=v; Np=substr(w[j],1,e-1); return 1 } } } return 0 }
 function tagged(  j,k,w,n,r){ k=split($Ni,w," "); for(j=1;j<=k;j++) if(index(w[j],Np)==1){ n++; r=substr(w[j],length(Np)+1) } return n==1?r:"" }
 BEGIN{ PAGE=ENVIRON["PAGE"]; MARK=ENVIRON["MARK"]; FMT=ENVIRON["FMT"]; SITE=ENVIRON["SITE"]; way=(FMT==""?"usual":"none")
-  k=split("time_iso8601 time_local zone msec remote_addr remote_port status bytes_sent body_bytes_sent request_time request_length request_method server_protocol scheme host server_port connection connection_requests pipe request_id apache_vhost apache_out",a," "); for(i=1;i<=k;i++) Plain[a[i]]
+  k=split("time_iso8601 time_local zone msec remote_addr remote_port status bytes_sent body_bytes_sent request_time request_length request_method server_protocol scheme host server_port connection connection_requests pipe request_id apache_vhost apache_out apache_us apache_ms apache_s",a," "); for(i=1;i<=k;i++) Plain[a[i]]
   while(match(FMT,/\$[{][A-Za-z0-9_]+[}]/)){ z=substr(FMT,RSTART+RLENGTH); FMT=substr(FMT,1,RSTART-1) "$" substr(FMT,RSTART+2,RLENGTH-3) (z ~ /^[A-Za-z0-9_]/ ? "\002" : "") z }
   gsub(/\$time_local/,"$time_local $zone",FMT); ns=split(FMT,S,"\"")
   if(seek("time","time_iso8601 time_local msec") && seek("ip","remote_addr") && seek("code","status") && ((Rq=whole("$request")) || seek("url","request_uri apache_path"))) way="own"
   else if(S[1] ~ /\[\$time_local \$zone\] *$/ && S[2]=="$request" && S[3] ~ /^ \$status( |$)/) way="usual"
-  if(way=="own"){ if(Qv["url"]=="apache_path") PAGE=folder(PAGE); timed=seek("rt","request_time upstream_response_time") || named("request_time"); Rf=whole("$http_referer"); seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host apache_vhost"); if(Qv["host"]=="apache_vhost") SITE=ENVIRON["VHOST"]; seek("out","apache_out") } }
+  if(way=="own"){ if(Qv["url"]=="apache_path") PAGE=folder(PAGE); timed=seek("rt","request_time upstream_response_time apache_us apache_ms apache_s") || named("request_time") || APACHE && (named("apache_us") || named("apache_ms") || named("apache_s")); z=Ni?Nv:Qv["rt"]; Div=z=="apache_us"?1000000:z=="apache_ms"?1000:z=="apache_s"?1:0; Rf=whole("$http_referer"); seek("proto","server_protocol"); Ua=whole("$http_user_agent"); byhost=COMMON && seek("host","host http_host apache_vhost"); if(Qv["host"]=="apache_vhost") SITE=ENVIRON["VHOST"]; seek("out","apache_out") } }
 function local(x,z){ zone=z; if(x!=pk){ pk=x; t=civ(substr(x,8,4),M[substr(x,4,3)],substr(x,1,2))*86400+substr(x,13,2)*3600+substr(x,16,2)*60-tz(z) } }
 # own: строка в своем формате. Посетитель может прислать что угодно, поэтому форма строки сверяется целиком.
 function own(  x,z){ if(index($0,"\\\"")){ gsub(/\\\\/,""); gsub(/\\"/,"") } if(NF!=ns) return 0; cs=0; ip=get("ip"); c=get("code"); x=get("time")
@@ -90,7 +90,7 @@ function own(  x,z){ if(index($0,"\\\"")){ gsub(/\\\\/,""); gsub(/\\"/,"") } if(
   else if(Qv["time"]=="time_local"){ z=substr(wd[Qw["time"]+1],1,5); if(x !~ /^[0-9][0-9]\/[A-Z][a-z][a-z]\/[0-9][0-9][0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ || z !~ /^[+-][0-9][0-9][0-9][0-9]$/) return 0; local(substr(x,1,17),z); s=t+substr(x,19,2) }
   else { if(APACHE && length(x)==24) x=substr(x,1,22) ":" substr(x,23); if(x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9][+-][0-9][0-9]:[0-9][0-9]$/) return 0; zone=substr(x,20,3) substr(x,24,2)
     if(substr(x,1,16) zone!=pk){ pk=substr(x,1,16) zone; t=civ(substr(x,1,4),substr(x,6,2),substr(x,9,2))*86400+substr(x,12,2)*3600+substr(x,15,2)*60-tz(zone) } s=t+substr(x,18,2) }
-  rt=timed?(Ni?tagged():get("rt")):""; rt=rt ~ /^[0-9]+[.][0-9]+$/?rt+0:""; if(Rq){ split($Rq,rq," "); url=rq[2]; h2=$Rq ~ / HTTP\/2/ } else { url=get("url"); h2=get("proto") ~ /^HTTP\/2/ }
+  rt=timed?(Ni?tagged():get("rt")):""; rt=rt ~ /^[0-9]+[.][0-9]+$/?rt+0:Div && rt ~ /^[0-9]+$/?rt/Div:""; if(Div==1 && rt!="" && rt<SLOW && rt+1>SLOW) rt=""; if(Rq){ split($Rq,rq," "); url=rq[2]; h2=$Rq ~ / HTTP\/2/ } else { url=get("url"); h2=get("proto") ~ /^HTTP\/2/ }
   if(Qv["url"]=="apache_path") url=folder(url)
   if(h2 && get("out")=="0") c=(c==200?499:c ~ /^5/?0:c) # HTTP/2 без единого байта: посетитель ушел, а 5xx - вторая строка о том же запросе
   ua=Ua?$Ua:""; if(!Ua) short++; if(!byhost) return 1
@@ -183,7 +183,7 @@ $0=="\001late"{ late=1; next }
   if(!c) next
   same=url==PAGE && (c==CODE || !CODE && (c==499 || c==444 || APACHE))
   # Наш запрос под чужим именем: CDN подменил Host, и сказать, что его здесь не было, нельзя.
-  if(our){ if(alien){ if(same && s>=NOW-120) odd=1; next } ours++; ol=s; oc=c; if(same){ hit=s; ot=rt } next }
+  if(our){ if(alien){ if(same && s>=NOW-120) odd=1; next } ours++; ol=s; oc=c; if(same){ hit=s; ot=Div==1?"":rt } next }
   # Проверки самого сервера ничего не говорят о том, пускает ли он людей.
   if(ip ~ /^127\./ || ip=="::1" || (ip in mine) && ip!=SELF) next
   # Что 443 открыт для людей, доказывает только HTTP/2: по HTTP/1.1 ходят и на 80, и балансировщик изнутри. Соседи годятся тоже.
@@ -347,7 +347,7 @@ if [ -n "$SOCKS" ]; then echo "443|$([ -n "$W" ] && echo listen || echo silent)|
 else echo "443|unknown|"; fi
 
 echo @@conf
-N=; HOW=none; LACK= # LACK: чего не хватило, если у веб-сервера есть своя причина
+N=; HOW=none; GOES=; MPM=; HINTS=; LACK= # LACK: чего не хватило, если у веб-сервера есть своя причина
 nginx_conf() {
 # nginx -T здесь не годится: он создает недостающие журналы и pid. Файлы читаем сами, по include.
 CONF=; PRE=$(printf '%s' "$CMD" | sed -n 's/.* -p *\([^ ]*\).*/\1/p'); c=$(printf '%s' "$CMD" | sed -n 's/.* -c *\([^ ]*\).*/\1/p'); case $c in ''|/*) ;; *) c="$PRE/$c";; esac
@@ -485,7 +485,7 @@ echo "conf|$HOW"; [ "$HOW" != none ] || [ -z "$ON" ] || { echo "src|настро
 # Часть файлов закрыта, и нужного блока среди открытых нет: чужой блок за него не выдаем.
 case "$HOW $N" in "part block default"*|"part block plain"*) N=; echo "src|журнал ошибок|${PARTLY:-denied}";; esac
 [ "$HOW" != part ] || echo "src|настройки веб-сервера|${PARTLY:-denied}"
-printf '%s\n' "$N" | grep -v '^loc[ |]\|^do \|^file '
+printf '%s\n' "$N" | grep -v '^loc[ |]\|^do \|^file \|^born \|^rule|\|^front|\|^spare|'
 get() { printf '%s\n' "$N" | awk -v K="$1" '$1==K && $2 ~ /^(\/|journal:)/{print $2}'; }
 A=$(get access_log); E=$(get error_log); ROOT=$(printf '%s\n' "$N" | sed -n 's/^root \(\/.*\)/\1/p' | head -1)
 case "$N" in *"access_log off"*) echo "src|журнал запросов|off";; *"access_log syslog"*) echo "src|журнал запросов|syslog";; esac
@@ -629,8 +629,11 @@ elif [ -z "$S" ] && [ "$(id -u)" != 0 ]; then echo "src|процессы сер�
 elif [ -z "$SOCKS" ]; then echo "src|процессы сервера|none"
 elif [ "$(left)" -lt 6 ]; then echo "src|процессы сервера|late"
 else
-  APPS=$(printf '%s\n' "$UL" | sed -n 's/^a|\(unix:\)*//p' | while read -r u; do case $u in /*) u="$u $(readlink -f "$u" 2>/dev/null)";; esac; printf '%s ' "$u"; done)
-  [ -n "$APPS" ] || [ "$HOW" != files ] || APPS=-
+  # У Apache страница бывает и не у приложения. Чья она, не поняли - чужие запросы за свой не выдаем. С prefork их и не спутать.
+  [ "$WEB" != apache ] || case ${GOES:-?} in '?') [ "$MPM" = prefork ] || UL=;; -) UL=;; *) UL=$(printf '%s\n' "$GOES" | sed 's/^/a|/');; esac
+  APPS=$(printf '%s\n' "$UL" | sed -n 's/^a|\(unix:\)*//p' | while read -r u; do case $u in /*) u="$u $(readlink -f "$u" 2>/dev/null)";;
+    [0-9[]*|localhost:*) ;; *) x=; [ "$WEB" != apache ] || x=$($TO getent ahosts "${u%:*}" 2>/dev/null | awk -v P="${u##*:}" '!s[$1]++{ printf "%s ",($1 ~ /:/ ? "[" $1 "]" : $1) ":" P }'); u=${x:-$u};; esac; printf '%s ' "$u"; done)
+  [ -n "$APPS" ] || { [ "$HOW" != files ] && [ "$WEB$MPM" != apachethreads ]; } || APPS=-
   APPS=$APPS$(caddy_apps)
   [ "$LOOK" -lt "$(left)" ] || LOOK=$(($(left) - 1)); watched "$LOOK"
 fi

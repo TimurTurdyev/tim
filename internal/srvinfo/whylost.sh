@@ -57,18 +57,21 @@ look() { g=$(gone "$1"); case $g in ok*) ;; *) echo "$g"; return;; esac
 born() { for w in /proc/[0-9]*; do { read -r l < "$w/stat"; } 2>/dev/null || continue; case ${l##*) } in ?" $PID "*) grep -q 'shutting down' "$w/cmdline" 2>/dev/null || echo "$l";; esac; done |
   awk -v B="$BOOT" '{ sub(/^.*\) /,""); t=int(B+$20/100); if(!m || t<m) m=t } END{ if(m) print m }'; }
 at() { $S stat -c %Z "$1" 2>/dev/null; }
-# unescape <страница>: ее адрес без параметров и без знаков %.
-unescape() { u=${1%%\?*}; case $u in *%*) u=$(printf '%b' "$(printf '%s' "$u" | awk '{ h="0123456789abcdef"; while(match($0,/%[0-9A-Fa-f][0-9A-Fa-f]/)){ x=tolower(substr($0,RSTART+1,2)); r=r substr($0,1,RSTART-1) sprintf("\\0%03o",(index(h,substr(x,1,1))-1)*16+index(h,substr(x,2,1))-1); $0=substr($0,RSTART+3) } print r $0 }')");; esac; printf '%s\n' "$u"; }
+# decode <адрес>: без %20 и подобного.
+decode() { case $1 in *%*) printf '%b' "$(printf '%s' "$1" | awk '{ h="0123456789abcdef"; while(match($0,/%[0-9A-Fa-f][0-9A-Fa-f]/)){ x=tolower(substr($0,RSTART+1,2)); r=r substr($0,1,RSTART-1) sprintf("\\0%03o",(index(h,substr(x,1,1))-1)*16+index(h,substr(x,2,1))-1); $0=substr($0,RSTART+3) } print r $0 }')";; *) printf '%s' "$1";; esac; }
+# bytes: буквы не латиницы Apache пишет в журнал как \xd0\xbf.
+bytes() { case $1 in *\\x*) printf '%b\n' "$(printf '%s\n' "$1" | awk '{ h="0123456789abcdef"; r=""; while(i=index($0,"\\")){ x=tolower(substr($0,i+1,3)); r=r substr($0,1,i-1); if(x ~ /^x[0-9a-f][0-9a-f]$/){ r=r sprintf("\\0%03o",(index(h,substr(x,2,1))-1)*16+index(h,substr(x,3,1))-1); $0=substr($0,i+4) } else { r=r "\\\\"; $0=substr($0,i+1) } } print r $0 }')";; *) printf '%s\n' "$1";; esac; }
 lost() {
-  Q=$(unescape "$PAGE")
+  Q=$(decode "${PAGE%%\?*}")
   case $Q in */../*|*/..|*'|'*) return;; esac
   PLAN=$(printf '%s\n' "$N" | grep '^loc \|^do '); INDEX='index.php index.html index.htm'; R=$ROOT; F=$ROOT$Q; EP=
-  # Caddy считает свой ответ сам и отдает готовую строку loc.
+  # Apache и Caddy разобраны раньше, вместе с главной страницей папки: их строка loc уже готова.
   L=$(printf '%s\n' "$N" | grep '^loc|'); if [ -n "$PLAN$L" ]; then
-    [ -n "$L" ] || L=$(printf '%s\n' "$PLAN" | trace "$Q"); part() { printf '%s' "$L" | cut -d'|' -f"$1"; }
+    if [ -n "$L" ]; then PLAN=; printf '%s\n' "$N" | grep '^rule|\|^front|\|^spare|'; else L=$(printf '%s\n' "$PLAN" | trace "$Q"); fi; part() { printf '%s' "$L" | cut -d'|' -f"$1"; }
     INDEX=$(part 6); INDEX=${INDEX:-index.html}; F=
+    [ -n "$PLAN" ] || case $(part 2) in return|proxy|'?') ;; *) F=$(part 3);; esac
     # У папки nginx сам открывает ее главную страницу, и отвечает уже другой location.
-    case $(part 2)$(part 7) in file*|php*|page*|kept*|hide*|try*d*) F=$(part 3); case $F in */) x=$(main "${F%/}" "$INDEX"); [ -z "$PLAN" ] || [ -z "$x" ] || { L=$(printf '%s\n' "$PLAN" | trace "${Q%/}/$x" 2); F=$(part 3); };; esac;; try*) F=$(part 3);; esac
+    [ -z "$PLAN" ] || case $(part 2)$(part 7) in file*|php*|page*|kept*|try*d*) F=$(part 3); case $F in */) x=$(main "${F%/}" "$INDEX"); [ -z "$x" ] || { L=$(printf '%s\n' "$PLAN" | trace "${Q%/}/$x" 2); F=$(part 3); };; esac;; try*) F=$(part 3);; esac
     R=$(part 4); EP=$(part 9); echo "$L"
   fi
   case $R in /*) ;; *) R=$ROOT;; esac
@@ -83,13 +86,16 @@ lost() {
   fi
   # E - путь, который назвал сам nginx или PHP в ответ на наш запрос. Страницу ошибки nginx тоже ищет на диске, и о ней бывает
   # своя строка: это не наша страница.
-  E=$(printf '%s\n' "$ER" | Q="$Q" EP="${EP#=}" awk -F'|' 'BEGIN{ Q=ENVIRON["Q"]; EP=ENVIRON["EP"] } function tail(x,q){ return q!="" && length(x)>=length(q) && substr(x,length(x)-length(q)+1)==q }
-    $1=="e" && $5==1{ if(match($0,/(open|stat|realpath)\(\) "[^"]*" failed \((2|20):/) || match($0,/"[^"]*" is not found \((2|20):/)){ split(substr($0,RSTART,RLENGTH),q,"\""); x=q[2] } else if(match($0,/primary script: [^ ]+ \(/)) x=substr($0,RSTART+16,RLENGTH-18); else next
+  E=$(if [ "$WEB" = apache ]; then bytes "$(printf '%s\n' "$ER" | grep '^e|')"; else printf '%s\n' "$ER"; fi | Q="$Q" EP="${EP#=}" awk -F'|' 'BEGIN{ Q=ENVIRON["Q"]; EP=ENVIRON["EP"] } function tail(x,q){ return q!="" && length(x)>=length(q) && substr(x,length(x)-length(q)+1)==q }
+    $1=="e" && $5==1{ if(match($0,/(open|stat|realpath)\(\) "[^"]*" failed \((2|20):/) || match($0,/"[^"]*" is not found \((2|20):/)){ split(substr($0,RSTART,RLENGTH),q,"\""); x=q[2] } else if(match($0,/primary script: [^ ]+ \(/)) x=substr($0,RSTART+16,RLENGTH-18)
+    else if(match($0,/AH001(28|30): File does not exist: \/|unable to stat: \//)) x=substr($0,RSTART+RLENGTH-1); else if(match($0,/AH01264: stderr from \/[^ ]*: script not/)) x=substr($0,RSTART+21,RLENGTH-33); else if(match($0,/\] script \047\/[^\047]*\047 not found/)) x=substr($0,RSTART+10,RLENGTH-21); else next
     if(tail(x,Q)){ if(!sure) e=x; sure=1 } else if(tail(x,EP) || x ~ /\/(40[0-9x]|error)[.]html?$/) np=x; else if(e=="") e=x } END{ if(np!="") print "nopage|" np; if(e!="") print "e|" e }')
   case $E in nopage*) printf '%s\n' "$E" | head -1;; esac; E=$(printf '%s\n' "$E" | sed -n 's/^e|//p')
   [ -z "$F" ] || echo "file|$(look "$F")"
   case $E in /*) echo "err|$(look "$E")"; F=$E;; esac
   [ -z "$HINTS" ] || printf '%s\n' "$HINTS"
+  # Адрес забрал Alias, а файл страницы лежит в папке сайта.
+  [ "$WEB" != apache ] || [ -z "$L" ] || [ -z "$F" ] || [ -z "$(part 5)" ] || is -e "$F" || ! is -e "$R$Q" || echo "hidden|$R$Q"
   g=$(gone "${F:-/}"); case $g in none*) x=${g##*|}; b=${x##*/}; D=${x%/*}
     if is -f "$D"; then echo slash
     elif [ -n "$D" ]; then echo "dep|$(at "$D")|in|$D"
@@ -104,7 +110,7 @@ lost() {
   fi
   # Настройку поправили, а веб-сервер ее не перечитал: рабочие процессы старше файла.
   f=$(printf '%s\n' "$N" | sed -n 's/^file //p' | head -1)
-  if [ -n "$PID" ] && [ -n "$f" ]; then b=$(born); t=$({ at "$f"; $S stat -L -c %Z "$f"; } 2>/dev/null | sort -rn | head -1)
-    [ -z "$b" ] || [ -z "$t" ] || echo "conf|$t|$b|$f"
+  if [ -n "$PID" ] && [ -n "$f" ]; then b=$(printf '%s\n' "$N" | sed -n 's/^born //p'); case $b in *' '*) t=${b#* }; b=${b% *};; *) b=$(born); t=$({ at "$f"; $S stat -L -c %Z "$f"; } 2>/dev/null | sort -rn | head -1);; esac
+    [ -z "$b" ] || [ -z "$t" ] || echo "conf|${t%[?]}|${b#[?]}|$f|${t##*[0-9]}"
   fi
 }

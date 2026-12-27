@@ -72,6 +72,7 @@ type Why struct {
 	Odd         int      // сколько ошибок вызвали испорченные запросы: сайт тут ни при чем
 	Jobs        []WhyJob // что запускалось по расписанию не чаще 12 раз за это время
 	Conf        string   // files - прочитан целиком; part, none - нет
+	Unnamed     bool     // у этого блока Apache нет ServerName, и имя в Names - имя самой машины
 	Block       string   // как веб-сервер узнал сайт: exact, wild, regex; default - своего блока нет, plain - он есть, но без https
 	Names       []string
 	Shared      bool                // журнал запросов общий с другими сайтами, и строки по сайтам не разобрать

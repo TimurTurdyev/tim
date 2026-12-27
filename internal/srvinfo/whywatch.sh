@@ -1,8 +1,9 @@
 # Чем занят сервер, пока tim открывает страницу еще раз: снимки соединений и процессов каждые доли секунды. Только чтение.
 # $1 - с каких адресов приходит tim, $2 - сколько секунд смотреть, $3 - какой ответ считать быстрым: после него ждем еще один
 # запрос, $4 - где /proc, $5 - куда веб-сервер передает запросы этого сайта, "-" - никуда. У Caddy там же - что о каждом адресе известно.
+# $6 - как Apache делит работу: prefork, threads или пусто - не известно.
 export LC_ALL=C PATH="$PATH:/usr/sbin:/sbin"
-exec awk -v ME="$1" -v WAIT="$2" -v LEAST="${3:-0}" -v PROC="${4:-/proc}" -v APPS="$5" -v ARCH="$(uname -m)" '
+exec awk -v ME="$1" -v WAIT="$2" -v LEAST="${3:-0}" -v PROC="${4:-/proc}" -v APPS="$5" -v MPM="$6" -v ARCH="$(uname -m)" '
 function slurp(f,  l){ l=""; if((getline l < f)<0) l=""; close(f); return l }
 function now(  a){ split(slurp(PROC "/uptime"),a," "); return a[1]+0 }
 function host(a){ sub(/:[^:]*$/,"",a); return bare(a) }
@@ -73,14 +74,14 @@ function ends(  i,j,web,c,a,x){ split("",Was); for(a in K) Was[a]; split("",K); 
     if(!(j in Us) || Pa[j]=="*" || c=="caddy" && (Pa[j] ~ /^\/run\/(systemd|dbus)\// || !own(Pa[j]))) continue
     if(!worker(Us[j])){ put("u" i,web,"queue",Pa[j]); continue }
     if(svc(NM,Pa[j],0)!="net") continue # к базе и Redis веб-сервер ходит сам, страницу собирает не она
-    if(NM ~ /^php-fpm/){ if(idle(P,FD)){ Hd[Pa[j]]++; continue } if(call(P)=="accept") continue }
+    if(NM ~ /^php-fpm/){ if(idle(P,FD)){ Hd[Pa[j]]++; if(listed(Pa[j])) steady=1; continue } if(call(P)=="accept") continue }
     # Caddy держит соединения с приложением открытыми, а о сокете в файле ss не говорит, есть ли на нем запрос: спрашиваем процесс.
     x=(c=="caddy" && NM !~ /^php-fpm/) ? rests(P,NM,FD) : "work"; if(x!="idle") put(x=="loop" ? "p" P : "u" i,web,"work",Pa[j]) }
   for(i=1;i<=nt;i++) if((Ts[i]=="ESTAB" || Ts[i]=="SYN-SENT") && who(Tu[i],WEB) && !(port(Tl[i]) in Wp)){ web=P; c=NM; P=0; NM=""; a="t" Tl[i]; if(c=="caddy" && !own(Tr[i])) continue
     if(Ts[i]=="SYN-SENT"){ put(a,web,"dial",Tr[i]); continue }
     j=Ix[bare(Tr[i]) " " bare(Tl[i])]; Ks[a]=Snd[i]
     # Последним говорил тот конец: запроса на этом соединении сейчас нет.
-    x=(c=="caddy") ? quiet(a,i) : Snd[i]>Rcv[i]; if(x && j && who(Tu[j],"^php-fpm") && idle(P,FD)){ Hd[heard(Tr[i])]++; continue }
+    x=(c=="caddy") ? quiet(a,i) : Snd[i]>Rcv[i]; if(x && listed(Tr[i])) steady=1; if(x && j && who(Tu[j],"^php-fpm") && idle(P,FD)){ Hd[heard(Tr[i])]++; continue }
     # Внутри TLS запросов бывает сразу много. Видно только то, что с приложением говорили после нашего прихода.
     if(c=="caddy" && (kind(Tr[i]) ~ /[~!]/ || x && Unk)){ if(j && worker(Tu[j]) && !relay(NM)) x="p" P; else { P=0; NM=""; x="p" Tr[i] }
       if(!(x in St) || St[x]<t-Snd[i]/1000) St[x]=t-Snd[i]/1000; put(x,web,P?"work":"far",Tr[i]); continue }
@@ -134,16 +135,31 @@ function row(k,t,  p,s,F,G,l,v,f){ p=Kp[k]; if(Kk[k]!="work"){ R[k]=R[k] "w|" T 
   # У node считает один главный поток, остальные заняты своим.
   if(Kn[k] ~ /^(node|MainThread|deno|bun)/){ l=slurp(PROC "/" p "/task/" p "/stat"); if(sub(/^.*\) /,"",l)){ split(l,G," "); F[12]=G[12]; F[13]=G[13] } }
   f=PROC "/" p "/status"; while((getline l < f)>0) if(l ~ /^voluntary/) { sub(/^[^0-9]*/,"",l); v=l } close(f)
-  R[k]=R[k] "w|" T "|" t "|work|" p "|" Kn[k] "|" F[1] "|" F[18] "|" (s==""?holds(p,F[1]):s) "|" F[12]+F[13] "|" F[10] "|" v "\n"; if(p in Loop) Outer[k] }
+  R[k]=R[k] "w|" T "|" t "|work|" p "|" Kn[k] "|" F[1] "|" (k=="self" ? 1 : F[18]) "|" (s==""?holds(p,F[1]):s) "|" F[12]+F[13] "|" F[10] "|" v "\n"; if(p in Loop) Outer[k] }
 # queued: в какой очереди стоит запрос. У сокета в файле ss этого не говорит: берем тот, что в настройке сайта, а гадать не берем.
 function queued(k,  a,n,m,x,y){ if(Ka[k]!="") return heard(Ka[k])
   for(a in App) if(a in Lq){ n++; x=a; if(Lq[a]>0){ m++; y=a } } if(n) return n==1 ? x : m==1 ? y : ""
   for(a in Lq) if(a ~ /^\// && Lq[a]>0){ m++; y=a } return m==1 ? y : "" }
 # ours: соединение веб-сервера с приложением открыто, пока шел наш запрос: от первых до последних байтов с адреса tim. Последние
 # байты - это подтверждение HTTP/2, оно приходит позже самого запроса на всю дорогу туда и обратно.
-function ours(k,  x){ if(k ~ /^p/) return K[k]==web && (!(k in St) || St[k]>=lo-0.1); if(prog=="caddy" && K[k]==web && (k in Ks) && Kk[k]!="dial"){ x=t-Ks[k]/1000; return x>=lo-0.1 && x<=hi+0.1 } if(K[k]!=web || Fs[k]<=t1 || Fs[k]<lo-0.1 || Fp[k]>hi+0.1) return 0; if(!(k in Ks) || Kk[k]=="dial") return 1; x=t-Ks[k]/1000; return x>=lo-0.1 && x<=hi+0.1 }
+function ours(k,  x){ if(k ~ /^p/) return K[k]==web && (!(k in St) || St[k]>=lo-0.1); if(prog=="caddy" && K[k]==web && (k in Ks) && Kk[k]!="dial"){ x=t-Ks[k]/1000; return x>=lo-0.1 && x<=hi+0.1 } if(K[k]!=web) return 0; if(httpd){ if(!listed(Ka[k])) return 0; if(solo) return 1 } if(Fs[k]<=t1 || Fs[k]<lo-0.1 || Fp[k]>hi+0.1) return 0; if(!(k in Ks) || Kk[k]=="dial") return 1; x=t-Ks[k]/1000; return x>=lo-0.1 && x<=hi+0.1 }
 # over: запрос на этом соединении кончился. Caddy тут же отдает соединение следующему, и видно это лишь по тому, что спросили заново.
 function over(k){ return K[k]!=web || prog=="caddy" && (k in Q) && (k in Ks) && t-Ks[k]/1000>Q[k]+0.15 }
+# lone: процесс Apache держит один запрос, и все, что он делает, делает для него. Второй поток бывает и у такого: его заводит mod_http2.
+function lone(p,  s,F){ if(MPM!="") return MPM=="prefork"; if(!(p in One)){ s=slurp(PROC "/" p "/stat"); sub(/^.*\) /,"",s); split(s,F," "); One[p]=F[18]==1 } return One[p] }
+# stayed: соединения с tim уже нет, а его запрос Apache все еще держит. Ответа не было (told), никто из подходящих не кончился
+# только что, а у процесса нет других запросов того же времени. Если соединения с приложением постоянные (steady), свой мог пройти
+# по давнему и остаться незамеченным.
+function stayed(  k,n){ if(steady || told) return 0; for(k in Left1) if(Left1[k]>=T-1) return 0
+  for(k in C) if(!(k in Gone)){ if(!(k in K)) return 0; n++ } if(n!=1) return 0; for(k in K) if(K[k]==web && !(k in C) && listed(Ka[k]) && Fp[k]<=hi+0.1) return 0; return 1 }
+# itself: страницу собирает сам процесс Apache.
+function itself(){ K["self"]=web; Kk["self"]="work"; Kp["self"]=self; Kn["self"]=prog; Ka["self"]="" }
+# listed: туда ли ведет соединение, куда Apache передает эту страницу. С mod_php он и сам ходит к базе и к чужим адресам.
+function listed(a,  h,x){ if(APPS=="-") return 0; if(APPS=="") return 1; if(a=="") return waiting(); h=heard(a); for(x in App) if(x==a || x ~ /^\// && x==h || x !~ /^\// && a !~ /^\// && (x !~ /:[0-9]+$/ || port(x)==port(a) && near(host(x),host(a)))) return 1; return 0 }
+# near: один ли это адрес. Имя, которого не узнали, годится для любого.
+function near(x,a){ return x==a || x ~ /^(localhost|0[.]0[.]0[.]0)$/ && a ~ /^(127[.]|::1$)/ || x!="localhost" && x !~ /^[0-9.]+$/ && x !~ /:/ }
+# waiting: у соединения, которое еще никто не принял, адреса не видно. Свое ли оно, говорит очередь у сокета приложения.
+function waiting(  x,n,m){ n=m=0; for(x in App) if(x ~ /^\//){ n++; if(x in Lq){ if(Lq[x]>0) return 1; m++ } } return n && !m }
 function gauge(a,  l,f,x,q){ l=slurp(PROC "/stat"); split(l,f," "); a["all"]=0; for(x=2;x<=9;x++) a["all"]+=f[x]; a["idle"]=f[5]+f[6]
   f[1]=PROC "/vmstat"; while((getline l < f[1])>0){ split(l,q," "); if(q[1]=="pswpin") a["swap"]=q[2] } close(f[1])
   for(x in Psi){ l=slurp(PROC "/pressure/" x); a[x]=match(l,/total=[0-9]+/) ? substr(l,RSTART+6,RLENGTH-6) : -1 } }
@@ -158,28 +174,31 @@ BEGIN{ WEB="^(nginx|apache2|httpd|caddy|angie|openresty)$"; Psi["io"]; Psi["memo
   for(i=1;i<n;i+=2) Nr[L[i]]=L[i+1]
   T0=now(); if(!T0){ print "watch|arch"; exit }
   GAP=WAIT/45; if(GAP<0.2) GAP=0.2; end=""
-  for(T=1;end=="";T++){ tp=t; t=now(); look(); ends(); cur=0; if(T==1) t1=t
-    for(i=1;i<=nt;i++) if((port(Tl[i]) in Wp) && Ts[i]=="ESTAB"){ Mine[host(Tl[i])]; if((host(Tr[i]) in Me) && who(Tu[i],WEB)){ if(T==1) Old[Tr[i]]; else if(!(Tr[i] in Old)){ if(!(Tr[i] in New)){ New[Tr[i]]; fresh++; born=t } cur=i; web=P; prog=NM } } }
+  for(T=1;end=="";T++){ tp=t; t=now(); look(); ends(); cur=0; away=0; if(T==1) t1=t
+    # tim не дождался и ушел, а Apache этого не замечает и страницу собирает дальше. На миг так бывает и после ответа.
+    for(i=1;i<=nt;i++) if(Ts[i]=="CLOSE-WAIT" && (Tr[i] in New) && who(Tu[i],"^(apache2|httpd)$")) away=1
+    # held: наше соединение есть, а веб-сервер его еще не принял.
+    for(i=1;i<=nt;i++) if((port(Tl[i]) in Wp) && Ts[i]=="ESTAB"){ Mine[host(Tl[i])]; if((host(Tr[i]) in Me) && Tu[i]=="") held=1; if((host(Tr[i]) in Me) && who(Tu[i],WEB)){ if(T==1) Old[Tr[i]]; else if(!(Tr[i] in Old)){ if(!(Tr[i] in New)){ New[Tr[i]]; fresh++; born=t } cur=i; web=P; prog=NM } } }
     if(T==1){ gauge(G0); print "@@ready"; fflush() }
     if(fresh>1) end="crowd"
     else if(!cur && !fresh){ if(quick && t-quick>2.5) end="short" }
-    else if(!cur && t-born<LEAST){ quick=t; fresh=0; on=0; self=0; lo=0; for(k in New) Old[k]; split("",New); split("",C); split("",Gone); split("",Left1); split("",Loop); split("",Outer); split("",R); split("",Pl); split("",B); split("",Q); had=0 }
-    else if(!cur){ if(!on) end="short"; else { end="ours"; for(k in K) if(k !~ /^p/ && !((k in C) && over(k))) Gone[k]; m=0; for(k in C) if(!(k in Gone) && k !~ /^p/) m++; if(!m) for(k in Left1) if(Left1[k]==T-1) delete Gone[k]
+    else if(!cur && away && on){ if(stay++) end="ours" }
+    else if(!cur && t-born<LEAST){ quick=t; fresh=0; on=0; self=0; lo=0; for(k in New) Old[k]; split("",New); split("",C); split("",Gone); split("",Left1); split("",Loop); split("",Outer); split("",R); split("",Pl); split("",B); split("",Q); had=0; told=0 }
+    else if(!cur){ if(!on) end="short"; else { end="ours"; m=(httpd && stayed()); if(!m) for(k in K) if(k !~ /^p/ && !((k in C) && over(k))) Gone[k]; if(!m) for(k in C) if(!(k in Gone) && k !~ /^p/) m++; if(!m) for(k in Left1) if(Left1[k]==T-1) delete Gone[k]
       # Посетитель ушел, не дождавшись, а запрос к PHP Caddy не обрывает: тогда наш - тот, что остался. Дождался ли tim, здесь не видно.
       if(prog=="caddy"){ m=0; for(k in C) if(!(k in Gone)) m++; else if(K[k]==web && (Kn[k] ~ /^php-fpm/ || Kk[k]=="queue" && (queued(k) in Ln))){ kept++; me=k } if(!m && kept==1){ end="kept"; delete Gone[me] } } } }
-    else { hi=t-Rcv[cur]/1000; if(!lo || hi<lo) lo=hi; if(Rcv[cur]>=100) on=1
+    else { if(self) itself(); hi=t-Rcv[cur]/1000; if(!lo || hi<lo) lo=hi; if(Rcv[cur]>=100) on=1
       for(k in C) if(!(k in Gone) && over(k)){ Gone[k]; Left1[k]=T }
       # Веб-сервер ответил нам, и тут же кончился один из запросов к приложению. Само соединение живет дольше: на дорогу до tim.
-      x=t-Snd[cur]/1000; if(on && x>hi+0.02 && x>tp-0.05){ m=0; for(k in Left1) if(Left1[k]>=T-1) m++; if(m){ end="ours"; for(k in C) if(Left1[k]>=T-1) delete Gone[k]; else if(k !~ /^p/) Gone[k] } }
-      alone=prog ~ /^(apache2|httpd)$/ && APPS=="-"; if(!alone && end=="") for(k in K) if(!(k in C) && ours(k)){ C[k]; on=1; if(k in Ks) Q[k]=t-Ks[k]/1000 }
-      if(on && prog ~ /^(apache2|httpd)$/){ n=0; for(k in C) n++; if(!n){ C["self"]; self=web } } }
-    if(self && cur){ K["self"]=web; Kk["self"]="work"; Kp["self"]=self; Kn["self"]=prog; Ka["self"]="" }
+      x=t-Snd[cur]/1000; if(on && x>hi+0.02) told=1; if(on && x>hi+0.02 && x>tp-0.05){ if(self) end="ours"; m=0; for(k in Left1) if(Left1[k]>=T-1) m++; if(m){ end="ours"; for(k in C) if(Left1[k]>=T-1) delete Gone[k]; else if(k !~ /^p/) Gone[k] } }
+      httpd=(prog ~ /^(apache2|httpd)$/); solo=(httpd && lone(web)); if(end=="") for(k in K) if(!(k in C) && ours(k)){ C[k]; on=1; if(k in Ks) Q[k]=t-Ks[k]/1000; if(self){ self=0; delete C["self"]; delete R["self"] } }
+      if(on && solo){ n=0; for(k in C) n++; if(!n){ C["self"]; self=web; itself() } } }
     n=0; for(k in C) if(!(k in Gone)) n++; if(n) had=1; if(n>12) flood=1
     if(end=="" && on && n<=12) for(k in C) if(!(k in Gone)){ row(k,t); a=Kk[k]=="queue" ? queued(k) : heard(Ka[k]); if(a!="") Pl[k]=Pl[k] "q|" T "|" a "|" Lq[a] "|" Lb[a] "|" Bz[a]+0 "|" Ln[a]+0 "|" Hd[a]+0 "\n"
       # Наш запрос стоит в очереди: смотрим, чем заняты те, кто его задерживает.
       if(Kk[k]=="queue" && a!="" && T%4==0){ m=0; for(j in K) if(Kk[j]=="work" && heard(Ka[j])==a) Left[Kp[j]]=a
         for(j in Left) if(Left[j]==a && m++<12){ s=slurp(PROC "/" j "/stat"); sub(/^.*\) /,"",s); s=holds(j,substr(s,1,1)); split(s,z,"|"); B[z[1] "|" z[3]]++ } } }
-    if(end=="" && (t-T0>WAIT || t<T0 || T>WAIT*12+50)) end=on ? "ours" : "unseen"
+    if(end=="" && (t-T0>WAIT || t<T0 || T>WAIT*12+50)) end=on ? "ours" : held ? "none" : "unseen"
     # На сервере с тысячами соединений снимок долгий: отдыхаем вдвое дольше, чем смотрели.
     if(end==""){ rest=on ? GAP : 0.1; x=2*(now()-t); if(x>rest) rest=x; system("sleep " sprintf("%.2f",rest)) } }
   t=now(); gauge(G1); n=0; for(k in C) if(!(k in Gone)){ n++; me=k }

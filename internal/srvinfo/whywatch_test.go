@@ -12,7 +12,7 @@ import (
 )
 
 // shots проигрывает съемку: каждый вызов ss - следующий снимок, между ними 0.2 с. calls - что делают процессы по снимкам,
-// после " -> " - куда ведет файл 7. apps - приложения сайта по настройке.
+// после " -> " - куда ведет файл 7, "solo " в начале - процесс в один поток. apps - приложения сайта по настройке.
 func shots(t *testing.T, least, apps string, ticks []string, calls func(tick int) map[int]string) WhyWatch {
 	t.Helper()
 	bin, dir := t.TempDir(), t.TempDir()
@@ -33,12 +33,14 @@ func shots(t *testing.T, least, apps string, ticks []string, calls func(tick int
 		for pid, call := range calls(i + 1) {
 			p := filepath.Join(at, fmt.Sprint(pid))
 			call, file, _ := strings.Cut(call, " -> ")
+			call, solo := strings.CutPrefix(call, "solo ")
+			threads := map[bool]int{true: 1}[solo]
 			put(filepath.Join(p, "syscall"), call+"\n", 0o644)
 			put(filepath.Join(p, "fd", "0"), "", 0o644)
 			if err := os.Symlink(file, filepath.Join(p, "fd", "7")); file != "" && err != nil {
 				t.Fatal(err)
 			}
-			put(filepath.Join(p, "stat"), fmt.Sprintf("%d (php-fpm8.2) S 7 %s0 0 0\n", pid, strings.Repeat("0 ", 14)), 0o644)
+			put(filepath.Join(p, "stat"), fmt.Sprintf("%d (php-fpm8.2) S 7 %s0 %d 0\n", pid, strings.Repeat("0 ", 14), threads), 0o644)
 			put(filepath.Join(p, "mem"), "\x05\x00\x00\x00\x19\x00\x00\x00", 0o644) // в poll ждут файл 5
 		}
 	}
@@ -77,6 +79,7 @@ func tcp(web, ago int, app, name string, pid int) string {
 
 // Свой запрос среди чужих: называем процесс, только если он один такой.
 func TestWhyWatch(t *testing.T) {
+	t.Parallel()
 	const (
 		base = "u_str LISTEN 1 128 /run/php.sock 5 * 0 users:((\"php-fpm8.2\",pid=71,fd=6),(\"php-fpm8.2\",pid=72,fd=6),(\"php-fpm8.2\",pid=7,fd=8))\ntcp LISTEN 0 511 *:443 *:* users:((\"nginx\",pid=31,fd=6),(\"nginx\",pid=32,fd=6))\n"
 		me   = "192.0.2.9:50001"
@@ -86,6 +89,7 @@ func TestWhyWatch(t *testing.T) {
 		idle = "0 0x4 0x0 0x0" // ждет следующего запроса на том же соединении с nginx
 	)
 	busy := func(int) map[int]string { return map[int]string{71: "35 0x0", 72: poll} }
+	unheld := "tcp ESTAB 517 0 [::ffff:198.51.100.1]:443 [::ffff:" + me + "]\n\t cubic lastsnd:150 lastrcv:150\n"
 	for name, c := range map[string]struct {
 		least string
 		ticks []string
@@ -122,6 +126,8 @@ func TestWhyWatch(t *testing.T) {
 			base + client(31, me, 350) + php(31, 200, 72) + php(31, 300, 71) + sql,
 			base + php(31, 300, 71),
 		}, busy, "ours 72 mysql mysql mysql"},
+		"веб-сервер нас еще не принял": {"0", []string{base, base + unheld + php(31, 200, 72) + sql, base + unheld + php(31, 200, 72) + sql, ""}, busy, "none"},
+		"нас на сервере не видно":      {"0", []string{base, base + php(31, 200, 72) + sql, base + php(31, 200, 72) + sql, ""}, busy, "unseen"},
 		"ответ ушел, а соединение еще открыто": {"0", []string{
 			base,
 			base + client(31, me, 50) + php(31, 200, 72) + sql,
@@ -203,8 +209,78 @@ func TestWhyWatch(t *testing.T) {
 	}
 }
 
+// Процесс Apache в один поток держит только наш запрос, а в процессе со многими потоками рядом идут и чужие.
+func TestWhyWatchApache(t *testing.T) {
+	t.Parallel()
+	const (
+		me     = "192.0.2.9:50001"
+		listen = "u_str LISTEN 1 128 /run/php.sock 5 * 0 users:((\"php-fpm8.2\",pid=71,fd=6),(\"php-fpm8.2\",pid=72,fd=6))\ntcp LISTEN 0 511 *:443 *:* users:((\"nginx\",pid=31,fd=6),(\"nginx\",pid=32,fd=6))\n"
+		sql    = "tcp ESTAB 0 0 127.0.0.1:50700 127.0.0.1:3306 users:((\"nginx\",pid=31,fd=5))\n\t cubic lastsnd:900 lastrcv:901\n"
+		shop   = "tcp ESTAB 0 0 198.51.100.1:50800 203.0.113.5:443 users:((\"nginx\",pid=31,fd=5))\n\t cubic lastsnd:900 lastrcv:901\n"
+		poll   = "7 0x0 0x1 0x0"
+	)
+	for name, c := range map[string]struct {
+		apps, web, others, want string // "+" в others: эти соединения появились вместе с нашим запросом
+	}{
+		"mod_php ждет базу":                             {"-", "solo " + poll, sql, "ours 31 mysql mysql mysql"},
+		"mod_php ждет базу, а рядом есть прокси":        {"127.0.0.1:3000", "solo " + poll, sql, "ours 31 mysql mysql mysql"},
+		"mod_php ждет чужой сайт":                       {"127.0.0.1:3000 /run/php.sock", "solo " + poll, shop, "ours 31 net net net"},
+		"mod_php ждет чужой сайт на порту приложения":   {"127.0.0.1:443", "solo " + poll, shop, "ours 31 net net net"},
+		"в очередь к своему PHP":                        {"/run/php.sock", "0 0x7 -> pipe:[1]", "+" + php(31, 200, 0), "ours 0 queue queue queue"},
+		"в очередь к чужому PHP":                        {"/run/own.sock", "0 0x7 -> pipe:[1]", "+" + php(31, 200, 0) + "u_str LISTEN 0 128 /run/own.sock 6 * 0 users:((\"php-fpm8.2\",pid=72,fd=6))\n", "none"},
+		"PHP на давно открытом соединении":              {"/run/php.sock", "solo " + poll, php(31, 200, 72), "ours 72 cpu cpu cpu"},
+		"много потоков, приложения нет":                 {"-", "0 0x7 -> pipe:[1]", "", "none"},
+		"много потоков, соединение с PHP не узнать":     {"/run/php.sock", "0 0x7 -> pipe:[1]", "", "none"},
+		"много потоков, а соединение - с чужой службой": {"/run/php.sock", "0 0x7 -> pipe:[1]", shop, "none"},
+	} {
+		with, late := strings.CutPrefix(c.others, "+")
+		web := func(s string) string {
+			if s != "" || !late {
+				s += with
+			}
+			return strings.ReplaceAll(listen+s, `"nginx"`, `"apache2"`)
+		}
+		ticks := []string{web(""), web(client(31, me, 150)), web(client(31, me, 350)), web(client(31, me, 550)), web("")}
+		w := shots(t, "0", c.apps, ticks, func(tick int) map[int]string {
+			return map[int]string{31: c.web, 71: poll, 72: map[bool]string{true: "running", false: "0 0x4 0x0"}[tick > 1 && tick < 5]}
+		})
+		got := w.End
+		for i, x := range w.Ticks {
+			if i == 0 {
+				got += fmt.Sprint(" ", x.PID)
+			}
+			got += " " + x.Doing
+		}
+		if got != c.want {
+			t.Errorf("%s: вышло %q, жду %q\n%+v", name, got, c.want, w)
+		}
+	}
+	// tim ушел, не дождавшись ответа: его соединения нет, а запрос к PHP остался. Рядом с постоянными соединениями это не улика.
+	for _, c := range [][4]string{
+		{"", "running", "35 0x0", "ours 72 cpu cpu cpu"},
+		{php(31, 90, 71), "running", "35 0x0", "lost"},
+		{php(31, 90, 71), "running", "0 0x4 0x0", "lost"},
+	} {
+		web := func(s string) string { return strings.ReplaceAll(listen+c[0]+s, `"nginx"`, `"apache2"`) }
+		own := php(31, 200, 72)
+		ticks := []string{web(""), web(own + client(31, me, 150)), web(own + client(31, me, 350)), web(own + client(31, me, 550)), web(own)}
+		w := shots(t, "0", "/run/php.sock", ticks, func(int) map[int]string { return map[int]string{31: "0 0x7 -> pipe:[1]", 71: c[2], 72: c[1]} })
+		got := w.End
+		for i, x := range w.Ticks {
+			if i == 0 {
+				got += fmt.Sprint(" ", x.PID)
+			}
+			got += " " + x.Doing
+		}
+		if got != c[3] {
+			t.Errorf("tim ушел, %q: вышло %q, жду %q", c[2], got, c[3])
+		}
+	}
+}
+
 // Очередь: процесс, чей запрос веб-сервер бросил, занят, а процесс на открытом соединении без запроса - нет.
 func TestWhyWatchQueue(t *testing.T) {
+	t.Parallel()
 	listen := "u_str LISTEN 1 128 /run/php.sock 5 * 0 users:((\"php-fpm8.2\",pid=71,fd=6),(\"php-fpm8.2\",pid=72,fd=6),(\"php-fpm8.2\",pid=7,fd=8))\ntcp LISTEN 0 511 *:443 *:* users:((\"nginx\",pid=31,fd=6))\n"
 	alone := func(pid int) string {
 		return fmt.Sprintf("u_str ESTAB 8 0 /run/php.sock 9%d * 0 users:((\"php-fpm8.2\",pid=%d,fd=4))\n", pid, pid)

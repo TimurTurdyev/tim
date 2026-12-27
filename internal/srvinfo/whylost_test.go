@@ -92,3 +92,15 @@ func TestWhyPlace(t *testing.T) {
 		}
 	}
 }
+
+// Имена не латиницей Apache пишет в журнал байтами, а обратная черта в них бывает и своя.
+func TestApacheBytes(t *testing.T) {
+	for in, want := range map[string]string{
+		`/srv/shop/\xd0\xbf\xD1\x80/a b.html`: "/srv/shop/пр/a b.html",
+		`/srv/a\\b\nc 100%`:                   `/srv/a\\b\nc 100%`,
+	} {
+		if got := strings.TrimSpace(strings.TrimPrefix(digest(t, "bytes '"+in+"'", ""), "@@nosudo\n")); got != want {
+			t.Errorf("%s: %q, жду %q", in, got, want)
+		}
+	}
+}

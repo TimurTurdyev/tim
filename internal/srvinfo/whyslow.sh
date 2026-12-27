@@ -13,7 +13,7 @@ BEGIN{ split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",a," "); for(i in 
 /^\[0x[0-9a-f]+\] /{ f=clean($2); w=clean($3); if(top==""){ top=f; any=w } if(app=="" && w !~ /\/vendor\// && w ~ /^\//) app=w }
 END{ put(); if(!n) exit; print "stuck|" n "|" first; if(mine!="") print "here|" mine; for(i=0;i<3;i++){ b=""; for(k in C) if(b=="" || C[k]>C[b] || C[k]==C[b] && k<b) b=k; if(b=="") break; print "at|" C[b] "|" L[b] "|" b; delete C[b] } }'; }
 # watched <секунд>: строка @@ready уходит сразу, по ней tim открывает страницу еще раз. APPS - куда веб-сервер передает запросы сайта.
-watched() { printf '%s\n' "$WATCH" | $S ${TO:+timeout $(($1 + 6))} $NICE sh -s "$ME" "$1" "${SLOW:-0}" /proc "$APPS" 2>/dev/null | while IFS= read -r l; do printf '%s\n' "$l"
+watched() { printf '%s\n' "$WATCH" | $S ${TO:+timeout $(($1 + 6))} $NICE sh -s "$ME" "$1" "${SLOW:-0}" /proc "$APPS" "$MPM" 2>/dev/null | while IFS= read -r l; do printf '%s\n' "$l"
   case $l in 'watch|'*) B=$(echo "$l" | awk -F'|' -v T="$(date +%s)" '{print T-int($4)}');;
   'fpm|'*) l=${l#fpm|}; pid=${l%%|*}; l=${l#*|}; PL=$(pool "${l%%|*}" "${l#*|}" </dev/null); printf '%s\n' "$PL"
     f=${PL##*|}; case $f in /*) rd "$f" 4194304 </dev/null | stuck "$pid" "$B";; esac;; esac; done; }

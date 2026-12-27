@@ -7,6 +7,7 @@ import (
 
 // Код один, а причины разные: правило под условием о файле, общий вход из try_files, замена кода, служба входа. $D - папка сайта.
 func TestCaddyCause(t *testing.T) {
+	t.Parallel()
 	dir := planted(t, "index.html", "docs/list.html", "news/one/index.html", "sale.flag", "shut/app.html", "own/dump.sql", "own/price.html")
 	const (
 		std  = "|$D||index.html index.txt|"
@@ -58,7 +59,7 @@ func TestCaddyCause(t *testing.T) {
 				code, blind, _ := strings.Cut(c.code, " ")
 				call := `EYES="sh -c 'case \$1 in */shut/*) echo p \${1%/*};; */own/*) echo s;; *) if test -d \"\$1\"; then echo d; elif test -f \"\$1\"; then echo f; else echo n; fi;; esac' sh" ROOTS="sh -c 'test -e \"\$1\" && echo y' sh"
 SITE=` + c.site + `.example.com; CODE=` + code + `; PAGE='` + c.page + `'; BLIND=` + blind + `
-PAGE="$PAGE" WHERE="$(unescape "$PAGE")" EYES="$EYES" ROOTS="$ROOTS" BLIND="$BLIND" CWD=/nowhere ERR=x OUT=x caddy_block | grep '^loc|\|^#lost'; :`
+PAGE="$PAGE" WHERE="$(decode "${PAGE%%\?*}")" EYES="$EYES" ROOTS="$ROOTS" BLIND="$BLIND" CWD=/nowhere ERR=x OUT=x caddy_block | grep '^loc|\|^#lost'; :`
 				got := strings.TrimSpace(strings.TrimPrefix(digest(t, call, conf), "@@nosudo\n"))
 				if want := strings.ReplaceAll(c.lines, "$D", dir); got != want {
 					t.Errorf("%q, жду\n%q", got, want)

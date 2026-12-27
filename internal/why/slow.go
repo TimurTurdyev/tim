@@ -202,7 +202,10 @@ func (j *judge) slowSince() {
 	}
 	if !l.Timed {
 		field := "$request_time"
-		if j.w.Web == srvinfo.Caddy {
+		switch j.w.Web {
+		case srvinfo.Apache:
+			field = "%D"
+		case srvinfo.Caddy:
 			field = "duration в секундах"
 		}
 		j.fact("С какого времени так, не знаю: в журнале запросов нет времени ответа (" + field + ")")

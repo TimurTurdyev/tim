@@ -161,7 +161,7 @@ func (j *judge) fits(key string, e srvinfo.WhyError) bool {
 	case "script":
 		return status == 403 || status == 404
 	case "nofile":
-		if p := j.w.Lost.NoPage; p != "" && strings.Contains(whole(e), `"`+p+`"`) {
+		if p := j.w.Lost.NoPage; p != "" && (strings.Contains(whole(e), `"`+p+`"`) || strings.HasSuffix(whole(e), " "+p)) {
 			return false
 		}
 		return j.missing() && (!slices.Contains([]string{srvinfo.ByPage, srvinfo.ByKept}, j.w.Lost.How) || !j.r.Refusal.Own())
@@ -187,6 +187,10 @@ func (j *judge) sign(s sign, e srvinfo.WhyError) bool {
 		j.again()
 	case "noindex":
 		return j.noIndex(s.text)
+	case "link":
+		if j.w.Lost.Root.State == srvinfo.PathLink && j.noRoot() {
+			return true
+		}
 	case "nofile":
 		return j.noFile()
 	case "script":

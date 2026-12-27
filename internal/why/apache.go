@@ -27,6 +27,7 @@ var apacheSigns = []sign{
 	{re: regexp.MustCompile(`\(13\)Permission denied: AH00(?:035|132|529)\b|^\[proxy_fcgi:error\] Unable to open primary script: .*\(Permission denied\)`), key: "perm", text: "{web} не может прочитать файлы сайта: нет прав"},
 	{re: regexp.MustCompile(`AH0003[27]\b`), key: "link", text: "В папке сайта ссылка, по которой {web} пройти не может"},
 	{re: regexp.MustCompile(`AH01(?:630|797)\b`), key: "rule", text: "Доступ закрыт правилом в настройках {web}"},
+	{re: regexp.MustCompile(`AH001(?:28|30): File does not exist|script (?:'[^']*' )?not found or unable to stat`), key: "nofile"},
 	{re: regexp.MustCompile(`AH01276\b`), key: "noindex", text: "В папке сайта нет главной страницы"},
 	{re: regexp.MustCompile(`AH00(?:161|288|484|485)\b|AH03490\b`), key: "limit", text: "{web} достиг предела соединений"},
 	{re: regexp.MustCompile(`AH00052\b`), key: "crash", text: "Процесс {web} падает, пока готовит страницу"},

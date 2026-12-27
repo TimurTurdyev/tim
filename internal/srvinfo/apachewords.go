@@ -56,8 +56,8 @@ var (
 	// entry: начало записи самого Apache - модуль, ошибка системы, номер.
 	entry = regexp.MustCompile(`^(?:\[[\w-]*:?\w+\] )?(?:\((?:EAI )?-?\d+\)[^:\[]*: )?(AH\d{5}: )?`)
 	// lucid: в этих записях только настройка сервера и наша же страница.
-	lucid = regexp.MustCompile(`^AH0(?:0052|0124|0161|0288|0484|0485|0898: DNS lookup|0940|0957|1067|1070|1075|1102|1110|1167|1170|1276|1620|1630|1797|2454|3490|003[257]|0132|0529)\b` +
-		`|^(?:End of script output before headers: [\w.-]+|Primary script unknown|Unable to open primary script: /.*\(Permission denied\)|ModSecurity: Access denied with (?:code \d+|connection close)(?: \(phase \d\))?(?: \[id "\d+"\])?)$`)
+	lucid = regexp.MustCompile(`^AH0(?:0052|0124|0128|0130|0161|0288|0484|0485|0898: DNS lookup|0940|0957|1067|1070|1075|1102|1110|1167|1170|1276|1264|1620|1630|1797|2454|2811|3490|003[257]|0132|0529)\b` +
+		`|^(?:End of script output before headers: [\w.-]+|script '/[^']*' not found or unable to stat|Primary script unknown|Unable to open primary script: /.*\(Permission denied\)|ModSecurity: Access denied with (?:code \d+|connection close)(?: \(phase \d\))?(?: \[id "\d+"\])?)$`)
 	badHeader = regexp.MustCompile(`^(AH0(?:2429|2430): Response header )'.*'( .*contains invalid characters, aborting request)$`)
 	accessOf  = regexp.MustCompile(`^/[^:]*: `)
 

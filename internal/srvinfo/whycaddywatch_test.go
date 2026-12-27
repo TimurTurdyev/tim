@@ -9,6 +9,7 @@ import (
 // Caddy держит соединения с приложением на сокете открытыми. Наш запрос мог уйти по любому, поэтому называем процесс, только
 // если все они ведут к одному.
 func TestWhyWatchCaddy(t *testing.T) {
+	t.Parallel()
 	const me = "192.0.2.9:50001"
 	base := "u_str LISTEN 0 128 /run/shop.sock 5 * 0 users:((\"python3\",pid=71,fd=3))\nu_str LISTEN 0 128 /run/blog.sock 6 * 0 users:((\"python3\",pid=81,fd=3))\ntcp LISTEN 0 511 *:443 *:* users:((\"caddy\",pid=31,fd=6))\n"
 	caddy := func(ago int) string { return strings.ReplaceAll(client(31, me, ago), "nginx", "caddy") }
@@ -61,6 +62,7 @@ func TestWhyWatchCaddy(t *testing.T) {
 // Наш запрос бывает там, где его не видно: внутри TLS или у процесса, который отвечает сразу многим. Единственный видимый тогда
 // еще не наш, а чем занят такой процесс, о нашей странице не говорит.
 func TestWhyWatchCaddyBlind(t *testing.T) {
+	t.Parallel()
 	const (
 		listen = "u_str LISTEN 0 128 /run/shop.sock 5 * 0 users:((\"python3\",pid=71,fd=3))\nu_str LISTEN 0 128 /run/php.sock 6 * 0 users:((\"php-fpm8.2\",pid=72,fd=6))\n" +
 			"tcp LISTEN 0 128 127.0.0.1:3000 *:* users:((\"python3\",pid=91,fd=3))\ntcp LISTEN 0 511 *:443 *:* users:((\"caddy\",pid=31,fd=6))\n"

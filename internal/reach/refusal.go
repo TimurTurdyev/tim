@@ -27,6 +27,8 @@ var (
 	}{
 		{regexp.MustCompile(`(?i)<center><h1>\d{3} [^<]*</h1></center>\s*(?:<center>[^<]*</center>\s*)?<hr><center>(?:nginx|openresty|angie|tengine)[^<]*</center>`), "nginx"},
 		{regexp.MustCompile(`(?is)<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2\.0//EN">.*<title>\d{3} [^<]*</title>.*<h1>[^<]*</h1>`), "apache"},
+		// Так начинаются и чужие страницы, поэтому новая страница Apache сверяется до первого абзаца.
+		{regexp.MustCompile(`^<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4\.01//EN" "http://www\.w3\.org/TR/html4/strict\.dtd">\s*<html><head>\s*<title>\d{3} [^<]*</title>\s*</head><body>\s*<h1>[^<]*</h1>\s*<p>`), "apache"},
 	}
 )
 
