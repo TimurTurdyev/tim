@@ -1,5 +1,7 @@
 /tim
 /dist/
 /man/
+/THIRD-PARTY.txt
+/THIRD-PARTY.txt.new
 /desktop/build/
 __pycache__/

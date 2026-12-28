@@ -1,8 +1,7 @@
 name: release
 
-on:
-  push:
-    tags: ["v*"]
+# Запасной путь: обычно выпускает tools/release.sh. Запуск руками: gh workflow run release.yml --ref v1.2.3
+on: workflow_dispatch
 
 permissions:
   contents: write

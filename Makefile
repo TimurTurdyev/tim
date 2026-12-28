@@ -4,7 +4,7 @@ VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev
 LDFLAGS  := -s -w -X $(PKG)/cmd.version=$(VERSION)
 BENCHCFG := $(shell mktemp -t tim-bench)
 
-.PHONY: build install app app-check man test vet lint clean bench inittrace benchinit snapshot release-check
+.PHONY: build install app app-check man test vet lint clean bench inittrace benchinit snapshot release release-check
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o $(BIN) .
@@ -70,6 +70,10 @@ benchinit:
 # Локальная сборка релиза без публикации: dist/ с universal-бинарником и checksums.txt.
 snapshot:
 	goreleaser release --snapshot --clean --skip=publish
+
+# Выпуск с этого Mac: make release VERSION=v1.2.3
+release:
+	tools/release.sh $(VERSION)
 
 release-check:
 	goreleaser check

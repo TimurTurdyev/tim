@@ -34,6 +34,8 @@ ifeq ($(SYSTEM),Darwin)
 		sips -z $$((s*2)) $$((s*2)) icon/app.png --out build/app.iconset/icon_$${s}x$$s@2x.png >/dev/null; \
 	done
 	iconutil -c icns build/app.iconset -o $(APP)/Contents/Resources/app.icns
+	../tools/licenses.sh
+	cp ../LICENSE ../THIRD-PARTY.txt $(APP)/Contents/Resources/
 	codesign --force --sign - $(APP)
 endif
 

@@ -7,6 +7,7 @@ before:
     - go mod tidy
     - go test ./...
     - go run -ldflags "-X github.com/TimurTurdyev/tim/cmd.version={{ .Tag }}" ./tools/genman man
+    - tools/licenses.sh
     # Окно собирается только на Mac: ему нужны cgo и WebKit.
     - make -C desktop release VERSION={{ .Tag }}
 
@@ -42,16 +43,21 @@ archives:
     ids: [darwin]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_darwin_all"
-    files:
+    files: &cli_files
       - README.md
+      - desktop/icon/app.png
+      - docs/*.md
+      - docs/guides/*.md
+      - docs/config.example.toml
+      - docs/terminal.png
+      - LICENSE
+      - THIRD-PARTY.txt
       - man/*.1
   - id: linux
     ids: [linux]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_linux_{{ .Arch }}"
-    files:
-      - README.md
-      - man/*.1
+    files: *cli_files
 
 checksum:
   name_template: checksums.txt

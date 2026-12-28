@@ -118,7 +118,7 @@ main() {
   # Лишние окна от прежних установок и открытое старое. Отказ или ошибка здесь установку неудачной не делают.
   if [ "$system" = darwin_all ] && { : </dev/tty; } 2>/dev/null && "$bin/tim" self-update --help | grep -q -- --copies; then
     "$bin/tim" self-update --copies </dev/tty || true
-  elif pgrep -f "/tim-desktop$" >/dev/null; then
+  elif [ "$system" = darwin_all ] && pgrep -f "/tim-desktop$" >/dev/null; then
     echo "Окно открыто: новая версия будет после перезапуска. Значок tim в строке меню, \"Выйти\", и открыть снова"
   fi
   echo "Дальше: tim init - дополнение по Tab, tim - главный экран, обновить - tim self-update"
