@@ -275,8 +275,8 @@ func answer(w http.ResponseWriter, v any) {
 	_, _ = w.Write(b)
 }
 
-// guard ставит политику страницы на каждый ответ.
-func guard(h http.Handler) http.Handler {
+// withPolicy ставит политику страницы на каждый ответ.
+func withPolicy(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", strings.Replace(policy, "%s", policyExtra, 1))
 		h.ServeHTTP(w, r)

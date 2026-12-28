@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -92,27 +91,6 @@ func measure(out io.Writer) {
 	})
 }
 
-// steps разбирает ход замера из вывода процесса.
-type steps struct {
-	rest []byte
-	each func(measureStep)
-}
-
-func (s *steps) Write(b []byte) (int, error) {
-	s.rest = append(s.rest, b...)
-	for {
-		i := bytes.IndexByte(s.rest, '\n')
-		if i < 0 {
-			return len(b), nil
-		}
-		var m measureStep
-		if json.Unmarshal(s.rest[:i], &m) == nil {
-			s.each(m)
-		}
-		s.rest = s.rest[i+1:]
-	}
-}
-
 func (a *desk) measureDisk() {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
@@ -128,7 +106,7 @@ func (a *desk) measureDisk() {
 	}
 	self, err := os.Executable()
 	if err == nil {
-		err = runner.StreamUntil(ctx, measureLimit, paths.Home(), nil, &steps{each: func(m measureStep) {
+		err = runner.StreamUntil(ctx, measureLimit, paths.Home(), nil, &jsonLines[measureStep]{each: func(m measureStep) {
 			a.change(func(v *view) { v.Disk.Step = m })
 		}}, self, measureWord)
 	}

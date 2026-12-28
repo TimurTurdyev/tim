@@ -94,8 +94,9 @@ type desk struct {
 	loginsMu    sync.Mutex
 	loginsStamp string // с какими файлами прочитаны входы
 
-	pulse *livePulse // наблюдение за сервером
-	once  *liveOnce  // разовая проверка сайта
+	pulse  *livePulse  // наблюдение за сервером
+	once   *liveOnce   // разовая проверка сайта
+	visits *liveVisits // сайт глазами посетителя
 
 	dailyMu sync.Mutex // расписание сайтов меняется и читается по очереди
 
@@ -198,6 +199,7 @@ func (a *desk) albumEnded(text string) { a.call("pictures", text) }
 func (a *desk) closeMain() {
 	a.pulse.cut(pulseClosed)
 	a.once.clear()
+	a.visits.drop("")
 	a.album.clear()
 	a.requests.clear()
 	a.win.ExecJS("window.tim?.wipe()")

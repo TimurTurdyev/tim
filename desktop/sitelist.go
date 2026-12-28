@@ -52,8 +52,10 @@ func (a *desk) siteEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 // form: поля из тела. В строку адреса введенное не попадает: вместо имени могли вставить ссылку с ключом.
-func form(w http.ResponseWriter, r *http.Request) url.Values {
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+func form(w http.ResponseWriter, r *http.Request) url.Values { return formUpTo(w, r, 16<<10) }
+
+func formUpTo(w http.ResponseWriter, r *http.Request, limit int64) url.Values {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	_ = r.ParseForm()
 	return r.PostForm
 }

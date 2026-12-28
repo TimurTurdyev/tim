@@ -88,10 +88,14 @@ export interface LookPart { id: "site" | "mail" | "dns"; level: Level; title: st
 export interface SiteLook {
   host: string; show: string; started: string; ended?: string; records: LookRecord[]; zone?: string; steps: SiteStep[]; tunnel?: boolean;
   cert?: { till: string; from: string; issuer?: string; names?: string[]; good: boolean };
-  verdict: { level: Level; text: string; why?: string; fix?: string; go?: string; sure: boolean }; notes?: Finding[]; parts: LookPart[]; tabs: LookTab[];
+  ask?: { as?: string; own?: string[] };
+  verdict: { key: string; level: Level; text: string; why?: string; fix?: string; go?: string; sure: boolean }; notes?: Finding[]; parts: LookPart[]; tabs: LookTab[];
 }
-export interface LookDiff { since: string; changes?: { name: string; was?: string[]; now?: string[]; tone: Level; note?: string }[]; unsure?: string[] }
-export interface Once { host: string; show: string; busy: boolean; halted?: boolean; live?: SiteLook; done?: SiteLook; diff?: LookDiff; letter?: string; page?: string; known?: LookTab[]; differs?: string; file?: string; domain: string; scans?: boolean; audit: string; tiles?: Tile[] }
+export interface LookDiff { since: string; changes?: { name: string; was?: string[]; now?: string[]; tone: Level; note?: string }[]; unsure?: string[]; ways?: string }
+/** Сайт глазами посетителя, с двух экранов. */
+export interface VisitSide { side: "desk" | "phone"; busy: boolean; codes?: number[]; level: Level; text: string; rows?: LookRow[]; shot?: string }
+export interface Visit { host: string; busy: boolean; ended?: number; error?: string; sides?: VisitSide[] }
+export interface Once { visit?: Visit; host: string; show: string; busy: boolean; halted?: boolean; live?: SiteLook; done?: SiteLook; diff?: LookDiff; letter?: string; page?: string; known?: LookTab[]; differs?: string; file?: string; domain: string; scans?: boolean; audit: string; tiles?: Tile[] }
 export interface View {
   mac: boolean; ports: Port[] | null; portsAt: number; portsError: string;
   servers: Server[] | null; serversKnown: boolean; pulse?: Pulse; pulseGate: { era: number; turn: number }; once?: Once; onceGate: { era: number; turn: number }; recent?: Brief[] | null; stars?: string[] | null; logins: Login[] | null; loginsKnown: boolean; loginsError: string; mods: Mod[] | null;

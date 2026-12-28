@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/guard"
 	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/oneoff"
@@ -24,6 +25,7 @@ type onceView struct {
 	Scans   bool         `json:"scans,omitempty"`
 	Audit   string       `json:"audit"`
 	Tiles   []sites.Tile `json:"tiles,omitempty"`
+	Visit   *visit       `json:"visit,omitempty"`
 }
 
 // liveOnce: разовые проверки живут только в памяти окна. Команды страницы упорядочены так же, как у наблюдения.
@@ -35,6 +37,9 @@ type liveOnce struct {
 	gate pulseGate
 	open string // чья карточка на экране
 }
+
+// onceForm: в запрос проверки помещается скопированная из браузера команда со всеми cookie.
+const onceForm = 128 << 10
 
 type onceName struct {
 	Host    string `json:"host,omitempty"`
@@ -92,10 +97,10 @@ func (o *liveOnce) show(at pulseGate, host string) bool {
 	})
 }
 
-func (o *liveOnce) start(at pulseGate, host string) bool {
+func (o *liveOnce) start(at pulseGate, host string, how oneoff.Ask) bool {
 	return o.obey(at, func() {
 		o.open = host
-		o.shelf.Start(host)
+		o.shelf.Start(host, how)
 	})
 }
 
@@ -123,7 +128,7 @@ func (o *liveOnce) clear() {
 // onceAPI: имя идет в теле запроса, как и остальное вписанное руками. Само по себе оно в сеть не выходит.
 func (a *desk) onceAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/once", func(w http.ResponseWriter, r *http.Request) {
-		q := form(w, r)
+		q := formUpTo(w, r, onceForm)
 		at := gateOf(q.Get("era"), q.Get("turn"))
 		var out onceName
 		done := true
@@ -131,23 +136,42 @@ func (a *desk) onceAPI(mux *http.ServeMux) {
 		case "stop":
 			done = a.once.end(at)
 		case "leave":
-			done = a.once.leave(at)
+			if done = a.once.leave(at); done {
+				a.visits.end()
+			}
 		case "clear":
-			done = a.once.obey(at, a.once.shelf.Clear)
-		case "name", "open", "start", "all", "base", "forget", "star":
+			if done = a.once.obey(at, a.once.shelf.Clear); done {
+				a.visits.drop("")
+			}
+		case "unvisit":
+			if done = a.once.obey(at, func() {}); done {
+				a.visits.end()
+			}
+		case "name", "open", "start", "all", "base", "forget", "star", "visit":
 			host, trimmed, err := sites.OneName(q.Get("name"))
 			if err != nil {
 				out.Error = err.Error()
 				break
 			}
 			out = onceName{Host: host, Show: oneoff.Show(host), Trimmed: trimmed}
+			how, err := oneoff.NewAsk(host, q.Get("as"), q.Get("own"))
+			if err != nil {
+				out.Error = err.Error()
+				break
+			}
 			switch q.Get("do") {
 			case "open":
-				done = a.once.show(at, host)
+				if done = a.once.show(at, host); done {
+					a.visits.others(host)
+				}
 			case "start":
-				done = a.once.start(at, host)
+				done = a.once.start(at, host, how)
+			case "visit":
+				if done = canVisit && a.once.obey(at, func() { a.once.open = host }); done {
+					a.visits.start(host)
+				}
 			case "all":
-				if done = a.once.start(at, host); done {
+				if done = a.once.start(at, host, how); done {
 					a.gather(host, q.Get("mode"))
 				}
 			case "base":
@@ -156,7 +180,9 @@ func (a *desk) onceAPI(mux *http.ServeMux) {
 					done = a.once.obey(at, func() { a.once.shelf.Rebase(host, seen) })
 				}
 			case "forget":
-				done = a.once.obey(at, func() { a.once.shelf.Forget(host) })
+				if done = a.once.obey(at, func() { a.once.shelf.Forget(host) }); done {
+					a.visits.drop(host)
+				}
 			case "star":
 				if a.isSite(host) {
 					done = a.once.obey(at, func() { a.once.shelf.Star(host) })
@@ -238,6 +264,11 @@ func (a *desk) showOnce() {
 			if last, own := a.seenBy(saved.Host); own {
 				card.Known, card.Differs = sites.KnownTabs(saved.Host, last), sites.Differs(saved.Host, last, saved.Done)
 			}
+			var g *guard.Seen
+			if saved.Done != nil {
+				g = saved.Done.Guard()
+			}
+			card.Visit = a.visits.see(saved.Host, g)
 			if saved.Done != nil {
 				card.File = oneoff.FileName(saved.Host, saved.Done.Ended)
 			}

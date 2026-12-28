@@ -7,6 +7,9 @@ import { icon } from "./html.js";
 
 /** Набранное и что о нем сказал Go. */
 let name = "", known = "", label = "", trimmed = false, error = "", asked = 0;
+/** Настройки запроса: кем представиться и свои заголовки. Заголовки - только для сайта, к которому их вписали. */
+let as = "", own = "", ownFor = "", tuning = false, wrong = "";
+const guises = [["", "tim, как обычно"], ["safari", "Safari"], ["chrome", "Chrome"], ["iphone", "iPhone"]];
 /** Номер последней команды и чья карточка открыта у Go. */
 let turn = 0, opened = "";
 /** @type {Host} */
@@ -88,10 +91,20 @@ async function type(text, open = false) {
   host.redraw();
 }
 
+/** Чужому сайту вписанное не уходит. */
+function part() {
+  if (own && ownFor && ownFor !== known) {
+    host.toast(`Заголовки были для ${ownFor}, сюда не отправлены`);
+    own = wrong = "";
+  }
+  ownFor = own ? known : "";
+}
+
 /** Карточка без проверки: сеть за этим не стоит. */
 function enter() {
   if (!known || opened === known) return;
   opened = known;
+  part();
   order("open", { name: known });
 }
 
@@ -112,11 +125,24 @@ export const depth = {};
 export async function start(all = false) {
   if (!known) return;
   const now = ++asked, sent = known;
+  part();
+  if (own) {
+    const checked = await call({ do: "name", name: sent, as, own });
+    if (now !== asked) return;
+    wrong = checked.error ?? "";
+    if (wrong) {
+      tuning = true;
+      host.redraw();
+      return;
+    }
+  }
+  tuning = false;
+  const how = { as, own };
   // От ссылки остается только имя: в пути и параметрах мог быть ключ.
   name = opened = sent;
   trimmed = false;
   const picked = Object.entries(depth).find(([domain]) => sent === domain || sent.endsWith(`.${domain}`))?.[1] ?? "full";
-  const going = all ? order("all", { name: sent, mode: picked === "full" ? "" : `--${picked}` }) : order("start", { name: sent });
+  const going = all ? order("all", { name: sent, ...how, mode: picked === "full" ? "" : `--${picked}` }) : order("start", { name: sent, ...how });
   host.card();
   const got = await going;
   if (now !== asked) return;
@@ -146,8 +172,20 @@ export function wipe() {
   life++;
   queue = Promise.resolve();
   opened = "";
+  as = own = ownFor = wrong = "";
+  tuning = false;
   clear();
 }
+
+/** @param {boolean} busy */
+const tune = (busy) => h("div", { id: "once-tune", class: "o-tune" },
+  h("label", { for: "once-as" }, "Представиться"),
+  h("div", null, h("select", { id: "once-as", value: as, disabled: busy, onChange: (/** @type {Event} */ e) => { if (e.currentTarget instanceof HTMLSelectElement) { as = e.currentTarget.value; host.redraw(); } } },
+    guises.map(([id, name]) => h("option", { key: id, value: id }, name))), h("span", { class: "small dim" }, "Меняются только заголовки. Защиту, которая проверяет браузер скриптом, так не пройти")),
+  h("label", { for: "once-own" }, "Свои заголовки"),
+  h("div", null, h("textarea", { id: "once-own", value: own, rows: 3, readOnly: busy, spellcheck: false, autocomplete: "off", autocapitalize: "off", "aria-describedby": "once-own-about", placeholder: "Cookie: session=...\nили целиком команда из браузера: Скопировать как cURL",
+    onInput: (/** @type {Event} */ e) => { if (e.currentTarget instanceof HTMLTextAreaElement) { own = e.currentTarget.value; ownFor = own ? known : ""; wrong = ""; host.redraw(); } } }),
+    h("span", { id: "once-own-about", class: `small ${wrong ? "bad" : "dim"}`, role: "status" }, wrong ? wrong.charAt(0).toUpperCase() + wrong.slice(1) : "Уходят только в запрос к главной этого сайта и забываются вместе с окном. В отчет значения не попадают")));
 
 /** @param {boolean} home строка раздела: проверка откроет карточку */
 export function form(home) {
@@ -157,9 +195,11 @@ export function form(home) {
       h("input", { id: "once-name", value: name, readOnly: busy, placeholder: "Домен или URL: example.com", "aria-label": "Домен или URL", spellcheck: false, autocomplete: "off", autocapitalize: "off", "aria-describedby": "once-about",
         onInput: (/** @type {Event} */ e) => { if (e.currentTarget instanceof HTMLInputElement) type(e.currentTarget.value); },
         onKeyDown: (/** @type {KeyboardEvent} */ e) => { if (e.key === "Enter") { e.preventDefault(); if (!e.repeat && !busy) start(); } } }),
+      h("button", { id: "once-tuning", class: as || own ? "on" : "", "aria-expanded": tuning, "aria-controls": "once-tune", "aria-label": "Настройки запроса", title: "Настройки запроса: кем представиться и свои заголовки", onClick: () => { tuning = !tuning; host.redraw(); } }, glyph("tune"), as || own ? h("span", null, [guises.find(([id]) => id === as && id)?.[1], own.trim() && "свои заголовки"].filter(Boolean).join(", ")) : null),
       h("button", { id: "once-go", class: busy ? "" : "main", disabled: !busy && !known, onKeyDown: (/** @type {KeyboardEvent} */ e) => { if (e.repeat) e.preventDefault(); }, onClick: () => busy ? stop() : start() },
         glyph(busy ? "stop" : again ? "refresh" : "search"), busy ? "Остановить" : again ? "Проверить еще раз" : "Проверить"),
       h("button", { id: "once-all", disabled: busy || !known, title: "Разовая проверка, домен целиком и безопасность", onClick: () => start(true) }, glyph("steps"), "Все о сайте")),
+    tuning && tune(busy),
     h("div", { id: "once-about", class: `small ${error ? "bad" : "dim"}`, role: "status" }, error ? error.charAt(0).toUpperCase() + error.slice(1)
       : `${trimmed ? `Из ссылки взято имя ${label}. ` : ""}${known ? `Проверю https://${label}/` : "Свой сайт или сайт клиента"}: публичный DNS (Cloudflare или Google) и HTTPS к корню, без записи в историю мониторинга${known ? ". \"Все о сайте\" разберет и домен целиком, его имя узнают crt.sh, Shodan и другие сервисы" : ""}`));
 }

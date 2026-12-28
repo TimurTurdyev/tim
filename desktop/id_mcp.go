@@ -147,6 +147,10 @@ func (a *desk) newUpdates() *updates {
 // .hold, команда идет.
 func init() {
 	fake()
+	visitAddress = func(string) string { // настоящей сети нет: сайт отвечает с этого же компьютера
+		b, _ := os.ReadFile(paths.Home() + "/visit-url")
+		return strings.TrimSpace(string(b))
+	}
 	servers.PulsePace = func(every time.Duration) time.Duration { // проверка не ждет настоящих 30 секунд
 		b, _ := os.ReadFile(paths.Home() + "/every-ms")
 		if ms, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {

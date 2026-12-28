@@ -42,8 +42,8 @@ func TestLateOnce(t *testing.T) {
 		t.Fatal("не дождались")
 		return nil
 	}
-	o.start(pulseGate{0, 1}, "slow.invalid")
-	o.start(pulseGate{0, 2}, "fast.invalid")
+	o.start(pulseGate{0, 1}, "slow.invalid", oneoff.Ask{})
+	o.start(pulseGate{0, 2}, "fast.invalid", oneoff.Ask{})
 	until(func(v *oneoff.Saved) bool { return !v.Busy })
 	close(free)
 	time.Sleep(100 * time.Millisecond)
@@ -52,20 +52,20 @@ func TestLateOnce(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	o.end(pulseGate{0, 5})
-	o.start(pulseGate{0, 4}, "fast.invalid")
+	o.start(pulseGate{0, 4}, "fast.invalid", oneoff.Ask{})
 	if _, v = o.see(); v.Busy {
 		t.Fatal("опоздавший запуск выполнен")
 	}
-	o.start(pulseGate{0, 6}, "fast.invalid")
+	o.start(pulseGate{0, 6}, "fast.invalid", oneoff.Ask{})
 	if v = until(func(v *oneoff.Saved) bool { return !v.Busy }); v.Diff == nil || !strings.Contains(v.Letter, "По сравнению") {
 		t.Fatalf("%+v", v)
 	}
-	o.start(pulseGate{0, 7}, "slow.invalid")
+	o.start(pulseGate{0, 7}, "slow.invalid", oneoff.Ask{})
 	if _, v = o.see(); v.Done != nil || v.Letter != "" {
 		t.Fatal("у нового имени прежний итог")
 	}
 	o.clear()
-	o.start(pulseGate{0, 8}, "fast.invalid")
+	o.start(pulseGate{0, 8}, "fast.invalid", oneoff.Ask{})
 	if _, v = o.see(); v != nil {
 		t.Fatalf("после закрытия окна: %+v", v)
 	}

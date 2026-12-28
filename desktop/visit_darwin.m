@@ -1,0 +1,131 @@
+#import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
+
+// Сколько страница должна простоять без новых переходов, чтобы считать ее открытой, и сколько ждать, если она пустая или с
+// кодом ошибки: за это время защита от роботов проверяет браузер и пускает дальше.
+static const double calm = 1.5, patience = 9;
+
+static NSString *const facts =
+	@"(() => { const n = performance.getEntriesByType('navigation')[0], imgs = [...document.images], root = document.documentElement, text = (document.body?.innerText ?? '').trim();"
+	 "return { title: document.title, host: location.host, text: text.length, images: imgs.length, broken: imgs.filter(i => i.complete && !i.naturalWidth && i.currentSrc).length,"
+	 "wide: Math.max(0, root.scrollWidth - innerWidth), viewport: !!document.querySelector('meta[name=viewport]'), files: performance.getEntriesByType('resource').length,"
+	 "first: Math.round(n?.responseStart ?? 0), ready: Math.round(n?.domContentLoadedEventEnd ?? 0), full: Math.round(n?.loadEventEnd ?? 0),"
+	 "captcha: text.length < 2000 && !!document.querySelector('iframe[src*=captcha i], iframe[src*=\"challenges.cloudflare.com\"], [id*=captcha i], [class*=captcha i]') && [...document.querySelectorAll('iframe[src*=captcha i], iframe[src*=\"challenges.cloudflare.com\"], [id*=captcha i], [class*=captcha i]')].some(e => e.getBoundingClientRect().height > 20),"
+	 "errors: (window.timSeen?.errors ?? []).slice(0, 5), failed: window.timSeen?.errors.length ?? 0, lost: window.timSeen?.lost ?? 0 } })()";
+
+// Живет в отдельном мире: страница его не видит и ничего в нем не поменяет.
+static NSString *const watcher =
+	@"window.timSeen = { errors: [], lost: 0 }; addEventListener('error', (e) => { if (e.target instanceof Element) timSeen.lost++;"
+	 "else timSeen.errors.push(String(e.message).slice(0, 200)); }, true);";
+
+@interface Visit : NSObject <WKNavigationDelegate, WKUIDelegate>
+@property (nonatomic) WKWebView *web;
+@property (nonatomic) NSString *side;
+@property (nonatomic) NSMutableArray *codes;
+@property (nonatomic) NSDate *start, *opened;
+@property (nonatomic) double limit;
+@property (nonatomic) int wave;
+@property (nonatomic) BOOL over;
+@end
+
+static int left = 0;
+
+static void tell(NSDictionary *what) {
+	NSData *line = [NSJSONSerialization dataWithJSONObject:what options:0 error:nil];
+	if (!line) return;
+	NSMutableData *out = [line mutableCopy];
+	[out appendBytes:"\n" length:1];
+	[NSFileHandle.fileHandleWithStandardOutput writeData:out];
+}
+
+@implementation Visit
+- (NSNumber *)ms { return @((long)(-self.start.timeIntervalSinceNow * 1000)); }
+
+- (void)open:(NSString *)address side:(NSString *)side size:(NSSize)size agent:(NSString *)agent limit:(double)limit {
+	self.side = side; self.codes = [NSMutableArray new]; self.start = [NSDate date]; self.limit = limit;
+	WKWebViewConfiguration *c = [WKWebViewConfiguration new];
+	c.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
+	c.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
+	c.preferences.javaScriptCanOpenWindowsAutomatically = NO;
+	[c.userContentController addUserScript:[[WKUserScript alloc] initWithSource:watcher injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:WKContentWorld.defaultClientWorld]];
+	self.web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, size.width, size.height) configuration:c];
+	self.web.customUserAgent = agent;
+	self.web.navigationDelegate = self; self.web.UIDelegate = self;
+	[self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:address] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:limit]];
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, limit * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self look:YES]; });
+}
+
+- (void)fail:(NSInteger)code {
+	if (self.over) return;
+	self.over = YES;
+	tell(@{@"side": self.side, @"over": @YES, @"ms": self.ms, @"fail": @(code)});
+	if (--left == 0) exit(0);
+}
+
+// look: страница постояла без переходов. Пустой и отказавшей дается время: ее может сменить настоящая.
+- (void)look:(BOOL)late {
+	if (self.over) return;
+	[self.web evaluateJavaScript:facts inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id got, NSError *err) {
+		if (self.over) return;
+		NSDictionary *f = [got isKindOfClass:NSDictionary.class] ? got : @{};
+		BOOL thin = [self.codes.lastObject[@"code"] integerValue] >= 400 || [f[@"text"] integerValue] < 40;
+		if (!late && thin && -self.opened.timeIntervalSinceNow < patience) { [self wait:1]; return; }
+		self.over = YES;
+		NSMutableDictionary *out = [f mutableCopy];
+		out[@"side"] = self.side; out[@"over"] = @YES; out[@"late"] = late && !self.opened ? @YES : @NO; out[@"ms"] = self.opened ? @((long)([self.opened timeIntervalSinceDate:self.start] * 1000)) : self.ms;
+		WKSnapshotConfiguration *c = [WKSnapshotConfiguration new];
+		c.snapshotWidth = @(MIN(self.web.frame.size.width, 720));
+		[self.web takeSnapshotWithConfiguration:c completionHandler:^(NSImage *img, NSError *bad) {
+			NSData *raw = img.TIFFRepresentation;
+			NSBitmapImageRep *r = raw ? [NSBitmapImageRep imageRepWithData:raw] : nil;
+			NSData *jpg = [r representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor: @0.72}];
+			if (jpg) out[@"shot"] = [jpg base64EncodedStringWithOptions:0];
+			tell(out);
+			if (--left == 0) exit(0);
+		}];
+	}];
+}
+
+- (void)wait:(double)seconds {
+	int mine = ++self.wave;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (self.wave == mine) [self look:NO]; });
+}
+
+- (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)a decisionHandler:(void (^)(WKNavigationActionPolicy))ok {
+	NSString *s = a.request.URL.scheme.lowercaseString;
+	BOOL web = [s isEqual:@"https"] || [s isEqual:@"http"] || [s isEqual:@"about"] || [s isEqual:@"blob"] || [s isEqual:@"data"];
+	ok(web && !a.shouldPerformDownload ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (void)webView:(WKWebView *)w decidePolicyForNavigationResponse:(WKNavigationResponse *)r decisionHandler:(void (^)(WKNavigationResponsePolicy))ok {
+	if (r.forMainFrame && [r.response isKindOfClass:NSHTTPURLResponse.class]) {
+		[self.codes addObject:@{@"code": @(((NSHTTPURLResponse *)r.response).statusCode)}];
+		tell(@{@"side": self.side, @"code": @(((NSHTTPURLResponse *)r.response).statusCode), @"ms": self.ms});
+	}
+	if (r.forMainFrame && !r.canShowMIMEType) { ok(WKNavigationResponsePolicyCancel); [self fail:-1]; return; }
+	ok(r.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+}
+
+- (void)webView:(WKWebView *)w didStartProvisionalNavigation:(WKNavigation *)n { self.wave++; }
+- (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n { self.opened = [NSDate date]; [self wait:calm]; }
+- (void)webView:(WKWebView *)w didFailNavigation:(WKNavigation *)n withError:(NSError *)e { if (e.code != NSURLErrorCancelled) { self.opened = [NSDate date]; [self wait:calm]; } }
+- (void)webView:(WKWebView *)w didFailProvisionalNavigation:(WKNavigation *)n withError:(NSError *)e { if (e.code != NSURLErrorCancelled && ![e.domain isEqual:@"WebKitErrorDomain"]) [self fail:e.code]; else if (self.opened) [self wait:calm]; }
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)w { [self fail:-2]; }
+- (void)webView:(WKWebView *)w requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)o initiatedByFrame:(WKFrameInfo *)f type:(WKMediaCaptureType)t decisionHandler:(void (^)(WKPermissionDecision))ok { ok(WKPermissionDecisionDeny); }
+@end
+
+void visit(const char *address, double limit) {
+	@autoreleasepool {
+		[NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
+		NSString *to = [NSString stringWithUTF8String:address];
+		// Движок тот же, что у Safari на этом Mac, и версия называется его же.
+		NSString *v = [NSBundle bundleWithPath:@"/Applications/Safari.app"].infoDictionary[@"CFBundleShortVersionString"] ?: @"26.0";
+		v = [[[v componentsSeparatedByString:@"."] subarrayWithRange:NSMakeRange(0, MIN(2, [v componentsSeparatedByString:@"."].count))] componentsJoinedByString:@"."];
+		static NSMutableArray *all;
+		all = [NSMutableArray arrayWithObjects:[Visit new], [Visit new], nil];
+		left = 2;
+		[all[0] open:to side:@"desk" size:NSMakeSize(1280, 800) agent:[NSString stringWithFormat:@"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/%@ Safari/605.1.15", v] limit:limit];
+		[all[1] open:to side:@"phone" size:NSMakeSize(393, 852) agent:[NSString stringWithFormat:@"Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/%@ Mobile/15E148 Safari/604.1", v] limit:limit];
+		[NSApp run];
+	}
+}

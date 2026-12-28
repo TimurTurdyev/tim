@@ -44,6 +44,10 @@ func main() {
 		measure(os.Stdout)
 		return
 	}
+	if len(os.Args) > 2 && os.Args[1] == visitWord {
+		openAsVisitor(os.Args[2])
+		return
+	}
 	runner.NoInput = true
 	cfg, err := config.Load()
 	if err != nil {
@@ -51,6 +55,7 @@ func main() {
 		cfg = config.Default()
 	}
 	a := &desk{env: &app.Env{Cfg: cfg}, muted: loadMuted(), probes: map[string]*probe{}, follows: map[string]*follow{}, watched: map[string]*opened{}, pulse: newLivePulse(), once: newLiveOnce()}
+	a.visits = newLiveVisits(a.once.tell)
 	a.view.Mac, a.view.started, a.view.Commands = isMac, now(), readers
 	a.judge()
 
@@ -63,6 +68,7 @@ func main() {
 	a.api(mux)
 	a.siteAPI(mux)
 	a.onceAPI(mux)
+	a.visits.api(mux)
 	a.tools = a.newTools()
 	a.tools.api(mux)
 	recipesAPI(mux)
@@ -83,12 +89,13 @@ func main() {
 		Name:        "tim",
 		Description: "Что не так на Mac, сайтах и серверах",
 		Icon:        appIcon,
-		Assets:      application.AssetOptions{Handler: guard(mux), DisableLogging: true},
+		Assets:      application.AssetOptions{Handler: withPolicy(mux), DisableLogging: true},
 		OnShutdown: func() {
 			a.album.halt()
 			a.requests.clear()
 			a.haltSites()
 			a.once.clear()
+			a.visits.drop("")
 			a.pulse.end()
 			runner.StopCaptures()
 			a.updates.leave()

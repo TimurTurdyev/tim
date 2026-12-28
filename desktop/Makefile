@@ -74,6 +74,7 @@ check: types
 	python3 check.py
 	python3 check.py --sites
 	python3 check.py --once
+	python3 check.py --visit
 	python3 check.py --web
 	python3 check.py --domain
 	python3 check.py --overview
