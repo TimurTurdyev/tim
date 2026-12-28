@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/TimurTurdyev/tim/internal/guard"
+	"github.com/TimurTurdyev/tim/internal/webnet"
 )
 
 // DownAfter: сколько неудач подряд считать падением. Одна - это ещё сеть моргнула.
@@ -64,6 +67,7 @@ type Answer struct {
 	Status int
 	Final  *url.URL
 	Took   time.Duration
+	Guard  *guard.Seen // вместо сайта ответила его защита от роботов
 }
 
 // OK: ответил кодом ниже 500.
@@ -77,16 +81,18 @@ func Ask(ctx context.Context, client *http.Client, address string) (Answer, erro
 	if err != nil {
 		return Answer{}, err
 	}
+	webnet.Dress(req.Header)
 	start := time.Now()
 	resp, err := client.Do(req)
 	took := time.Since(start).Round(time.Millisecond)
 	if err != nil {
 		return Answer{}, err
 	}
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, guard.Limit))
 	// Дочитать тело, чтобы соединение вернулось в пул: иначе каждый опрос - новый TLS.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
-	return Answer{resp.StatusCode, resp.Request.URL, took}, nil
+	return Answer{resp.StatusCode, resp.Request.URL, took, guard.Look(resp.StatusCode, resp.Header, head)}, nil
 }
 
 // Probe: работает ли; detail - код и время или ошибка.

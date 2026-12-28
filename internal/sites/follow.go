@@ -107,6 +107,8 @@ func followed(host string, a watch.Answer, err error) (report.Level, string) {
 		text += " от " + a.Final.Hostname()
 	}
 	switch {
+	case a.Guard != nil:
+		l, text = report.Info, "защита "+a.Guard.Name+", сам сайт не виден"
 	case a.Status >= 500:
 		l = report.Bad
 	case a.Status >= 400:
@@ -157,7 +159,7 @@ func (w follower) turned(f Followed, ev watch.Event, listed time.Time) error {
 			now += ", лежал " + ui.Duration(ev.Was)
 			title := "Сайт снова открывается"
 			if f.Level != report.OK {
-				title = "Сайт снова отвечает, код " + f.Text
+				title = "Сайт снова отвечает: " + f.Text
 			}
 			tell(title, f.Host+", лежал "+ui.Duration(ev.Was))
 		}
