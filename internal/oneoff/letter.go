@@ -55,6 +55,9 @@ func Letter(l Look, d *Diff) string {
 		out = append(out, "")
 		out = append(out, d.told()...)
 	}
+	if l.Ask != nil {
+		out = append(out, "", "Запрос к сайту шел с особыми настройками, обычному посетителю он мог бы ответить иначе.")
+	}
 	return strings.Join(append(out, "", "Это разовая проверка из одной сети. Остальные страницы и работу почты она не смотрит."), "\n")
 }
 
@@ -67,6 +70,14 @@ func (v Verdict) class() string {
 func (v Verdict) told() string { return plainWords[v.class()].said }
 
 func (d *Diff) told() []string {
+	out := d.changed()
+	if d.Ways != "" {
+		out = append(out, "Проверки шли с разными настройками запроса, часть отличий может быть из-за них.")
+	}
+	return out
+}
+
+func (d *Diff) changed() []string {
 	since := "проверкой " + d.When()
 	if len(d.Changes) == 0 {
 		if len(d.Unsure) > 0 {

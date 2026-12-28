@@ -105,7 +105,7 @@ func TestSlow(t *testing.T) {
 		}
 		webnet.Use(n)
 		t.Cleanup(func() { webnet.Use(webnet.Net{}) })
-		l, _ := Run(t.Context(), host, func(Look) {})
+		l, _ := Run(t.Context(), host, Ask{}, func(Look) {})
 		return l
 	}
 	l := run("ask-MX", "hang")

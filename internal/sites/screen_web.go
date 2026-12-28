@@ -66,7 +66,7 @@ func (d *siteDesk) askScreen(value, opener string) tui.Screen {
 				if runner.DryRun {
 					return dryCheck()
 				}
-				shelf.Start(host)
+				shelf.Start(host, oneoff.Ask{})
 				return tui.Action{Swap: d.cardScreen(host, 0)}
 			}}}}
 		}})

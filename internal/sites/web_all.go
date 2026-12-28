@@ -35,12 +35,12 @@ type webEvery struct {
 }
 
 // webEverything: разовая проверка, домен и безопасность разом. Свой сайт спрашивают полностью, чужой - осторожно.
-func webEverything(ctx context.Context, env *app.Env, host string, trimmed, asJSON bool) error {
+func webEverything(ctx context.Context, env *app.Env, host string, trimmed bool, ask oneoff.Ask, asJSON bool) error {
 	url, name := "https://"+host+"/", inspect.Registrable(host)
 	own := ownSite(env.Cfg, name)
 	if runner.DryRun {
 		if asJSON {
-			return view.JSON(report.Report{Schema: "tim.web.plan/1", Data: webPlan{true, host, url, trimmed, allAsks, ""}})
+			return view.JSON(report.Report{Schema: "tim.web.plan/1", Data: webPlan{true, host, url, trimmed, allAsks, "", ask.Asked()}})
 		}
 		runner.Note("проверить " + url + ": " + allAsks)
 		return nil
@@ -55,7 +55,7 @@ func webEverything(ctx context.Context, env *app.Env, host string, trimmed, asJS
 	var about domainAbout
 	var guard report.Report
 	var fail error
-	par.All(func() { look, whole = oneoff.Run(ctx, host, func(oneoff.Look) {}) },
+	par.All(func() { look, whole = oneoff.Run(ctx, host, ask, func(oneoff.Look) {}) },
 		func() { rep = collectDomain(name, cardOptions(env, name)) },
 		func() { about = aboutDomain(name, false) },
 		func() { guard, fail = sitecheck.Check("https://"+host, sitecheck.Options{Intrusive: own}) })

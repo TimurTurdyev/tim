@@ -71,7 +71,7 @@ func (s *Shelf) changed() {
 }
 
 // Start проверяет имя. Прежний итог того же имени остается, пока не готов новый.
-func (s *Shelf) Start(host string) {
+func (s *Shelf) Start(host string, how Ask) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.halt()
@@ -88,7 +88,7 @@ func (s *Shelf) Start(host string) {
 	mine := s.run
 	go func() {
 		defer stop()
-		look, whole := Run(ctx, host, func(l Look) {
+		look, whole := Run(ctx, host, how, func(l Look) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if s.run == mine {

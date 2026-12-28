@@ -37,7 +37,7 @@ func network(t *testing.T, s *fakenet.Site, asked *[]string) {
 func look(t *testing.T, s *fakenet.Site) Look {
 	t.Helper()
 	network(t, s, nil)
-	l, ok := Run(t.Context(), host, func(Look) {})
+	l, ok := Run(t.Context(), host, Ask{}, func(Look) {})
 	if !ok {
 		t.Fatal("проверка не дошла до конца")
 	}
@@ -93,7 +93,7 @@ func TestVerdict(t *testing.T) {
 // Внутренний адрес рядом с внешним: соединение идет только с внешним.
 func TestOnlyPublic(t *testing.T) {
 	network(t, &fakenet.Site{Addrs: []string{"192.0.2.17", "192.168.0.9"}, Dead: []string{"192.0.2.17"}, TCP: "refused"}, nil)
-	l, _ := Run(t.Context(), host, func(Look) {})
+	l, _ := Run(t.Context(), host, Ask{}, func(Look) {})
 	if len(l.Notes) != 1 || len(l.web.Addrs) != 1 || l.web.Addrs[0] != "192.0.2.17" {
 		t.Fatalf("%+v %v", l.Notes, l.web.Addrs)
 	}
@@ -201,7 +201,7 @@ func TestStopped(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	time.AfterFunc(50*time.Millisecond, stop)
 	start := time.Now()
-	if _, ok := Run(ctx, host, func(Look) {}); ok || time.Since(start) > time.Second {
+	if _, ok := Run(ctx, host, Ask{}, func(Look) {}); ok || time.Since(start) > time.Second {
 		t.Fatal("остановка не сработала")
 	}
 }

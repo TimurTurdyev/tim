@@ -217,7 +217,7 @@ func TestDiffers(t *testing.T) {
 			t.Fatal(err)
 		}
 		webnet.Use(n)
-		l, _ := oneoff.Run(t.Context(), shop, func(oneoff.Look) {})
+		l, _ := oneoff.Run(t.Context(), shop, oneoff.Ask{}, func(oneoff.Look) {})
 		c.open.level = max(c.open.level, level.OK)
 		c.open.at = now.Add(-time.Hour)
 		s := siteState{open: &c.open}

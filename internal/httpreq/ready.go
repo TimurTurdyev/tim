@@ -256,13 +256,31 @@ func (r *Ready) rows(v *vars, rows []Pair) error {
 	return nil
 }
 
+// OwnHeader: заголовок ставит сам транспорт, своим его не задать.
+func OwnHeader(name string) bool {
+	name = http.CanonicalHeaderKey(strings.TrimSpace(name))
+	return slices.Contains(ownHeaders, name) || strings.HasPrefix(name, "Proxy-")
+}
+
+// Header: заголовок с проверенными именем и значением. В тексте ошибки значения нет.
+func Header(name, value string) (Field, error) {
+	name, err := headerName(name)
+	if err != nil {
+		return Field{}, err
+	}
+	if value = strings.Trim(value, " \t"); !headerValue(value) {
+		return Field{}, fault("headers", "в значении заголовка %s перевод строки или управляющий символ", name)
+	}
+	return Field{Name: name, Value: value, Secret: SecretName(name)}, nil
+}
+
 func headerName(s string) (string, error) {
 	s = strings.Trim(s, " \t")
 	if !httpguts.ValidHeaderFieldName(s) {
 		return "", fault("headers", "имя заголовка - латинские буквы, цифры и дефис, без пробелов и двоеточия")
 	}
 	s = http.CanonicalHeaderKey(s)
-	if slices.Contains(ownHeaders, s) || strings.HasPrefix(s, "Proxy-") {
+	if OwnHeader(s) {
 		return "", fault("headers", "заголовок %s ставит сам tim", s)
 	}
 	return s, nil

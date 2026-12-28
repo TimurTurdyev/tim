@@ -32,7 +32,7 @@ func TestShelf(t *testing.T) {
 	s := &Shelf{}
 	finish := func(host string) *Saved {
 		t.Helper()
-		s.Start(host)
+		s.Start(host, Ask{})
 		for range 500 {
 			if v := s.Get(host); v != nil && !v.Busy {
 				return v
@@ -42,7 +42,7 @@ func TestShelf(t *testing.T) {
 		t.Fatal("не дождались " + host)
 		return nil
 	}
-	s.Start("slow.invalid")
+	s.Start("slow.invalid", Ask{})
 	if v := finish("b.invalid"); v.Diff != nil || v.Done == nil {
 		t.Fatalf("%+v", v)
 	}
@@ -74,7 +74,7 @@ func TestShelf(t *testing.T) {
 	if len(s.Recent()) != shelfSize || s.Get("b.invalid") != nil {
 		t.Fatalf("память не ограничена: %d", len(s.Recent()))
 	}
-	s.Start("b.invalid")
+	s.Start("b.invalid", Ask{})
 	s.Clear()
 	time.Sleep(200 * time.Millisecond)
 	if len(s.Recent()) != 0 {

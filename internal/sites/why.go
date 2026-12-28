@@ -237,7 +237,7 @@ func lookAround(ctx context.Context, host, asked string, tell func(string)) (v w
 	wg.Go(func() {
 		defer close(known)
 		told := false
-		if l, ok := oneoff.Run(ctx, name, func(l oneoff.Look) {
+		if l, ok := oneoff.Run(ctx, name, oneoff.Ask{}, func(l oneoff.Look) {
 			if !told && l.Located() {
 				told = true
 				known <- l.Addrs()

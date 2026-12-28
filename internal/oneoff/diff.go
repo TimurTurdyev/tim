@@ -22,6 +22,7 @@ type Diff struct {
 	Since   time.Time `json:"since"`
 	Changes []Change  `json:"changes,omitempty"`
 	Unsure  []string  `json:"unsure,omitempty"`
+	Ways    string    `json:"ways,omitempty"` // проверки шли с разными настройками запроса
 
 	was, now Verdict
 	before   []Fact // что клиенту сказали бы в прошлый раз
@@ -63,6 +64,9 @@ func Compare(was, now Look) *Diff {
 		return nil
 	}
 	d := &Diff{Since: was.Ended, was: was.Verdict, now: now.Verdict, before: was.facts(), ended: now.Ended}
+	if !was.ask.same(now.ask) {
+		d.Ways = "Настройки запроса были другими, часть отличий может быть из-за них. Тогда: " + was.Ask.Words() + ". Сейчас: " + now.Ask.Words()
+	}
 	a, b := was.Verdict, now.Verdict
 	switch {
 	case !a.Sure || !b.Sure:

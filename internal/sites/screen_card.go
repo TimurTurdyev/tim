@@ -111,7 +111,7 @@ func (d *siteDesk) cardActions(v *cardView, id string) []tui.PageAction {
 		if runner.DryRun {
 			return dryCheck()
 		}
-		shelf.Start(host)
+		shelf.Start(host, oneoff.Ask{})
 		return tui.Action{}
 	}}
 	done := v.saved != nil && v.saved.Done != nil

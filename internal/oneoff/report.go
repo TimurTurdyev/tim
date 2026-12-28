@@ -96,6 +96,9 @@ func (l *Look) facts() []Fact {
 	default:
 		add("Ответ сервера", "не получен", report.Skip)
 	}
+	if l.Ask != nil {
+		add("Запрос к сайту", "с особыми настройками, обычному посетителю сайт мог бы ответить иначе", report.Skip)
+	}
 	if c := l.Cert; c == nil {
 		add("Сертификат", "не проверен", report.Skip)
 	} else {

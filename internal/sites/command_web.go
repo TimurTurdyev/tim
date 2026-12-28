@@ -47,6 +47,7 @@ type webLook struct {
 	Trimmed bool             `json:"trimmed,omitempty"` // из ссылки взято только имя
 	Started time.Time        `json:"started"`
 	Ended   time.Time        `json:"ended"`
+	Ask     *oneoff.Asked    `json:"ask,omitempty"` // чем запрос отличался от обычного
 	Verdict oneoff.Verdict   `json:"verdict"`
 	Notes   []oneoff.Finding `json:"notes,omitempty"`
 	Tabs    []oneoff.Tab     `json:"tabs"`
@@ -68,6 +69,8 @@ type webPlan struct {
 	Trimmed bool   `json:"trimmed,omitempty"`
 	Asks    string `json:"asks"`
 	File    string `json:"file,omitempty"`
+
+	Ask *oneoff.Asked `json:"ask,omitempty"`
 }
 
 type webSite struct {
@@ -95,6 +98,7 @@ func webSections() []string {
 
 func webCommand(env *app.Env) *cobra.Command {
 	var o webOptions
+	var how askFlags
 	c := &cobra.Command{
 		Use:   "web [домен|url] [" + strings.Join(webSections(), "|") + "]",
 		Short: "Веб: проверить свой или чужой сайт, понять причину, сравнить и дать отчет",
@@ -118,6 +122,12 @@ tim web ничего не записывает и в список не доба�
 ответы о домене, чтобы в следующий раз показать, что изменилось. Чужой сайт, которого нет в sites, спрашивают осторожно:
 без забытых файлов и портов баз. Саму команду вместе с аргументами может помнить история оболочки.
 
+Сайт за защитой от роботов (Qrator, Servicepipe, Cloudflare и другие) вместо страницы присылает проверку браузера, и tim
+говорит об этом прямо. Можно спросить иначе: --as chrome представится браузером, -H добавит свой заголовок, а в @файл
+годится и целая команда из "Скопировать как cURL" браузера. С ключами вроде Cookie лучше так: в истории оболочки и в
+списке процессов останется только имя файла. В итог попадают имена своих заголовков, значения - никуда. Настройки
+действуют только на запрос к главной, домен и безопасность в all идут как обычно.
+
 --json: у проверки schema tim.web/1 - host, verdict (level, text, why, fix), notes и tabs со строками rows; у строки
 state ok, none (записи нет), fail (не узнали) или skip (не дошло). У report - tim.web.report/1, у history -
 tim.web.history/1, у all - tim.web.all/1, без имени - tim.web.sites/1, с --dry-run - tim.web.plan/1.
@@ -138,6 +148,9 @@ tim.web.history/1, у all - tim.web.all/1, без имени - tim.web.sites/1, 
 				if o != (webOptions{}) {
 					return ui.Errorf("--html и --out - для отчета: tim web <домен> report")
 				}
+				if how.set() {
+					return ui.Errorf("--as и -H - для проверки сайта: tim web <домен> --as chrome")
+				}
 				if app.Interactive() && term.IsTerminal(os.Stdout.Fd()) && !ui.Captured() && !view.AsJSON && !runner.DryRun {
 					return env.Open(WebScreen(env))
 				}
@@ -147,15 +160,16 @@ tim.web.history/1, у all - tim.web.all/1, без имени - tim.web.sites/1, 
 			if len(args) > 1 {
 				section = args[1]
 			}
-			return webOne(cmd.Context(), env, args[0], section, o, view.AsJSON)
+			return webOne(cmd.Context(), env, args[0], section, o, how, view.AsJSON)
 		},
 	}
 	c.Flags().BoolVar(&o.html, "html", false, "отчет страницей: без скриптов и внешних файлов, для печати в PDF")
+	how.bind(c)
 	c.Flags().StringVar(&o.out, "out", "", "сохранить страницу отчета: новый файл или папка; существующий файл не меняется")
 	return app.WithJSON(c)
 }
 
-func webOne(parent context.Context, env *app.Env, arg, section string, o webOptions, asJSON bool) error {
+func webOne(parent context.Context, env *app.Env, arg, section string, o webOptions, how askFlags, asJSON bool) error {
 	if section != "" && !slices.Contains(webSections(), section) {
 		return ui.Errorf("такого раздела нет, есть %s", strings.Join(webSections(), ", "))
 	}
@@ -166,8 +180,15 @@ func webOne(parent context.Context, env *app.Env, arg, section string, o webOpti
 	if err != nil {
 		return ui.Errorf("%v", err)
 	}
+	if section == webHistory && how.set() {
+		return ui.Errorf("--as и -H - для новой проверки, а history в сеть не ходит")
+	}
 	if section == webHistory {
 		return printPast(host, "tim.web.history/1", "истории у "+oneoff.Show(host)+" нет: в нее попадают проверки сайтов из списка sites, разовые не записываются", asJSON)
+	}
+	ask, err := how.ask(host)
+	if err != nil {
+		return err
 	}
 	if o.out != "" {
 		if o.out, err = freeFile(o.out, host); err != nil {
@@ -175,14 +196,17 @@ func webOne(parent context.Context, env *app.Env, arg, section string, o webOpti
 		}
 	}
 	if section == webAll {
-		return webEverything(parent, env, host, trimmed, asJSON)
+		return webEverything(parent, env, host, trimmed, ask, asJSON)
 	}
 	url := "https://" + host + "/"
 	if runner.DryRun {
 		if asJSON {
-			return view.JSON(report.Report{Schema: "tim.web.plan/1", Data: webPlan{true, host, url, trimmed, webAsks, o.out}})
+			return view.JSON(report.Report{Schema: "tim.web.plan/1", Data: webPlan{true, host, url, trimmed, webAsks, o.out, ask.Asked()}})
 		}
 		runner.Note("проверить " + url + ": " + webAsks + "; ничего не записывать")
+		if a := ask.Asked(); a != nil {
+			runner.Note(a.Words())
+		}
 		if o.out != "" {
 			runner.Note("сохранить отчет в " + o.out)
 		}
@@ -193,11 +217,14 @@ func webOne(parent context.Context, env *app.Env, arg, section string, o webOpti
 		if trimmed {
 			said += ", из ссылки взято только имя"
 		}
+		if a := ask.Asked(); a != nil {
+			said += ", " + a.Words()
+		}
 		ui.Aside(ui.Dim, said)
 	}
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt)
 	defer stop()
-	look, whole := oneoff.Run(ctx, host, func(oneoff.Look) {})
+	look, whole := oneoff.Run(ctx, host, ask, func(oneoff.Look) {})
 	if !whole || ctx.Err() != nil {
 		return ui.Errorf("проверка прервана, итога нет")
 	}
@@ -206,7 +233,7 @@ func webOne(parent context.Context, env *app.Env, arg, section string, o webOpti
 	}
 	tabs := slices.DeleteFunc(slices.Clone(look.Tabs), func(t oneoff.Tab) bool { return section != "" && t.ID != section })
 	if asJSON {
-		return view.JSON(report.Report{Schema: "tim.web/1", Data: webLook{look.Host, look.Show, url, trimmed, look.Started, look.Ended, look.Verdict, look.Notes, tabs}})
+		return view.JSON(report.Report{Schema: "tim.web/1", Data: webLook{look.Host, look.Show, url, trimmed, look.Started, look.Ended, look.Ask, look.Verdict, look.Notes, tabs}})
 	}
 	w := webCols()
 	ui.Println(ui.Strong(look.Show) + ui.Dim(" \u00b7 разовая проверка, "+webDate(look.Ended)))

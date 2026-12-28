@@ -59,12 +59,15 @@ type Look struct {
 	Page    *Page        `json:"page,omitempty"`   // nil - до ответа сайта не дошло
 	Speed   []Timing     `json:"speed"`
 
+	Ask *Asked `json:"ask,omitempty"` // чем запрос к сайту отличался от обычного
+
 	Verdict Verdict   `json:"verdict"`
 	Notes   []Finding `json:"notes,omitempty"`
 	Parts   []Part    `json:"parts"`
 	Tabs    []Tab     `json:"tabs"` // то же по разделам, готовое к показу
 
 	web *reach.Result
+	ask Ask
 }
 
 // Record: ответ DNS на вопрос об одном виде записей.
@@ -162,12 +165,12 @@ func Show(host string) string {
 	return host
 }
 
-// Run спрашивает DNS про host и открывает https://host/. news зовется после каждого ответа. false - остановили раньше,
+// Run спрашивает DNS про host и открывает https://host/ так, как сказано в how. news зовется после каждого ответа. false - остановили раньше,
 // чем все кончилось, и показывать такой итог нельзя.
-func Run(ctx context.Context, host string, news func(Look)) (Look, bool) {
+func Run(ctx context.Context, host string, how Ask, news func(Look)) (Look, bool) {
 	limited, cancel := context.WithTimeout(ctx, allLimit)
 	defer cancel()
-	r := &run{news: news, look: Look{Host: host, Show: Show(host), Started: time.Now(), Steps: reach.Blank(), DMARC: Record{Type: policyKind, State: Asking}, Speed: blankSpeed()}}
+	r := &run{news: news, look: Look{Host: host, Show: Show(host), Ask: how.Asked(), ask: how, Started: time.Now(), Steps: reach.Blank(), DMARC: Record{Type: policyKind, State: Asking}, Speed: blankSpeed()}}
 	for _, k := range Kinds {
 		r.look.Records = append(r.look.Records, Record{Type: k, State: Asking})
 	}
@@ -199,7 +202,7 @@ func Run(ctx context.Context, host string, news func(Look)) (Look, bool) {
 	wg.Wait()
 	if list := r.look.public(); len(list) > 0 && limited.Err() == nil {
 		web := reach.Run(limited, host, reach.Options{
-			Page: pageBytes,
+			Page: pageBytes, Header: how.header(),
 			// Адреса спрошены один раз и уже проверены: другой ответ DNS не уведет соединение во внутреннюю сеть.
 			Lookup: func(context.Context, string) ([]netip.Addr, error) { return list, nil },
 			OnStep: func(s reach.Step) {
