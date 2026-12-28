@@ -99,7 +99,7 @@ func SiteOf(site string, page *inspect.Page, err error) Check {
 
 // guarded: сам сайт за защитой не виден, поэтому это ни хорошо, ни плохо.
 func guarded(g *guard.Seen) Check {
-	c := Check{Name: "сайт", Level: level.Info, Text: "защита " + g.Name, Detail: g.Said() + ", сам сайт отсюда не виден", Fix: "открыть сайт в браузере"}
+	c := Check{Name: "сайт", Level: level.Info, Text: "за защитой", Detail: g.Said() + ", сам сайт отсюда не виден", Fix: "открыть сайт в браузере"}
 	if g.Wall {
 		c.Level = level.Warn
 	}

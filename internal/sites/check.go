@@ -183,6 +183,9 @@ func printCheck(rows []health.Row) {
 			line += ui.Pad(paint(c.Level, ui.Clip(c.Text, col.width-1)), col.width)
 		}
 		ui.Println(strings.TrimRight(line, " "))
+		if c := r.Get("сайт"); c.Level == level.Info && c.Detail != "" {
+			ui.Println("  " + ui.Dim(c.Detail))
+		}
 		for _, c := range r.Problems() {
 			ui.Println("  " + ui.Dim(c.Detail))
 			if c.Fix != "" {
