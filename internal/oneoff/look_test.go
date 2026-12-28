@@ -74,6 +74,9 @@ func TestVerdict(t *testing.T) {
 		{"на внешний IPv6", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://[2001:db8::1:8443]/"}, "moved https 2001:db8::1:8443", report.OK, true},
 		{"на обычный порт", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://" + host + ":443/a"}, "moved https " + host, report.OK, true},
 		{"внутренний адрес, AAAA не ответил", &fakenet.Site{Addrs: []string{"10.0.0.8"}, Deaf: map[string]string{"AAAA": "fail"}}, "unknown", report.Warn, false},
+		{"проверка на робота", &fakenet.Site{Addrs: addrs, Status: 401, Body: `<script src="/__qrator/qauth.js"></script>`}, "guard Qrator", report.Info, true},
+		{"проверка на робота кодом 200", &fakenet.Site{Addrs: addrs, Heads: map[string]string{"X-Sp-Crid": "1:1"}, Body: "<js-challenge-loader></js-challenge-loader>"}, "guard Servicepipe", report.Info, true},
+		{"отказ защиты", &fakenet.Site{Addrs: addrs, Status: 403, Body: "<title>Attention Required! | Cloudflare</title>"}, "wall Cloudflare", report.Warn, true},
 		{"на www", &fakenet.Site{Addrs: addrs, Status: 301, Location: "https://www." + host + "/?key=x"}, "moved https www." + host, report.OK, true},
 	}
 	for _, c := range cases {

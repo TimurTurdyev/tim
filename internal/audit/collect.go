@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/guard"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/par"
 	"github.com/TimurTurdyev/tim/internal/webnet"
@@ -29,13 +30,13 @@ const (
 var checks = []check{
 	{name: "заголовки", run: func(s *site) []Finding { return Headers(s.home.header, s.https) }},
 	{name: "куки", run: func(s *site) []Finding { return Cookies(s.home.header.Values("Set-Cookie"), s.https) }},
-	{name: "переход с http", https: true, run: func(s *site) []Finding { return one(plainHTTP(s.base)) }},
-	{name: "TLS", https: true, run: func(s *site) []Finding { return TLSFindings(collectTLS(s.host, s.port), time.Now()) }},
+	{name: "переход с http", front: true, https: true, run: func(s *site) []Finding { return one(plainHTTP(s.base)) }},
+	{name: "TLS", front: true, https: true, run: func(s *site) []Finding { return TLSFindings(collectTLS(s.host, s.port), time.Now()) }},
 	{name: "версии", run: func(s *site) []Finding {
 		sw := ParseSoftware(s.home.header.Get("Server"), s.home.header.Get("X-Powered-By"), s.home.body)
 		return VersionFindings(sw, releasesOf(sw, s.opts.CacheDir))
 	}},
-	{name: "порты баз", intrusive: true, run: func(s *site) []Finding { return PortFindings(scanPorts(s.host)) }},
+	{name: "порты баз", front: true, intrusive: true, run: func(s *site) []Finding { return PortFindings(scanPorts(s.host)) }},
 	{name: strconv.Itoa(len(ProbePaths())) + " путей", intrusive: true, run: exposedFiles},
 	{name: "страница ошибки", run: errorPage},
 	{name: "индексация", run: indexing},
@@ -44,19 +45,20 @@ var checks = []check{
 	{name: "ссылки", run: brokenLinks},
 	{name: "доставка", run: delivery},
 	{name: "скорость", run: speed},
-	{name: "dns", run: dns},
-	{name: "передача зоны", intrusive: true, run: zoneTransfer},
-	{name: "поддомены", run: takeovers},
+	{name: "dns", front: true, run: dns},
+	{name: "передача зоны", front: true, intrusive: true, run: zoneTransfer},
+	{name: "поддомены", front: true, run: takeovers},
 	{name: "движок", run: engine},
 	{name: "вход", run: login},
 }
 
 // check: одна проверка аудита; https - только для сайтов на https; intrusive - запросы, которых обычный
-// посетитель не делает (пути .env, порты баз, передача зоны): только с Options.Intrusive.
+// посетитель не делает (пути .env, порты баз, передача зоны): только с Options.Intrusive; front - страницы сайта ей не
+// нужны, поэтому она годится и тогда, когда вместо них отвечает защита.
 type check struct {
-	name             string
-	https, intrusive bool
-	run              func(s *site) []Finding
+	name                    string
+	https, intrusive, front bool
+	run                     func(s *site) []Finding
 }
 
 // Options: Intrusive - проверять и пути вроде /.env, порты баз и передачу зоны, это для владельца сайта;
@@ -99,12 +101,19 @@ func Run(target string, o Options) (*Report, error) {
 			Why: "пароли и куки идут открытым текстом, браузер помечает сайт как небезопасный",
 			Fix: "сертификат Let's Encrypt (certbot --nginx) и 301 с http на https"})
 	}
-	if s.home.status >= 400 {
+	r.Guard = guard.Look(s.home.status, s.home.header, []byte(s.home.body[:min(len(s.home.body), guard.Limit)]))
+	if r.Guard != nil {
+		r.Findings = append(r.Findings, Finding{Area: "защита", Level: level.Info, Text: r.Guard.Said(),
+			Why: "страниц самого сайта проверка не видела, поэтому заголовки, куки, разметка, движок и скорость не проверялись",
+			Fix: "добавить свой адрес в исключения защиты и повторить аудит"})
+	} else if s.home.status >= 400 {
 		r.Findings = append(r.Findings, Finding{Area: "https", Level: level.Info, Text: fmt.Sprintf("главная ответила %d", s.home.status),
 			Why: "заголовки и куки ниже могут быть от заглушки, защиты от ботов или страницы обслуживания, а не от сайта",
 			Fix: "проверить главную в браузере и повторить аудит, когда сайт отвечает 200"})
 	}
-	skip := func(c check) bool { return c.https && !s.https || c.intrusive && !o.Intrusive }
+	skip := func(c check) bool {
+		return c.https && !s.https || c.intrusive && !o.Intrusive || r.Guard != nil && !c.front
+	}
 	results := par.Map(checks, len(checks), func(c check) []Finding {
 		if skip(c) {
 			return nil

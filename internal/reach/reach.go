@@ -6,10 +6,12 @@ import (
 	"context"
 	"crypto/x509"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/guard"
 	"github.com/TimurTurdyev/tim/internal/webnet"
 	"github.com/TimurTurdyev/tim/report"
 )
@@ -87,6 +89,7 @@ type Result struct {
 	Next     string       `json:"-"`                  // страница, на которую он отправил, если в ее адресе нет ничего необычного
 	Cookie   bool         `json:"-"`                  // ответ ставил cookie
 	Proxy    bool         `json:"proxy,omitempty"`    // для адреса задан прокси, запроса не было
+	Guard    *guard.Seen  `json:"guard,omitempty"`    // вместо сайта ответила его защита от роботов
 	Mark     string       `json:"-"`                  // Options.Mark
 
 	// Err и Leaf нужны только сразу после проверки: чем оборвалось и какой сертификат показал сервер, даже непринятый.
@@ -127,6 +130,8 @@ type Options struct {
 	Path string
 	// Mark: метка запроса. Она уходит в Referer, и веб-сервер дописывает ее к своей записи об ошибке.
 	Mark string
+	// Header: свои заголовки запроса поверх обычных. В итог и в сообщения они не попадают.
+	Header http.Header
 	// Page: сколько байт страницы прочитать после ответа; 0 - тело не читается. На итог шагов чтение не влияет.
 	Page int64
 	// Refusal: при коде 4xx прочитать начало страницы ошибки.

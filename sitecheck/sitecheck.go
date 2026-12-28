@@ -43,13 +43,13 @@ func Check(target string, o Options) (report.Report, error) {
 		return report.Report{}, err
 	}
 	return report.Report{Schema: "tim.audit/1", Title: r.Final, Data: r,
-		Verdict: report.Verdict{Level: r.Verdict(), Text: verdictText(r.Findings)},
+		Verdict: report.Verdict{Level: r.Verdict(), Text: verdictText(r)},
 		Blocks:  []report.Block{report.Findings(r.Findings), report.Note("проверено: " + strings.Join(r.Checked, ", "))}}, nil
 }
 
-func verdictText(list []report.Finding) string {
+func verdictText(r *audit.Report) string {
 	var bad, warn int
-	for _, f := range list {
+	for _, f := range r.Findings {
 		switch f.Level {
 		case report.Bad:
 			bad++
@@ -62,6 +62,8 @@ func verdictText(list []report.Finding) string {
 		return fmt.Sprintf("плохо: %d %s", bad, plural(bad, "серьёзная находка", "серьёзные находки", "серьёзных находок"))
 	case warn > 0:
 		return fmt.Sprintf("есть что поправить: %d", warn)
+	case r.Guard != nil:
+		return "сам сайт не проверен: ответила защита " + r.Guard.Name
 	}
 	return "в порядке"
 }

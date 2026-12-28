@@ -175,6 +175,13 @@ func Outside(v Views, now time.Time) (a Answer, inside bool) {
 		a.Facts = append(a.Facts, "DNS этого компьютера имени сайта не нашел, дальше речь об адресе из публичного DNS")
 	}
 	switch k := kind(r); {
+	case r.Guard != nil:
+		a.Level = r.Level
+		a.Facts = append(a.Facts, "Сам сайт за защитой отсюда не виден: работает ли он, по этому ответу не узнать")
+		if !r.Guard.Wall {
+			a.Facts = append(a.Facts, "Это проверка на робота. Браузер обычно проходит ее сам, а tim скрипты страниц не выполняет")
+		}
+		return say("guard", r.Text, Nobody, Seen)
 	case k == fine && v.Loop && !r.Cookie:
 		say("loop", "Сайт перенаправляет сам на себя по кругу", Nobody, Seen)
 		a.Letter = letter(a, k, func() (string, string) { return told["loop"][0], told["loop"][1] })

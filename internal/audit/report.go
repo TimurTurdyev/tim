@@ -46,6 +46,8 @@ func (r *Report) verdictWords() string {
 		return fmt.Sprintf("Есть серьёзные проблемы: %d. Их стоит закрыть в первую очередь.", bad)
 	case warn > 0:
 		return fmt.Sprintf("Серьёзных проблем нет, есть что поправить: %d.", warn)
+	case r.Guard != nil:
+		return "Сам сайт не проверен: вместо него ответила защита " + r.Guard.Name + "."
 	}
 	return "Серьёзных проблем нет."
 }

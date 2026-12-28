@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/TimurTurdyev/tim/internal/guard"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/report"
 )
@@ -20,11 +21,16 @@ type Report struct {
 	Status   int       `json:"status"`
 	Findings []Finding `json:"findings"`
 	Checked  []string  `json:"checked"`
+	// Guard: вместо сайта ответила его защита от роботов, сам он не проверен.
+	Guard *guard.Seen `json:"guard,omitempty"`
 }
 
-// Verdict: худший уровень находок; без находок и с одними сведениями - OK.
+// Verdict: худший уровень находок; без находок и с одними сведениями - OK, а если сайта не видели - Info.
 func (r *Report) Verdict() level.Level {
 	v := level.OK
+	if r.Guard != nil {
+		v = level.Info
+	}
 	for _, f := range r.Findings {
 		v = max(v, f.Level)
 	}

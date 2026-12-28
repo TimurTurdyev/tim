@@ -315,14 +315,17 @@ func (l *Look) speedRows() []Row {
 
 func (l *Look) speedNotes() []string {
 	out := []string{"Один замер с этого компьютера. Сколько грузится вся страница с картинками и скриптами, он не говорит"}
+	if l.Guard() != nil {
+		out = append(out, "Первый байт пришел от защиты "+l.Guard().Name+", а не от самого сайта")
+	}
 	if l.Tunnel {
 		out = append(out, "Соединение шло через VPN: без него числа могут отличаться")
 	}
 	return out
 }
 
-// guard: SPF и DMARC одной строкой для схемы.
-func (l *Look) guard() string {
+// policies: SPF и DMARC одной строкой для схемы.
+func (l *Look) policies() string {
 	rows, words := l.mailRows(), []string{}
 	for _, r := range rows[1:] {
 		word := map[string]string{Found: "есть", Absent: "нет", Unknown: "не узнали", Asking: "жду"}[r.State]

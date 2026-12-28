@@ -1,6 +1,7 @@
 package reach
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"crypto/tls"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -22,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/guard"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/ui"
 	"github.com/TimurTurdyev/tim/internal/webnet"
@@ -342,7 +345,8 @@ func (w *walk) request(conn *tls.Conn) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+w.r.Host+cmp.Or(w.o.Path, "/"), nil)
 	var resp *http.Response
 	if err == nil {
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh) tim")
+		webnet.Dress(req.Header)
+		maps.Copy(req.Header, w.o.Header)
 		if w.o.Mark != "" { // как переход внутри сайта: чужой referer часть сайтов не принимает
 			req.Header.Set("Referer", "https://"+w.r.Host+"/?tim="+w.o.Mark)
 		}
@@ -362,15 +366,27 @@ func (w *walk) request(conn *tls.Conn) {
 	if at := sent.Load(); at > 0 {
 		w.r.First = max(0, min(took, first.Sub(time.Unix(0, at))))
 	}
-	w.answer(resp, took)
 	stop := time.AfterFunc(pageLimit, cancel)
 	defer stop.Stop()
+	if guard.Worth(resp.StatusCode, resp.Header) {
+		body := bufio.NewReaderSize(resp.Body, guard.Limit)
+		head, _ := body.Peek(guard.Limit)
+		w.r.Guard = guard.Look(resp.StatusCode, resp.Header, head)
+		resp.Body = &peeked{body, resp.Body}
+	}
+	w.answer(resp, took)
 	if w.o.Refusal && resp.StatusCode/100 == 4 {
 		w.r.Refusal = readRefusal(resp)
 	}
 	if w.o.Page > 0 {
 		w.r.Page = readPage(resp, w.o.Page)
 	}
+}
+
+// peeked: тело, начало которого уже подсмотрели.
+type peeked struct {
+	io.Reader
+	io.Closer
 }
 
 // readPage: тело длиннее limit или оборванное остается с пометкой, что это только начало.
@@ -403,6 +419,13 @@ func (w *walk) answer(resp *http.Response, took time.Duration) {
 	}
 	text, note := fmt.Sprintf("%d за %s", resp.StatusCode, ms(took)), ""
 	switch {
+	case w.r.Guard != nil:
+		w.r.Level, w.r.Text, w.r.Brief = report.Info, w.r.Guard.Said(), "защита "+w.r.Guard.Name
+		w.r.Fix = "Сам сайт за ней отсюда не виден, открыть его в браузере"
+		note = "Ответила защита от роботов, а не сайт"
+		if w.r.Guard.Wall {
+			w.r.Level = report.Warn
+		}
 	case resp.StatusCode >= 500:
 		w.r.Level, w.r.Text = report.Bad, fmt.Sprintf("Сервер отвечает ошибкой %d", resp.StatusCode)
 		w.r.Fix = "Сеть и сертификат в порядке, причина на сервере: tim why " + w.r.Host

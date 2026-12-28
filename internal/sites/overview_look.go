@@ -25,6 +25,9 @@ func LookTiles(l *oneoff.Look) []Tile {
 	if code := l.Status(); code > 0 {
 		site.Value = "отвечает, " + strconv.Itoa(code)
 	}
+	if g := l.Guard(); g != nil {
+		site.Value = "защита " + g.Name
+	}
 	out := []Tile{site, certTile(l), speedTile(l), seoTile(l)}
 	for _, p := range l.Parts {
 		t := Tile{TileMail, "Почта", p.Level, p.Title, strings.Join(p.Lines, ", ")}

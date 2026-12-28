@@ -261,6 +261,9 @@ func printSite(arg string, asJSON bool) error {
 	}
 	if p := r.HTTP; p != nil {
 		facts = append(facts, report.Fact{Key: "http", Value: fmt.Sprintf("%d %s", p.Status, p.Final)})
+		if p.Guard != nil {
+			facts = append(facts, report.Fact{Key: "защита", Value: p.Guard.Said() + ", сам сайт отсюда не виден", Level: report.Info})
+		}
 		for _, rd := range p.Redirects {
 			facts = append(facts, report.Fact{Key: "через", Value: rd, Level: report.Info})
 		}

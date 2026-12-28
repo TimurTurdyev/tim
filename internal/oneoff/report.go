@@ -89,6 +89,8 @@ func (l *Look) facts() []Fact {
 		add("Адрес в DNS", "не найден", report.Bad)
 	}
 	switch w := l.web; {
+	case w != nil && w.Guard != nil:
+		add("Ответ сервера", "ответила защита от роботов", l.Verdict.Level)
 	case w != nil && w.Status > 0:
 		add("Ответ сервера", "код "+strconv.Itoa(w.Status), l.Verdict.Level)
 	default:

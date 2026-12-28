@@ -157,7 +157,15 @@ func (l *Look) broken(err error, now time.Time) Verdict {
 func (l *Look) answer(w *reach.Result) Verdict {
 	n, code := w.Status, strconv.Itoa(w.Status)
 	v := Verdict{Key: "open " + code, Sure: true}
-	switch {
+	switch g := w.Guard; {
+	case g != nil && g.Wall:
+		v.Key = "wall " + g.Name
+		v.Level, v.Text, v.Why = report.Warn, g.Said()+": код "+code, "Это отказ: так защита отвечает по адресу, стране или виду запроса. Сам сайт отсюда не виден, у посетителей он может открываться"
+		v.Fix = "Открыть сайт в браузере. Если он закрыт и там, посмотреть правила защиты " + g.Name
+	case g != nil:
+		v.Key = "guard " + g.Name
+		v.Level, v.Text, v.Why = report.Info, g.Said(), "Это проверка на робота, код "+code+". Браузер обычно проходит ее сам за пару секунд, а tim скрипты страниц не выполняет. Работает ли сам сайт, по этому ответу не узнать"
+		v.Fix = "Открыть сайт в браузере"
 	case n >= 500:
 		v.Key = "error " + code
 		v.Level, v.Text, v.Why = report.Bad, "Сервер ответил ошибкой "+code, "Соединение и сертификат в порядке, ошибку отдал сам сайт или то, что стоит перед ним"

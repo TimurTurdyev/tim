@@ -37,7 +37,7 @@ func Measure(url string) (*Timing, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh) tim")
+	webnet.Dress(req.Header)
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 	client := webnet.Fresh(30 * time.Second)
 	client.CheckRedirect = webnet.NoRedirect

@@ -116,6 +116,9 @@ func auditOverview(r *audit.Report) *Overview {
 		}
 	}
 	t := Tile{TileGuard, "Безопасность", worst, "дыр не видно", "проверок " + strconv.Itoa(len(r.Checked))}
+	if r.Guard != nil && len(holes) == 0 {
+		t.Level, t.Value, t.Note = level.Info, "сайт не виден", "ответила защита "+r.Guard.Name
+	}
 	if n := len(holes); n > 0 {
 		t.Value, t.Note = ui.Count(n, "замечание", "замечания", "замечаний"), holes[0].Text
 	}

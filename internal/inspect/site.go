@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/TimurTurdyev/tim/internal/guard"
 	"github.com/TimurTurdyev/tim/internal/ui"
 	"github.com/TimurTurdyev/tim/internal/webnet"
 )
@@ -21,6 +22,8 @@ type Page struct {
 	Server    string   `json:"server,omitempty"`
 	PoweredBy string   `json:"powered_by,omitempty"`
 	CMS       string   `json:"cms,omitempty"`
+	// Guard: вместо сайта ответила его защита от роботов.
+	Guard *guard.Seen `json:"guard,omitempty"`
 }
 
 // HTTP идёт по редиректам и читает первые 256 КБ тела для распознавания CMS.
@@ -41,7 +44,7 @@ func HTTP(url string) (*Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh) tim")
+	webnet.Dress(req.Header)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -52,7 +55,9 @@ func HTTP(url string) (*Page, error) {
 	for _, c := range resp.Cookies() {
 		cookies = append(cookies, c.Name)
 	}
+	seen := guard.Look(resp.StatusCode, resp.Header, body)
 	return &Page{
+		Guard:     seen,
 		Final:     resp.Request.URL.String(),
 		Status:    resp.StatusCode,
 		Redirects: redirects,

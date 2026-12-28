@@ -14,6 +14,7 @@ import (
 	"golang.org/x/net/idna"
 
 	"github.com/TimurTurdyev/tim/internal/dnsq"
+	"github.com/TimurTurdyev/tim/internal/guard"
 	"github.com/TimurTurdyev/tim/internal/reach"
 	"github.com/TimurTurdyev/tim/report"
 )
@@ -118,6 +119,14 @@ func (l *Look) Status() int {
 		return 0
 	}
 	return l.web.Status
+}
+
+// Guard: защита, которая ответила вместо сайта; nil - ответил он сам или ответа не было.
+func (l *Look) Guard() *guard.Seen {
+	if l.web == nil {
+		return nil
+	}
+	return l.web.Guard
 }
 
 type Finding struct {

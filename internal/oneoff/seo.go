@@ -72,6 +72,8 @@ func pageOf(host string, w *reach.Result) *Page {
 	}
 	p := &Page{}
 	switch {
+	case w.Guard != nil:
+		p.Why = "Вместо страницы ответила защита " + w.Guard.Name
 	case w.Status/100 == 3:
 		p.Why = "Сервер отправил на другой адрес вместо страницы. Туда проверка не ходила"
 	case w.Status/100 != 2:
@@ -90,7 +92,7 @@ func pageOf(host string, w *reach.Result) *Page {
 	if p.Why == "" {
 		p.read(host, w.Page)
 	}
-	if head := robots(w.Page.Robots); head != "" {
+	if head := robots(w.Page.Robots); head != "" && w.Guard == nil {
 		p.Robots = mark(strings.TrimPrefix(p.Robots.full+"; в заголовке ответа: "+head, "; "))
 	}
 	p.Closed = closes(p.Robots.full)

@@ -179,7 +179,7 @@ func ask(ctx context.Context, client *http.Client, scheme, name string, limit in
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh) tim")
+	webnet.Dress(req.Header)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

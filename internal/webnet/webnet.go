@@ -179,6 +179,13 @@ func DialAny(ctx context.Context, dial func(context.Context, string, string) (ne
 	return nil, last
 }
 
+// Dress: заголовки обычного запроса страницы. Имя tim в конце User-Agent остается: по нему он узнает себя в журналах серверов.
+func Dress(h http.Header) {
+	h.Set("User-Agent", "Mozilla/5.0 (Macintosh) tim")
+	h.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	h.Set("Accept-Language", "ru,en;q=0.8")
+}
+
 // Follow: своё правило редиректов клиента сначала проверяется общим - его нельзя обойти.
 func Follow(req *http.Request, via []*http.Request) error {
 	if r := get().net.Redirect; r != nil {

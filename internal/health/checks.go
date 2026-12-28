@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TimurTurdyev/tim/internal/guard"
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/level"
 	"github.com/TimurTurdyev/tim/internal/ui"
@@ -75,6 +76,9 @@ func Site(url string) Check {
 
 // SiteOf: то же по уже полученному ответу.
 func SiteOf(site string, page *inspect.Page, err error) Check {
+	if page != nil && page.Guard != nil {
+		return guarded(page.Guard)
+	}
 	if by := answeredBy(site, page, err); by != "" {
 		return elsewhere(site, by, page, err)
 	}
@@ -89,6 +93,15 @@ func SiteOf(site string, page *inspect.Page, err error) Check {
 		c.Fix = "ошибка на сервере сайта" + whyLine(site)
 	case page.Status >= 400:
 		c.Fix = "куда ведет и что отвечает: tim http " + site + " -L"
+	}
+	return c
+}
+
+// guarded: сам сайт за защитой не виден, поэтому это ни хорошо, ни плохо.
+func guarded(g *guard.Seen) Check {
+	c := Check{Name: "сайт", Level: level.Info, Text: "защита " + g.Name, Detail: g.Said() + ", сам сайт отсюда не виден", Fix: "открыть сайт в браузере"}
+	if g.Wall {
+		c.Level = level.Warn
 	}
 	return c
 }
