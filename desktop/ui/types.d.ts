@@ -32,7 +32,7 @@ export interface Check { name: string; level: Level; text: string; why?: string;
 export interface SiteStep { id: string; name: string; state: "wait" | "ask" | "done" | "fail" | "late" | "skip"; level: Level; text?: string; note?: string; rule?: string; at?: number; was?: { text: string; at: number } }
 export interface Steps { busy: boolean; started: number; ended?: number; list: SiteStep[]; stop?: string; level: Level; text?: string; fix?: string; tunnel?: boolean; redirect?: string; proxy?: boolean; caveats?: string[] }
 export interface Site { name: string; mail: string; group: number; busy: boolean; at: number; checks: Check[] | null; open?: { level: Level; text: string; brief?: string; tls?: boolean; at: number; from: "check" | "steps" | "watch" }; steps?: Steps; follow?: Follow }
-export interface Follow { every: number; started: number; asked?: number; text?: string; state?: "up" | "down"; held?: number; count: number }
+export interface Follow { every: number; started: number; asked?: number; text?: string; state?: "up" | "down"; held?: number; count: number; hidden?: boolean }
 export interface SitePlan { file: string; diff: { line: number; sign: string; text: string }[]; code: string; notes?: string[]; host?: string }
 export interface SiteAnswer { plan?: SitePlan; done?: { backup: string; restore: string }; note?: string; error?: string; changed?: boolean }
 export interface Daily { on: boolean; stale?: boolean; odd?: number; exists: boolean; loaded: boolean; at?: string; program?: string; sites: number; names: string[] | null; file: string; config: string; code: string; other?: string; foreign?: string; conflict?: string; error?: string; files: string[] }
@@ -93,7 +93,7 @@ export interface SiteLook {
 }
 export interface LookDiff { since: string; changes?: { name: string; was?: string[]; now?: string[]; tone: Level; note?: string }[]; unsure?: string[]; ways?: string }
 /** Сайт глазами посетителя, с двух экранов. */
-export interface VisitSide { side: "desk" | "phone"; busy: boolean; codes?: number[]; level: Level; text: string; rows?: LookRow[]; shot?: string }
+export interface VisitSide { side: "desk" | "phone"; busy: boolean; codes?: number[]; moves?: number; level: Level; text: string; rows?: LookRow[]; shot?: string }
 export interface Visit { host: string; busy: boolean; ended?: number; error?: string; sides?: VisitSide[] }
 export interface Once { visit?: Visit; host: string; show: string; busy: boolean; halted?: boolean; live?: SiteLook; done?: SiteLook; diff?: LookDiff; letter?: string; page?: string; known?: LookTab[]; differs?: string; file?: string; domain: string; scans?: boolean; audit: string; tiles?: Tile[] }
 export interface View {

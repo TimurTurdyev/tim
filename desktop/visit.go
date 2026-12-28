@@ -28,6 +28,9 @@ const (
 	visitLimit = 25 * time.Second
 	visitKeep  = 5  // снимки тяжелые, помнятся только последние сайты
 	thinText   = 40 // меньше знаков на странице - смотреть там не на что
+	gateText   = 600
+	visitCodes = 6        // столько ответов показываем: страница может открывать себя заново без конца
+	lineLimit  = 16 << 20 // длиннее строк наши процессы не пишут
 )
 
 // Экраны, с которых открывается сайт.
@@ -40,6 +43,7 @@ const (
 const (
 	failFile  = -1
 	failCrash = -2
+	failStuck = -3
 )
 
 // visitAddress: что открыть; проверочная сборка подставляет свой сервер.
@@ -73,7 +77,8 @@ type visitLine struct {
 type visitSide struct {
 	Side  string       `json:"side"`
 	Busy  bool         `json:"busy"`
-	Codes []int        `json:"codes,omitempty"`
+	Codes []int        `json:"codes,omitempty"` // первые и последний
+	Moves int          `json:"moves,omitempty"` // сколько ответов было всего
 	Level report.Level `json:"level"`
 	Text  string       `json:"text"`
 	Rows  []oneoff.Row `json:"rows,omitempty"`
@@ -163,7 +168,8 @@ func (l *liveVisits) take(v *visit, m visitLine) {
 	}
 	s := &v.Sides[i]
 	if !m.Over {
-		s.Codes = append(slices.Clone(s.Codes), m.Code)
+		s.Moves++
+		s.Codes = append(slices.Clone(s.Codes[:min(len(s.Codes), visitCodes-1)]), m.Code)
 		return
 	}
 	if raw, err := base64.StdEncoding.DecodeString(m.Shot); err == nil && len(raw) > 0 {
@@ -264,10 +270,12 @@ func (s *visitSide) judge(g *guard.Seen) (report.Level, string) {
 	switch {
 	case m.Fail != 0:
 		return report.Bad, "Не открылся: " + visitTrouble(m.Fail)
-	case m.Captcha:
+	case s.gate(g, code):
 		return report.Info, "Защита просит человека пройти капчу, дальше браузер не пошел"
 	case code >= 500:
 		return report.Bad, fmt.Sprintf("Сервер ответил ошибкой %d", code)
+	case code == http.StatusNotFound || code == http.StatusGone:
+		return report.Warn, fmt.Sprintf("По главному адресу страницы нет: код %d", code)
 	case code >= 400:
 		return report.Warn, fmt.Sprintf("Браузер тоже не пустили: код %d", code)
 	case code == 0:
@@ -278,6 +286,11 @@ func (s *visitSide) judge(g *guard.Seen) (report.Level, string) {
 		return report.OK, "Открывается: защита проверила браузер и пустила"
 	}
 	return report.OK, "Открывается"
+}
+
+// gate: дальше капчи браузер не прошел. На обычной странице она стоит у формы и ничему не мешает.
+func (s *visitSide) gate(g *guard.Seen, code int) bool {
+	return s.line.Captcha && (code >= 400 || g != nil && s.line.Text < gateText)
 }
 
 func (s *visitSide) rows(host string) []oneoff.Row {
@@ -291,14 +304,18 @@ func (s *visitSide) rows(host string) []oneoff.Row {
 		for _, c := range s.Codes {
 			list = append(list, strconv.Itoa(c))
 		}
-		add("codes", "Ответы", report.Info, strings.Join(list, ", потом "), "")
+		if s.Moves > len(s.Codes) {
+			add("codes", "Ответы", report.Warn, fmt.Sprintf("%d, последний %s", s.Moves, list[len(list)-1]), "Страница раз за разом открывает себя заново")
+		} else {
+			add("codes", "Ответы", report.Info, strings.Join(list, ", потом "), "")
+		}
 	}
 	if m.Fail != 0 {
 		return out
 	}
 	note := ""
 	if m.First > 0 && m.Full > 0 {
-		note = fmt.Sprintf("Сама страница: первый байт %d мс, загрузка %s", m.First, ui.Short(time.Duration(m.Full)*time.Millisecond))
+		note = fmt.Sprintf("Сама страница: первый байт %d мс, загрузка %s", m.First, briefly(m.Full))
 	}
 	if m.Late {
 		add("time", "Загрузка", report.Warn, "Страница видна, но загрузка за 10 с не кончилась", "Что-то на ней отвечает очень долго или держит соединение")
@@ -343,6 +360,13 @@ func (s *visitSide) rows(host string) []oneoff.Row {
 	return out
 }
 
+func briefly(ms int64) string {
+	if ms < 1000 {
+		return fmt.Sprintf("%d мс", ms)
+	}
+	return seconds(ms)
+}
+
 func seconds(ms int64) string {
 	return strings.Replace(strconv.FormatFloat(float64(ms)/1000, 'f', 1, 64), ".", ",", 1) + " с"
 }
@@ -354,6 +378,8 @@ func visitTrouble(code int) string {
 		return "вместо страницы пришел файл"
 	case code == failCrash:
 		return "страница уронила браузер"
+	case code == failStuck:
+		return "страница зависла, ее скрипт не дает браузеру работать"
 	case code <= -1200 && code >= -1206:
 		return "сертификат не принят или нет защищенного соединения"
 	case code == -1022:
@@ -365,10 +391,11 @@ func visitTrouble(code int) string {
 		-1009: "нет сети"}[code], fmt.Sprintf("ошибка сети %d", code))
 }
 
-// jsonLines разбирает вывод процесса: по записи на строку, незнакомое пропускается.
+// jsonLines разбирает вывод процесса: по записи на строку, незнакомое и слишком длинное пропускается.
 type jsonLines[T any] struct {
 	rest []byte
 	each func(T)
+	over bool // остаток строки уже не нужен
 }
 
 func (l *jsonLines[T]) Write(b []byte) (int, error) {
@@ -376,7 +403,14 @@ func (l *jsonLines[T]) Write(b []byte) (int, error) {
 	for {
 		i := bytes.IndexByte(l.rest, '\n')
 		if i < 0 {
+			if l.over = l.over || len(l.rest) > lineLimit; l.over {
+				l.rest = nil
+			}
 			return len(b), nil
+		}
+		if l.over {
+			l.over, l.rest = false, l.rest[i+1:]
+			continue
 		}
 		var m T
 		if json.Unmarshal(l.rest[:i], &m) == nil {

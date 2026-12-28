@@ -165,13 +165,16 @@ func (a *desk) onceAPI(mux *http.ServeMux) {
 					a.visits.others(host)
 				}
 			case "start":
-				done = a.once.start(at, host, how)
+				if done = a.once.start(at, host, how); done {
+					a.visits.others(host)
+				}
 			case "visit":
 				if done = canVisit && a.once.obey(at, func() { a.once.open = host }); done {
 					a.visits.start(host)
 				}
 			case "all":
 				if done = a.once.start(at, host, how); done {
+					a.visits.others(host)
 					a.gather(host, q.Get("mode"))
 				}
 			case "base":

@@ -32,7 +32,7 @@ const row = (r) => h("div", { key: r.id, class: "v-row", "data-record": r.id }, 
 /** @param {VisitSide} s */
 const side = (s) => h("section", { key: s.side, class: "v-side", "data-side": s.side },
   h("h2", null, sides[s.side][0]),
-  s.busy ? h("div", { class: "info v-said" }, h("i", { class: "dot pulse" }), h("span", null, s.codes?.length ? `Ответ ${s.codes.join(", потом ")}, жду страницу...` : "Открываю..."))
+  s.busy ? h("div", { class: "info v-said" }, h("i", { class: "dot pulse" }), h("span", null, s.codes?.length ? `Ответ ${(s.moves ?? 0) > s.codes.length ? s.codes.at(-1) : s.codes.join(", потом ")}, жду страницу...` : "Открываю..."))
     : h("div", { class: `v-said ${tone(s.level)}` }, h("i", { class: `dot ${s.level}` }), h("b", { class: "sel" }, s.text)),
   s.shot && h("img", { class: `v-shot ${s.side}`, src: `/api/visit/shot?id=${s.shot}`, alt: sides[s.side][1] }),
   !!s.rows?.length && h("div", null, s.rows.map(row)));

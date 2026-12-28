@@ -12,6 +12,9 @@ class Shop(http.server.BaseHTTPRequestHandler):
     mode, asked = "gate", []
 
     def do_GET(self):
+        if self.path == "/204":
+            self.send_response(204)
+            return self.end_headers()
         if self.path != "/":
             found = self.path == "/dot.svg"
             if self.path == "/slow.js":
@@ -24,6 +27,8 @@ class Shop(http.server.BaseHTTPRequestHandler):
             return self.say(403 if Shop.mode == "wall" else 401, "<h1>Нельзя</h1>" if Shop.mode == "wall" else GATE)
         if Shop.mode == "slow":
             return self.say(200, HOME.replace("@META@", '<script async src="/slow.js"></script>'))
+        if Shop.mode in ("again", "away"):
+            return self.say(200, HOME.replace("@META@", "") + ("<script>location.reload()</script>" if Shop.mode == "again" else "<script>setTimeout(() => location.href = '/204', 300)</script>"))
         phone = "iPhone" in self.headers.get("User-Agent", "")
         self.say(200, HOME.replace("@META@", '<meta name="viewport" content="width=device-width">' if phone else ""))
 
@@ -76,6 +81,7 @@ def run(c, home):
     put("#once-own", "Cookie sid=topsecret")
     click("#once-go")
     ok("ошибка в заголовке названа, проверка не начата", wait("text('#once-own-about').includes('Имя: значение')") and view("!v.once?.busy && !v.once?.done"), js("text('.o-form')"))
+    ok("строка с настройками не вылезает", js("[...document.querySelectorAll('.o-line > *, .o-tune > *, .o-tune span, #once-about')].every(b => b.getBoundingClientRect().right <= $('main').getBoundingClientRect().right)"))
     shot("visit-tune-wrong")
     put("#once-own", "Cookie: sid=topsecret")
     click("#once-go")
@@ -114,6 +120,12 @@ def run(c, home):
     Shop.mode = "slow"
     click("#visit-go")
     ok("бесконечная загрузка не держит до упора", wait("!v.once.visit?.busy && v.once.visit?.sides?.every(s => s.text === 'Открывается: защита проверила браузер и пустила' && s.rows.some(r => r.id.endsWith('-time') && r.level === 'warn'))", 16, view), str(view("v.once.visit")))
+    Shop.mode = "away"
+    click("#visit-go")
+    ok("уход на пустой ответ не портит итог", wait("!v.once.visit?.busy && v.once.visit?.sides?.every(s => s.level === 'ok' && s.codes.join() === '200' && s.rows.some(r => r.id.endsWith('-time') && r.level === 'info'))", 12, view), str(view("v.once.visit")))
+    Shop.mode = "again"
+    click("#visit-go")
+    ok("вечная перезагрузка названа, ответы не копятся", wait("!v.once.visit?.busy && v.once.visit?.sides?.every(s => s.moves > 20 && s.codes.length === 6 && s.rows.some(r => r.id.endsWith('-codes') && r.note.includes('заново')))", 40, view), str(view("v.once.visit")))
     Shop.mode = "hang"
     click("#visit-go")
     wait("!!$('#visit-stop')")

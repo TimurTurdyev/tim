@@ -148,6 +148,7 @@ def run(c, home):
         size(width, 560)
         js("window.tim.go('sites')")
         ok(f"шапка со списком цела: {width}", js(whole), js("$('header').innerText"))
+        ok(f"строка проверки не вылезает: {width}", js("[...document.querySelectorAll('.o-line > *, #once-about')].every(b => b.getBoundingClientRect().right <= $('main').getBoundingClientRect().right)"))
         shot(f"once-head-{width}")
         js("(window.tim.go('now'), window.tim.open('sites'), 1)")
         ok(f"и со ссылкой назад: {width}", js("!!$('header .back')") and js(whole), js("$('header').innerText"))
