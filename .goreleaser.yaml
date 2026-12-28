@@ -51,6 +51,7 @@ archives:
       - docs/config.example.toml
       - docs/terminal.png
       - LICENSE
+      - NOTICE
       - THIRD-PARTY.txt
       - man/*.1
   - id: linux

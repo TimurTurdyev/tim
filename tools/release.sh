@@ -38,7 +38,7 @@ for file in "${files[@]}"; do
   name=$(basename "$file")
   mkdir "$tmp/$name"
   tar -xzf "$file" -C "$tmp/$name"
-  for text in LICENSE THIRD-PARTY.txt; do
+  for text in LICENSE NOTICE THIRD-PARTY.txt; do
     [ -n "$(find "$tmp/$name" -name "$text" -size +0)" ] || die "$name: нет $text"
   done
   ! grep -rqaF "$HOME/" "$tmp/$name" || die "$name: внутри пути этого Mac"

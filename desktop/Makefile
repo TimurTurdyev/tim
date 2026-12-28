@@ -35,7 +35,7 @@ ifeq ($(SYSTEM),Darwin)
 	done
 	iconutil -c icns build/app.iconset -o $(APP)/Contents/Resources/app.icns
 	../tools/licenses.sh
-	cp ../LICENSE ../THIRD-PARTY.txt $(APP)/Contents/Resources/
+	cp ../LICENSE ../NOTICE ../THIRD-PARTY.txt $(APP)/Contents/Resources/
 	codesign --force --sign - $(APP)
 endif
 
