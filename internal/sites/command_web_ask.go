@@ -46,7 +46,7 @@ func (f *askFlags) ask(host string) (oneoff.Ask, error) {
 		}
 		text = append(text, h)
 	}
-	a, err := oneoff.NewAsk(host, f.as, strings.Join(text, "\n"))
+	a, err := oneoff.NewAsk(host, f.as, text...)
 	if err != nil {
 		return a, ui.Errorf("%v", err)
 	}
