@@ -103,7 +103,7 @@ const facts = (s) => h("dl", { key: "facts", class: "sel" }, (s.checks ?? []).fi
 /** Наблюдение: как часто, сколько уже и что ответили последний раз. @param {Site} s @param {NonNullable<Site["follow"]>} f */
 const watching = (s, f) => h("div", { key: "follow", class: "log" },
   h("h2", null, `Слежу раз в ${span(f.every)}`),
-  h("div", { class: f.state === "down" ? "bad" : "" }, f.state === "down" ? `Лежит ${span((Date.now() - (f.held ?? 0)) / 1000)}` : f.state === "up" ? `Работает${f.count > 1 ? ` ${span((Date.now() - (f.held ?? 0)) / 1000)}` : ""}` : f.count ? "Ответа нет, проверяю еще раз" : "Жду первого ответа"),
+  h("div", { class: f.state === "down" && !f.hidden ? "bad" : "" }, f.hidden ? "Сайта не видно, вместо него отвечает защита" : f.state === "down" ? `Лежит ${span((Date.now() - (f.held ?? 0)) / 1000)}` : f.state === "up" ? `Работает${f.count > 1 ? ` ${span((Date.now() - (f.held ?? 0)) / 1000)}` : ""}` : f.count ? "Ответа нет, проверяю еще раз" : "Жду первого ответа"),
   f.count > 0 && h("div", { class: "dim small" }, `Последний ответ ${f.text}, ${ago(f.asked ?? 0)}`, h("br", null), `Всего ответов: ${f.count}, наблюдение начато ${ago(f.started)}`),
   h("div", { class: "dim small" }, "Пока tim запущен, даже с закрытым окном"),
   h("div", { class: "side" }, button("Остановить", "stop", "follow-stop", [s.name]), dialog("Интервал", "clock", "follow", s.name)));

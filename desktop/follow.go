@@ -9,6 +9,7 @@ import (
 	"github.com/TimurTurdyev/tim/internal/history"
 	"github.com/TimurTurdyev/tim/internal/sites"
 	"github.com/TimurTurdyev/tim/internal/watch"
+	"github.com/TimurTurdyev/tim/report"
 )
 
 // follow: наблюдение за одним сайтом. Живет, пока открыта программа, спрятанное окно ему не мешает.
@@ -25,6 +26,7 @@ type followView struct {
 	State   string `json:"state,omitempty"` // up или down, пусто - еще не ясно
 	Held    int64  `json:"held,omitempty"`
 	Count   int    `json:"count"`
+	Hidden  bool   `json:"hidden,omitempty"` // вместо сайта ответила его защита
 
 	open *opened
 }
@@ -36,7 +38,7 @@ func (a *desk) followOf(host string) *followView {
 		return nil
 	}
 	s := f.last
-	out := &followView{Every: int(s.Every.Seconds()), Started: millis(s.Since), Asked: millis(s.Asked), Text: s.Text, Held: millis(s.Held), Count: s.Count}
+	out := &followView{Every: int(s.Every.Seconds()), Started: millis(s.Since), Asked: millis(s.Asked), Text: s.Text, Held: millis(s.Held), Count: s.Count, Hidden: s.Level == report.Info}
 	switch s.State {
 	case watch.Up:
 		out.State = "up"

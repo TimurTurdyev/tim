@@ -67,7 +67,7 @@ type Answer struct {
 	Status int
 	Final  *url.URL
 	Took   time.Duration
-	Guard  *guard.Seen // вместо сайта ответила его защита от роботов
+	Guard  *guard.Seen // вместо сайта ответила его защита от роботов: работает ли он, по такому ответу не узнать
 }
 
 // OK: ответил кодом ниже 500.
@@ -93,13 +93,4 @@ func Ask(ctx context.Context, client *http.Client, address string) (Answer, erro
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
 	return Answer{resp.StatusCode, resp.Request.URL, took, guard.Look(resp.StatusCode, resp.Header, head)}, nil
-}
-
-// Probe: работает ли; detail - код и время или ошибка.
-func Probe(client *http.Client, address string) (ok bool, detail string, err error) {
-	a, err := Ask(context.Background(), client, address)
-	if err != nil {
-		return false, "", err
-	}
-	return a.OK(), a.String(), nil
 }

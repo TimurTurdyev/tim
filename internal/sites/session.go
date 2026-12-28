@@ -191,9 +191,11 @@ func (s *session) take(f Followed, every time.Duration) {
 			s.lost = fmt.Sprintf("переход в %s не записан в историю: %s", f.Asked.Format("15:04:05"), f.Err)
 		}
 	}
-	if f.Level == report.Bad {
+	switch f.Level {
+	case report.Bad:
 		s.fails++
-	} else {
+	case report.Info: // ответила защита, а не сайт
+	default:
 		s.good = f.Asked
 	}
 	s.last, s.saving, s.next = f, false, time.Now().Add(every)

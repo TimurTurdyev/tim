@@ -139,6 +139,12 @@ func (n now) verdict() (l level.Level, said, more string) {
 		return level.Skip, "Первого ответа еще нет", ""
 	case f.Count == 0:
 		return level.Skip, "Ни одного ответа не дождались", ""
+	case f.Level == level.Info:
+		more = "Работает ли он, по этому ответу не узнать"
+		if f.State == watch.Down {
+			more = "До этого был сбой с " + n.down.Format(clock) + ". Кончился ли он, отсюда не видно"
+		}
+		return level.Info, "Вместо сайта отвечает " + text, more
 	case f.State == watch.Down:
 		return level.Bad, "Сбой подтвержден: " + text, "Не отвечает как надо " + ui.Duration(n.until().Sub(n.down)) + ", с " + n.down.Format(clock)
 	case f.Level == level.Bad:
@@ -186,9 +192,9 @@ func (n now) until() time.Time {
 func (n now) held() (label, value string) {
 	span := ui.Duration(n.until().Sub(n.last.Held)) + ", с " + n.last.Held.Format(clock)
 	switch {
-	case n.last.State == watch.Down:
+	case n.last.State == watch.Down && n.last.Level != level.Info:
 		return "держится", "лежит " + span
-	case n.last.Level != level.Bad:
+	case n.last.State == watch.Up && n.last.Level > level.Info && n.last.Level != level.Bad:
 		return "держится", "отвечает " + span
 	case n.good.IsZero():
 		return "успех", "в этом сеансе еще не было"

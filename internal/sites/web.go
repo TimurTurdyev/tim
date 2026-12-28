@@ -1,6 +1,7 @@
 package sites
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -47,7 +48,7 @@ func watchSite(arg string, o watchOptions) error {
 	url := withScheme(arg)
 	client := &http.Client{Timeout: o.timeout}
 	var tr watch.Tracker
-	probes, fails := 0, 0
+	probes, fails, guarded := 0, 0, false
 	start := time.Now()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt)
@@ -55,16 +56,24 @@ func watchSite(arg string, o watchOptions) error {
 	defer ticker.Stop()
 	ui.Println(ui.Dim("слежу за " + url + " раз в " + o.every.String() + "; Ctrl-C - выход"))
 	for {
-		ok, detail, err := watch.Probe(client, url)
+		a, err := watch.Ask(context.Background(), client, url)
+		ok, detail := err == nil && a.OK(), a.String()
 		if err != nil {
 			detail = ui.ShortErr(err)
 		}
 		probes++
-		if !ok {
+		switch {
+		case a.Guard != nil:
+			if !guarded {
+				ui.Println(time.Now().Format("15:04:05") + "  " + ui.Warn("сайта не видно") + "  вместо него отвечает защита " + a.Guard.Name + ui.Dim("  работает ли он, отсюда не узнать"))
+			}
+		case !ok:
 			fails++
 		}
-		if ev, changed := tr.Observe(ok, time.Now()); changed {
-			reportChange(url, ev, detail, o.quiet)
+		if guarded = a.Guard != nil; !guarded {
+			if ev, changed := tr.Observe(ok, time.Now()); changed {
+				reportChange(url, ev, detail, o.quiet)
+			}
 		}
 		select {
 		case <-stop:

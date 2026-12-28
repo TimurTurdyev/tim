@@ -86,11 +86,13 @@ func (w follower) follow(ctx context.Context, host string, every time.Duration, 
 		f.Asked, f.Took, f.Err = asked, time.Since(asked), nil
 		f.Count++
 		f.Level, f.Text = followed(host, a, err)
-		if ev, changed := tr.Observe(err == nil && a.OK(), time.Now()); changed {
-			f.State, f.Held = ev.To, ev.At
-			f.Err = w.turned(f, ev, listed)
-			if ctx.Err() != nil {
-				return
+		if a.Guard == nil {
+			if ev, changed := tr.Observe(err == nil && a.OK(), time.Now()); changed {
+				f.State, f.Held = ev.To, ev.At
+				f.Err = w.turned(f, ev, listed)
+				if ctx.Err() != nil {
+					return
+				}
 			}
 		}
 		tell(f)

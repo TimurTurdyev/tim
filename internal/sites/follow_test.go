@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,6 +65,39 @@ func TestFollow(t *testing.T) {
 	Follow(ctx, "shop.invalid", time.Millisecond, listed, func(Followed) { stop() })
 	if after, _ := history.List("shop.invalid"); len(after) != 3 {
 		t.Errorf("убранный сайт попал в журнал: %d", len(after))
+	}
+}
+
+// Защита отвечает и за упавший сайт: ее страница не поднимает его и не роняет.
+func TestFollowBehindGuard(t *testing.T) {
+	t.Setenv("TIM_STATE_DIR", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	gate := fakenet.Site{Status: 503, Body: `<script src="/__qrator/qauth.js"></script>`}
+	answers := []fakenet.Site{gate, gate, gate, {Status: 502}, {Status: 502}, gate, {Status: 200}}
+	want := []watch.State{watch.Unknown, watch.Unknown, watch.Unknown, watch.Unknown, watch.Down, watch.Down, watch.Up}
+	var i atomic.Int32
+	n, err := fakenet.New(func() map[string]fakenet.Site {
+		site := answers[min(int(i.Load()), len(answers)-1)]
+		site.Addrs = []string{"192.0.2.17"}
+		return map[string]fakenet.Site{"shop.invalid": site}
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webnet.Use(n)
+	defer webnet.Use(webnet.Net{})
+	ctx, stop := context.WithCancel(context.Background())
+	Follow(ctx, "shop.invalid", time.Millisecond, time.Now(), func(f Followed) {
+		at := int(i.Load())
+		if f.State != want[at] || (f.Level == report.Info) != (answers[at].Body != "") {
+			t.Errorf("%d: %+v", at, f)
+		}
+		if i.Add(1); at+1 == len(answers) {
+			stop()
+		}
+	})
+	if list, err := history.List("shop.invalid"); err != nil || len(list) != 2 {
+		t.Errorf("%v %+v", err, list)
 	}
 }
 
