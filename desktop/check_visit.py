@@ -14,12 +14,16 @@ class Shop(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/":
             found = self.path == "/dot.svg"
+            if self.path == "/slow.js":
+                time.sleep(14)
             return self.say(200 if found else 404, DOT if found else "", "image/svg+xml")
         Shop.asked.append((self.headers.get("User-Agent", ""), self.headers.get("Cookie", "")))
         if Shop.mode == "hang":
             time.sleep(6)
         if Shop.mode == "wall" or Shop.mode == "gate" and "pass=1" not in self.headers.get("Cookie", ""):
             return self.say(403 if Shop.mode == "wall" else 401, "<h1>Нельзя</h1>" if Shop.mode == "wall" else GATE)
+        if Shop.mode == "slow":
+            return self.say(200, HOME.replace("@META@", '<script async src="/slow.js"></script>'))
         phone = "iPhone" in self.headers.get("User-Agent", "")
         self.say(200, HOME.replace("@META@", '<meta name="viewport" content="width=device-width">' if phone else ""))
 
@@ -107,6 +111,9 @@ def run(c, home):
     click("#card-visit")
     click("#visit-go")
     ok("отказ назван отказом", wait("!v.once.visit?.busy && v.once.visit?.sides?.every(s => s.text.includes('тоже не пустили: код 403'))", 40, view), str(view("v.once.visit")))
+    Shop.mode = "slow"
+    click("#visit-go")
+    ok("бесконечная загрузка не держит до упора", wait("!v.once.visit?.busy && v.once.visit?.sides?.every(s => s.text === 'Открывается: защита проверила браузер и пустила' && s.rows.some(r => r.id.endsWith('-time') && r.level === 'warn'))", 16, view), str(view("v.once.visit")))
     Shop.mode = "hang"
     click("#visit-go")
     wait("!!$('#visit-stop')")

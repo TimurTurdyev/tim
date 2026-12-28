@@ -4,19 +4,20 @@
 // Сколько страница должна простоять без новых переходов, чтобы считать ее открытой, и сколько ждать, если она пустая или с
 // кодом ошибки: за это время защита от роботов проверяет браузер и пускает дальше.
 static const double calm = 1.5, patience = 9;
+// У части сайтов загрузка не кончается никогда: страницу, которая уже видна, дольше не ждем.
+static const double enough = 10;
 
 static NSString *const facts =
 	@"(() => { const n = performance.getEntriesByType('navigation')[0], imgs = [...document.images], root = document.documentElement, text = (document.body?.innerText ?? '').trim();"
 	 "return { title: document.title, host: location.host, text: text.length, images: imgs.length, broken: imgs.filter(i => i.complete && !i.naturalWidth && i.currentSrc).length,"
-	 "wide: Math.max(0, root.scrollWidth - innerWidth), viewport: !!document.querySelector('meta[name=viewport]'), files: performance.getEntriesByType('resource').length,"
-	 "first: Math.round(n?.responseStart ?? 0), ready: Math.round(n?.domContentLoadedEventEnd ?? 0), full: Math.round(n?.loadEventEnd ?? 0),"
+	 "wide: Math.max(0, root.scrollWidth - innerWidth), viewport: !!document.querySelector('meta[name=viewport]'),"
+	 "first: Math.round(n?.responseStart ?? 0), full: Math.round(n?.loadEventEnd ?? 0),"
 	 "captcha: text.length < 2000 && !!document.querySelector('iframe[src*=captcha i], iframe[src*=\"challenges.cloudflare.com\"], [id*=captcha i], [class*=captcha i]') && [...document.querySelectorAll('iframe[src*=captcha i], iframe[src*=\"challenges.cloudflare.com\"], [id*=captcha i], [class*=captcha i]')].some(e => e.getBoundingClientRect().height > 20),"
-	 "errors: (window.timSeen?.errors ?? []).slice(0, 5), failed: window.timSeen?.errors.length ?? 0, lost: window.timSeen?.lost ?? 0 } })()";
+	 "errors: (window.timSeen?.errors ?? []).slice(0, 5), failed: window.timSeen?.errors.length ?? 0 } })()";
 
 // Живет в отдельном мире: страница его не видит и ничего в нем не поменяет.
 static NSString *const watcher =
-	@"window.timSeen = { errors: [], lost: 0 }; addEventListener('error', (e) => { if (e.target instanceof Element) timSeen.lost++;"
-	 "else timSeen.errors.push(String(e.message).slice(0, 200)); }, true);";
+	@"window.timSeen = { errors: [] }; addEventListener('error', (e) => { timSeen.errors.push(String(e.message).slice(0, 200)); });";
 
 @interface Visit : NSObject <WKNavigationDelegate, WKUIDelegate>
 @property (nonatomic) WKWebView *web;
@@ -69,7 +70,7 @@ static void tell(NSDictionary *what) {
 		if (self.over) return;
 		NSDictionary *f = [got isKindOfClass:NSDictionary.class] ? got : @{};
 		BOOL thin = [self.codes.lastObject[@"code"] integerValue] >= 400 || [f[@"text"] integerValue] < 40;
-		if (!late && thin && -self.opened.timeIntervalSinceNow < patience) { [self wait:1]; return; }
+		if (!late && thin && self.opened && -self.opened.timeIntervalSinceNow < patience) { [self wait:1]; return; }
 		self.over = YES;
 		NSMutableDictionary *out = [f mutableCopy];
 		out[@"side"] = self.side; out[@"over"] = @YES; out[@"late"] = late && !self.opened ? @YES : @NO; out[@"ms"] = self.opened ? @((long)([self.opened timeIntervalSinceDate:self.start] * 1000)) : self.ms;
@@ -106,7 +107,11 @@ static void tell(NSDictionary *what) {
 	ok(r.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
 }
 
-- (void)webView:(WKWebView *)w didStartProvisionalNavigation:(WKNavigation *)n { self.wave++; }
+- (void)webView:(WKWebView *)w didStartProvisionalNavigation:(WKNavigation *)n { self.wave++; self.opened = nil; }
+- (void)webView:(WKWebView *)w didCommitNavigation:(WKNavigation *)n {
+	int mine = self.wave;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, enough * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (self.wave == mine) [self look:YES]; });
+}
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n { self.opened = [NSDate date]; [self wait:calm]; }
 - (void)webView:(WKWebView *)w didFailNavigation:(WKNavigation *)n withError:(NSError *)e { if (e.code != NSURLErrorCancelled) { self.opened = [NSDate date]; [self wait:calm]; } }
 - (void)webView:(WKWebView *)w didFailProvisionalNavigation:(WKNavigation *)n withError:(NSError *)e { if (e.code != NSURLErrorCancelled && ![e.domain isEqual:@"WebKitErrorDomain"]) [self fail:e.code]; else if (self.opened) [self wait:calm]; }

@@ -61,13 +61,11 @@ type visitLine struct {
 	Broken   int      `json:"broken"`
 	Wide     int      `json:"wide"`
 	Viewport bool     `json:"viewport"`
-	Files    int      `json:"files"`
 	First    int64    `json:"first"`
 	Full     int64    `json:"full"`
 	Captcha  bool     `json:"captcha"`
 	Errors   []string `json:"errors"`
 	Failed   int      `json:"failed"`
-	Lost     int      `json:"lost"`
 	Shot     string   `json:"shot"`
 }
 
@@ -276,8 +274,6 @@ func (s *visitSide) judge(g *guard.Seen) (report.Level, string) {
 		return report.Warn, "Сайт не ответил за " + ui.Short(visitLimit)
 	case m.Text < thinText && m.Images == 0:
 		return report.Warn, "Ответ пришел, но страница пустая"
-	case m.Late:
-		return report.Warn, "Страница не догрузилась за " + ui.Short(visitLimit)
 	case s.Codes[0] >= 400 || g != nil:
 		return report.OK, "Открывается: защита проверила браузер и пустила"
 	}
@@ -304,7 +300,11 @@ func (s *visitSide) rows(host string) []oneoff.Row {
 	if m.First > 0 && m.Full > 0 {
 		note = fmt.Sprintf("Сама страница: первый байт %d мс, загрузка %s", m.First, ui.Short(time.Duration(m.Full)*time.Millisecond))
 	}
-	add("time", "Готова за", report.Info, seconds(m.Ms), note)
+	if m.Late {
+		add("time", "Загрузка", report.Warn, "Страница видна, но загрузка за 10 с не кончилась", "Что-то на ней отвечает очень долго или держит соединение")
+	} else {
+		add("time", "Готова за", report.Info, seconds(m.Ms), note)
+	}
 	if t := strings.TrimSpace(ui.Plain(m.Title)); t != "" {
 		add("title", "Заголовок", report.Info, t, "")
 	}
@@ -319,9 +319,14 @@ func (s *visitSide) rows(host string) []oneoff.Row {
 		add("images", "Картинки", l, text, "")
 	}
 	if m.Failed > 0 {
-		l := make([]string, 0, len(m.Errors))
+		var l []string
 		for _, e := range m.Errors {
-			l = append(l, ui.Plain(e))
+			if e = ui.Plain(e); e == "Script error." {
+				e = "в скрипте с другого сайта, подробностей браузер не дает"
+			}
+			if !slices.Contains(l, e) {
+				l = append(l, e)
+			}
 		}
 		add("errors", "Скрипты", report.Warn, ui.Count(m.Failed, "ошибка", "ошибки", "ошибок"), strings.Join(l, "; "))
 	}
