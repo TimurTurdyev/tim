@@ -98,6 +98,7 @@ func serverReport(s serverState) report.Report {
 		for _, it := range items {
 			out.Blocks = append(out.Blocks, report.Note(newWhat(it)+" - "+newText(it)))
 		}
+		out.Blocks = append(out.Blocks, report.Note("свое - tim server "+s.Target+" --accept"))
 	}
 	var list report.Findings
 	for _, c := range s.Findings {

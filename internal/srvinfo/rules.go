@@ -20,7 +20,7 @@ var usualPorts = map[int]bool{22: true, 80: true, 443: true, 25: true, 465: true
 // Подсказки, общие для нескольких находок.
 const (
 	fixProtect = "apt install fail2ban - бережёт ssh сразу после установки; нужны общие чёрные списки - CrowdSec"
-	fixSSHD    = "Сначала проверь в отдельной сессии вход по ключу и доступ к sudo. Затем отключи вход по паролю и прямой вход root в sshd_config. Проверь конфигурацию перед применением."
+	fixSSHD    = "сначала во второй сессии проверить вход по ключу не под root и sudo; потом в /etc/ssh/sshd_config: PermitRootLogin no, PasswordAuthentication no; применить: sshd -t && systemctl reload ssh"
 	fixMemory  = "ps aux --sort=-rss | head; лишнее - остановить, иначе добавить память"
 )
 
@@ -107,17 +107,17 @@ func (f *findings) system(r Report) {
 			"убрать из списка: systemctl reset-failed; fwupd на VPS можно выключить: systemctl mask fwupd-refresh.timer")
 	}
 	if r.Reboot {
-		why := "После обновлений система запросила перезагрузку."
+		why := "после обновлений система просит перезагрузку"
 		for _, p := range r.RebootPkgs {
 			if p == "libc6" || strings.HasPrefix(p, "linux-image") {
-				why = "Обновлены ядро или libc. До перезагрузки используется старая версия."
+				why = "обновлены ядро или libc, до перезагрузки работает старая версия"
 				break
 			}
 		}
 		if st := staleText(r); st != "" {
-			why += " Еще " + st + "."
+			why += "; " + st
 		}
-		f.add("перезагрузка", level.Warn, "нужна после обновлений", why, "Запланируй перезагрузку на время низкой нагрузки. Проверь доступность сервисов после запуска.")
+		f.add("перезагрузка", level.Warn, "нужна", why, "reboot в тихое время, потом проверить, что сервисы поднялись")
 	} else if st := staleText(r); st != "" {
 		f.add("перезапуск", level.Warn, strconv.Itoa(len(r.Watch.Stale))+" служб", st+": после обновления держат старые библиотеки",
 			"systemctl restart <служба> по каждой или needrestart -r a")
@@ -173,15 +173,15 @@ func (f *findings) access(r Report) {
 			"проверить руками: sudo sshd -T | grep -Ei 'passwordauthentication|permitrootlogin'")
 	} else if !r.NoSudoSSHD {
 		if r.SSHD["permitrootlogin"] == "yes" && password {
-			f.add("sshd", level.Bad, "разрешен вход root по паролю", "Включен вход по паролю, в том числе для root (PermitRootLogin yes). Подбор пароля root дает полный доступ к серверу.", fixSSHD)
+			f.add("sshd", level.Bad, "root по паролю", "включен вход по паролю, в том числе для root (PermitRootLogin yes): подобранный пароль root дает полный доступ к серверу", fixSSHD)
 		} else if password {
-			f.add("sshd", level.Warn, "вход по паролю", "Пароли пользователей можно подбирать.", fixSSHD)
+			f.add("sshd", level.Warn, "вход по паролю", "включен вход по паролю: пароли пользователей можно подбирать", fixSSHD)
 		}
 	}
 	switch {
 	case r.Fail2ban || r.CrowdSec:
 	case password || r.NoSudoSSHD && !KeyOnly(r):
-		f.add("защита", level.Warn, "проверь лимит попыток входа", "На сервере не обнаружены работающие fail2ban или CrowdSec.", "Проверь, где ограничены попытки входа по SSH. Если ограничений нет, настрой fail2ban или CrowdSec.")
+		f.add("защита", level.Warn, "нет fail2ban и CrowdSec", "не видно, чтобы кто-то ограничивал перебор паролей по ssh: fail2ban и CrowdSec не работают", "если перебор не ограничен в другом месте, например у хостинга: "+fixProtect)
 	default:
 		f.add("защита", level.Info, "вход только по ключу", "нет ни fail2ban, ни CrowdSec, но вход только по ключу: перебор не опасен, fail2ban уберёт шум из журнала", fixProtect)
 	}

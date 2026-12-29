@@ -198,6 +198,9 @@ func twinsReport(domain string, checked int, found []twins.Twin) report.Report {
 		}
 		table.Rows = append(table.Rows, []any{t.Name, t.How, mail, strings.Join(t.IPs, ", ")})
 	}
-	summary := fmt.Sprintf("Найдено в DNS %d из %d", len(found), checked)
-	return report.Report{Title: domain, Blocks: []report.Block{report.Note(summary), table}}
+	out := report.Report{Title: domain, Blocks: []report.Block{report.Note(fmt.Sprintf("Найдено в DNS %d из %d", len(found), checked))}}
+	if len(found) > 0 {
+		out.Blocks = append(out.Blocks, table)
+	}
+	return out
 }

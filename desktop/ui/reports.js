@@ -59,13 +59,16 @@ const groups = [
   ["bad", "В первую очередь"], ["warn", "Стоит проверить"], ["skip", "Не удалось проверить"], ["info", "К сведению"], ["ok", "В порядке"],
 ];
 
+/** Подсказка бывает и командой, ее регистр не трогаем. @param {string} s */
+const upper = (s) => /^[а-я]/.test(s) ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+
 /** @param {Finding} f */
 function issue(f) {
   const area = f.area ?? "";
-  const label = area === "sshd" ? "SSH" : area.charAt(0).toUpperCase() + area.slice(1);
+  const label = area === "sshd" ? "SSH" : upper(area);
   return `<div class="run-issue"><div><b>${esc(label)}${label ? ": " : ""}${esc(f.text)}</b>${
-    f.why && f.why !== f.text ? `<p>${esc(f.why)}</p>` : ""}</div>${
-    f.fix ? `<div><span class="dim small">Что сделать</span><p>${esc(f.fix)}</p></div>` : ""}</div>`;
+    f.why && f.why !== f.text ? `<p>${esc(upper(f.why))}</p>` : ""}</div>${
+    f.fix ? `<div><span class="dim small">Что сделать</span><p>${esc(upper(f.fix))}</p></div>` : ""}</div>`;
 }
 
 /** @param {Block[]} blocks */
@@ -85,7 +88,7 @@ function machine(blocks) {
 /** @param {string} line @param {Report} report */
 export function detail(line, report) {
   const blocks = report.blocks ?? [];
-  if (similar(line) && report.title && blocks.some((b) => b.table)) return twins(report.title, blocks);
+  if (similar(line) && report.title) return twins(report.title, blocks);
   if (server(line)) return machine(blocks);
   return "";
 }
