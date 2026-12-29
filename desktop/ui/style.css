@@ -61,6 +61,7 @@ footer a { display: flex; align-items: center; gap: 8px; border-radius: 4px; } f
 .hops, .log { width: 100%; border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 4px; justify-items: start; } .hops ol, .log ol { list-style: none; padding: 0; width: 100%; } .log dl { width: 100%; } dt.sub { padding-left: 12px; }
 .hop { display: grid; grid-template-columns: 8px 82px minmax(0, 1fr); gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .hop:first-child { border: 0; } .hop b { font-weight: 500; } .hop .dot, .log li .dot { margin-top: 5px; } .hop.is-wait .dot, .hop.is-skip .dot { background: none; border: 1px solid; }
 .hop.is-ask .dot { animation: pulse 1s ease-in-out infinite alternate; } .log li { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 8px; padding: 4px 0; overflow-wrap: anywhere; }
+.hop-result { display: grid; gap: 4px; background: var(--soft); border-radius: 8px; padding: 8px 12px; width: 100%; }
 
 .watched { display: flex; align-items: center; gap: 8px; min-width: 0; } .watched .info { display: grid; }
 /* Наблюдение за сервером: три графика друг под другом, у каждого своя шкала. */
@@ -90,7 +91,23 @@ dl { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 4px 12px; f
 /* Отчет: строка длиннее 860 читается хуже, остальная ширина пустая */
 .mod { display: flex; flex-direction: column; gap: 16px; padding: 8px; max-width: 876px; } .mod > * { flex: none; } .mod dl { grid-template-columns: fit-content(200px) minmax(0, 1fr); column-gap: 20px; }
 .fail { padding: 12px; border-radius: 8px; background: color-mix(in srgb, var(--danger) 10%, transparent); } .steps { display: flex; flex-wrap: wrap; gap: 8px; }
-.out { font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-text { font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-lead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; overflow-wrap: anywhere; }
+.run-lead strong { font: 600 17px/24px var(--mono); }
+.run-hint { padding: 12px 16px; border-left: 3px solid var(--accent); background: var(--soft); border-radius: 6px; }
+.twins { width: 100%; table-layout: fixed; border-collapse: collapse; overflow-wrap: anywhere; }
+.twins th { font-weight: 500; text-align: left; color: var(--dim); padding-bottom: 8px; }
+.twins th:first-child { width: 42%; } .twins th:nth-child(2) { width: 20%; } .twins th:last-child { width: 32px; }
+.twins td { border-block: 1px solid var(--line); padding: 12px 8px 12px 0; vertical-align: top; }
+.twins .copy { opacity: 1; } .twins .copy:hover { color: var(--text); }
+.twin-name { font: 600 13px/20px var(--mono); } .twin-name mark { color: var(--amber); background: color-mix(in srgb, currentColor 14%, transparent); border-radius: 2px; }
+.twin-name i { border-left: 2px solid var(--amber); } .twin-ips { font: 12px/20px var(--mono); }
+.mx { display: inline-flex; gap: 4px; align-items: center; }
+.run-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.run-metrics > div, .run-notes { display: grid; gap: 4px; align-content: start; overflow-wrap: anywhere; }
+.run-group h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.run-issue { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 288px), 1fr)); gap: 8px 24px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.run-issue p { margin-top: 4px; } .run-issue:last-child { padding-bottom: 0; }
 .copy { height: 18px; padding: 0 4px; margin-left: 4px; border: 0; background: none; color: var(--faint); vertical-align: middle; opacity: .5; } dd:hover .copy, .copy:focus { opacity: 1; } .copy svg { width: 12px; height: 12px; }
 .table { display: grid; } .table > div { display: grid; gap: 12px; height: 28px; align-items: center; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; } .table > div:first-child { height: 24px; border: 0; color: var(--dim); }
 

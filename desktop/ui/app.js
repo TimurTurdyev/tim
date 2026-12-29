@@ -7,6 +7,7 @@ import * as once from "./once.js";
 import * as overview from "./overview.js";
 import * as pulse from "./pulse.js";
 import * as requests from "./requests.js";
+import * as reports from "./reports.js";
 import * as runs from "./runs.js";
 import * as sites from "./sites.js";
 import * as siteList from "./sitelist.js";
@@ -208,7 +209,7 @@ const note = (from, ref) => returned && noteOf(returned.left, data, from, ref);
 /** @param {string} line */
 function drawRun(line) {
   const r = data.runs?.find((x) => x.line === line), have = runs.result(line, r, redraw), rep = have?.report, v = rep?.verdict;
-  put($("header"), `${backLink()}<h1 class="cut">${esc(line.replace(" --fast", ""))}</h1><span class="grow cut ${v?.level ?? ""}">${esc(v?.text)}</span>${r?.busy ? views.button("Остановить", "stop", "halt", [line]) : views.runButton("Повторить", line, "", "refresh")}`);
+  put($("header"), `${backLink()}<h1 class="cut" title="${esc(line)}">${esc(reports.title(line))}</h1><span class="grow cut ${v?.level ?? ""}">${esc(v?.text)}</span>${r?.busy ? views.button("Остановить", "stop", "halt", [line]) : views.runButton("Повторить", line, "", "refresh")}`);
   put($(".cols"), "");
   put($(".scroll"), views.runPage(r, have));
   put($("footer"), `<span>${r?.busy ? `выполняю, ${span((Date.now() - r.started) / 1000)}` : age(r?.at ?? 0)}</span>`);
@@ -477,7 +478,7 @@ function backLink() {
   const p = trail.at(-1);
   const up = inner.find((x) => x.id === at);
   if (!p) return up ? `<button class="back" data-go="${up.of}">${icon("back")}<span class="cut">${sections.find((s) => s.id === up.of)?.title}</span></button>` : "";
-  const title = p.search ? p.search.query.trim() ? `Поиск: ${p.search.query.trim()}` : "Поиск" : p.at === "tools" ? tools.name(p.id) : p.at === "once" ? p.id ?? "" : places.find((s) => s.id === p.at)?.title ?? data.mods?.find((m) => `mod:${m.name}` === p.at)?.title ?? p.at.slice(4).replace(" --fast", "");
+  const title = p.search ? p.search.query.trim() ? `Поиск: ${p.search.query.trim()}` : "Поиск" : p.at === "tools" ? tools.name(p.id) : p.at === "once" ? p.id ?? "" : places.find((s) => s.id === p.at)?.title ?? data.mods?.find((m) => `mod:${m.name}` === p.at)?.title ?? reports.title(p.at.slice(4), true);
   return `<button class="back" data-back title="Назад (Esc)">${icon("back")}<span class="cut">${esc(title)}</span></button>`;
 }
 

@@ -13,6 +13,8 @@ import (
 	"github.com/TimurTurdyev/tim/internal/sshx"
 	"github.com/TimurTurdyev/tim/internal/stats"
 	"github.com/TimurTurdyev/tim/internal/ui"
+	"github.com/TimurTurdyev/tim/internal/view"
+	"github.com/TimurTurdyev/tim/report"
 )
 
 // serverTimeout: сколько ждать ssh и скрипт отчёта.
@@ -45,6 +47,9 @@ func printServer(target string, asJSON bool) error {
 			New      []baseline.Item `json:"new"`
 		}{r, findings, baseline.Pending(object(target))})
 	}
+	if ui.Captured() {
+		return view.Show(serverReport(s), false)
+	}
 	ui.Println(ui.Label(target) + "  " + ui.Dim(summaryLine(r)))
 	if text, lvl, ok := forecast(target); ok && lvl == level.OK {
 		ui.Println("  " + ui.Pad("прогноз", 14) + text)
@@ -56,6 +61,54 @@ func printServer(target string, asJSON bool) error {
 	}
 	printFindings(findings)
 	return nil
+}
+
+func serverReport(s serverState) report.Report {
+	r := s.Report
+	out := report.Report{Title: s.Target}
+	var stats report.Facts
+	if r.OS != "" {
+		stats = append(stats, report.Fact{Key: "Система", Value: r.OS})
+	}
+	if r.Uptime > 0 {
+		stats = append(stats, report.Fact{Key: "Без перезагрузки", Value: ui.Duration(r.Uptime)})
+	}
+	if r.Cores > 0 {
+		load := fmt.Sprintf("%.2f / %s", r.Load[1], ui.Count(r.Cores, "ядро", "ядра", "ядер"))
+		stats = append(stats, report.Fact{Key: "Нагрузка за 5 мин", Value: load})
+	}
+	if r.MemTotal > 0 {
+		used := ui.Bytes(r.MemTotal-r.MemAvail) + " из " + ui.Bytes(r.MemTotal)
+		stats = append(stats, report.Fact{Key: "Занято памяти", Value: used})
+	}
+	if d, ok := r.Root(); ok {
+		stats = append(stats, report.Fact{Key: "Корневой раздел", Value: fmt.Sprintf("Занято %d%%", d.Pct)})
+	}
+	if len(stats) > 0 {
+		out.Blocks = append(out.Blocks, stats)
+	}
+	if text, lvl, ok := forecast(s.Target); ok && lvl == level.OK {
+		out.Blocks = append(out.Blocks, report.Note(text))
+	}
+	if s.Remembered != "" {
+		out.Blocks = append(out.Blocks, report.Note(s.Remembered))
+	}
+	if items := baseline.Pending(object(s.Target)); len(items) > 0 {
+		out.Blocks = append(out.Blocks, report.Heading("Новое с "+baseline.Since(items).Local().Format("02.01 15:04")))
+		for _, it := range items {
+			out.Blocks = append(out.Blocks, report.Note(newWhat(it)+" - "+newText(it)))
+		}
+	}
+	var list report.Findings
+	for _, c := range s.Findings {
+		list = append(list, c.Finding())
+	}
+	if len(list) == 0 {
+		out.Blocks = append(out.Blocks, report.Note("Замечаний нет"))
+	} else {
+		out.Blocks = append(out.Blocks, list)
+	}
+	return out
 }
 
 // evaluate: находки по отчёту и по журналу замеров - если место кончается, это тоже находка;

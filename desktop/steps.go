@@ -69,7 +69,7 @@ func (a *desk) stepsOf(host string) *stepsView {
 	case last == nil:
 		return nil
 	default:
-		out.Started, out.Ended, out.Level, out.Text, out.Fix = millis(last.Started), millis(last.Ended), last.Level, last.Text, last.Fix
+		out.Started, out.Ended, out.Level, out.Text, out.Fix = millis(last.Started), millis(last.Ended), last.Level, stepsSummary(last), last.Fix
 		out.Redirect, out.Proxy, out.Tunnel = last.Redirect, last.Proxy, last.Way != nil && last.Way.Tunnel
 		out.Caveats = last.Caveats()
 		if last.Stop != "" {
@@ -85,6 +85,13 @@ func (a *desk) stepsOf(host string) *stepsView {
 		out.List = append(out.List, one)
 	}
 	return out
+}
+
+func stepsSummary(r *reach.Result) string {
+	if http := r.Step(reach.HTTP); r.Level == report.OK && r.Redirect == "" && http.State == reach.Done {
+		return "Сайт ответил. HTTP " + http.Text
+	}
+	return r.Text
 }
 
 // ofSteps: проверка с прокси и остановленная о сайте ничего не сказали.
@@ -107,6 +114,7 @@ func (a *desk) runSteps(host string) {
 		return
 	}
 	if !slices.Contains(sites.Hosts(cfg), host) {
+		a.say("Проверка не начата: сайта уже нет в списке")
 		return
 	}
 	ctx, stop := context.WithCancel(context.Background())
@@ -122,7 +130,7 @@ func (a *desk) runSteps(host string) {
 		return
 	}
 	a.showSite(host, 0)
-	_, err = sites.Steps(ctx, cfg, since, host, history.App, func(s reach.Step) {
+	result, err := sites.Steps(ctx, cfg, since, host, history.App, func(s reach.Step) {
 		a.mu.Lock()
 		mine := a.probes[host] == p
 		if i := slices.IndexFunc(p.steps, func(o reach.Step) bool { return o.ID == s.ID }); i >= 0 {
@@ -141,7 +149,11 @@ func (a *desk) runSteps(host string) {
 	a.mu.Unlock()
 	if mine {
 		a.showSite(host, 0)
-		a.unsaved(err)
+		if err != nil {
+			a.unsaved(err)
+		} else if !result.Canceled {
+			a.say(host + " - " + stepsSummary(result))
+		}
 	}
 }
 
@@ -154,6 +166,7 @@ func (a *desk) stopSteps(host string) {
 	if p != nil {
 		p.stop()
 		a.showSite(host, 0)
+		a.say(host + ": проверка по шагам остановлена")
 	}
 }
 

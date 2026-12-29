@@ -1,5 +1,6 @@
 // Разделы окна: данные на входе, разметка на выходе. Состояния здесь нет.
 import { ago, bytes, count, esc, icon, span } from "./html.js";
+import * as reports from "./reports.js";
 
 /** @import { Block, Cell, Column, Disk, Finding, Login, Mod, Place, Port, Result, Run, Server, Site, Trouble, Update, View } from "./types.js" */
 /** @import { Ghost, Note } from "./told.js" */
@@ -32,7 +33,7 @@ export const button = (label, ic, what, args = [], cls = "") =>
 /** @type {Record<string, string>} */
 const lineIcons = { domain: "globe", mail: "mail", cert: "lock", why: "search", audit: "shield", server: "server", port: "plug", disk: "disk", top: "chip", hw: "chip" };
 /** Значок разбора по его команде. @param {string} line */
-export const lineIcon = (line) => line.endsWith("--attacks") ? "shield" : lineIcons[line.split(" ")[0] ?? ""] ?? "report";
+export const lineIcon = (line) => reports.similar(line) ? "swap" : line.endsWith("--attacks") ? "shield" : lineIcons[line.split(" ")[0] ?? ""] ?? "report";
 
 /** Кнопка разбора: команда tim выполняется, отчет открывается в окне. @param {string} label @param {string} line */
 export const runButton = (label, line, cls = "", ic = lineIcon(line)) => `<button class="${cls}" data-run="${esc(line)}" title="tim ${esc(line)}">${icon(ic)}${esc(label)}</button>`;
@@ -65,7 +66,7 @@ export function nav(v, at, key) {
     link("now", "Сейчас", "pulse", badge(urgent(v).length, urgent(v).some((t) => t.level === "bad") ? "bad" : "warn")) +
     link("ports", "Порты", "plug", badge(forgotten(v).length, "warn")) + link("sites", "Веб", "globe", badge((v.sites ?? []).filter((s) => s.group === 0).length, "bad")) +
     link("servers", "Серверы", "server", badge(troubled(v).length, "bad")) + link("disk", "Диск", "disk", v.disk.busy ? '<i class="dot info pulse"></i>' : "") + link("tools", "Инструменты", "tools", "") + link("requests", "Запросы", "send", "") +
-    ((v.runs ?? []).length ? `<p>Разборы</p>${(v.runs ?? []).slice(0, 5).map((r) => link(`run:${r.line}`, r.line.replace(/ --(fast|gentle)/, ""), lineIcon(r.line), r.busy ? '<i class="dot info pulse"></i>' : r.error ? '<i class="dot warn"></i>' : "")).join("")}` : "") +
+    ((v.runs ?? []).length ? `<p>Разборы</p>${(v.runs ?? []).slice(0, 5).map((r) => link(`run:${r.line}`, reports.title(r.line, true), lineIcon(r.line), r.busy ? '<i class="dot info pulse"></i>' : r.error ? '<i class="dot warn"></i>' : "")).join("")}` : "") +
     `<p>Моды</p>${(v.mods ?? []).map((m) => link(`mod:${m.name}`, m.title, m.icon, lamp(m))).join("")}` +
     `<a role="button" tabindex="0" class="end" data-act="mods" data-args="[]">${icon("folder")}<span>Папка модов</span></a>` + themes(v.theme ?? "") + version(v.update);
 }
@@ -405,9 +406,11 @@ function blocksOf(result) {
 /** @param {Run | undefined} r @param {Result | undefined} result @param {boolean} [files] кнопки файлов над отчетом */
 export function runPage(r, result, files = true) {
   const shelf = files && r ? fileButtons(r.line, result) : "";
-  const body = result?.report ? (shelf && `<div class="steps">${shelf}</div>`) + page(blocksOf(result), false) : result?.text ? `<pre class="out sel">${esc(result.text)}</pre>` : "";
+  const body = result?.report ? (shelf && `<div class="steps">${shelf}</div>`) + (reports.detail(r?.line ?? "", result.report) || page(blocksOf(result), false)) : result?.text ? `<pre class="run-text sel">${esc(result.text)}</pre>` : "";
+  const wait = reports.similar(r?.line ?? "") ? "Проверяю DNS похожих доменов..." : "Собираю данные...";
   return `<div class="mod">${r?.error ? `<div class="fail"><b class="bad">${body ? "Не вышло, ниже прошлый результат" : "Не вышло"}</b><div class="mono sel">${esc(r.error)}</div></div>` : ""}${
-    body || (r?.error ? "" : !r || r.busy ? '<div class="dim">Собираю данные...</div>' : '<div class="dim">Готово, команда ничего не напечатала</div>')}</div>`;
+    r?.busy && body ? '<div role="status" class="info">Обновляю, ниже прошлый результат</div>' : ""}${
+    body || (r?.error ? "" : !r || r.busy || r.at && !result ? `<div role="status" class="dim">${wait}</div>` : '<div class="dim">Готово, команда ничего не напечатала</div>')}</div>`;
 }
 
 /** @param {Mod} m */

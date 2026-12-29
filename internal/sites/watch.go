@@ -13,6 +13,8 @@ import (
 	"github.com/TimurTurdyev/tim/internal/inspect"
 	"github.com/TimurTurdyev/tim/internal/twins"
 	"github.com/TimurTurdyev/tim/internal/ui"
+	"github.com/TimurTurdyev/tim/internal/view"
+	"github.com/TimurTurdyev/tim/report"
 )
 
 // Домен сравнивается с прошлым разом: записи DNS и выпуски сертификатов. Чужая смена MX или NS и
@@ -160,12 +162,15 @@ func sinceText(items []baseline.Item) string {
 // printTwins: tim domain <домен> --twins.
 func printTwins(domain string, asJSON bool) error {
 	cands := twins.Candidates(domain)
-	if !asJSON {
+	if !asJSON && !ui.Captured() {
 		ui.Println(ui.Dim(fmt.Sprintf("проверяю %d вариантов %s: опечатки, похожие буквы, другие зоны", len(cands), domain)))
 	}
 	found := twins.Registered(cands)
 	if asJSON {
 		return ui.JSON(found)
+	}
+	if ui.Captured() {
+		return view.Show(twinsReport(domain, len(cands), found), false)
 	}
 	if len(found) == 0 {
 		ui.Println(ui.Label("двойников не нашлось"))
@@ -180,4 +185,19 @@ func printTwins(domain string, asJSON bool) error {
 	}
 	ui.Println(ui.Dim(fmt.Sprintf("зарегистрировано %d из %d", len(found), len(cands))))
 	return nil
+}
+
+func twinsReport(domain string, checked int, found []twins.Twin) report.Report {
+	table := report.Table{Columns: []report.Column{
+		{Title: "Домен", Style: report.Key}, {Title: "Отличие"}, {Title: "Почта"}, {Title: "IP"},
+	}}
+	for _, t := range found {
+		mail := ""
+		if t.MX {
+			mail = "MX"
+		}
+		table.Rows = append(table.Rows, []any{t.Name, t.How, mail, strings.Join(t.IPs, ", ")})
+	}
+	summary := fmt.Sprintf("Найдено в DNS %d из %d", len(found), checked)
+	return report.Report{Title: domain, Blocks: []report.Block{report.Note(summary), table}}
 }

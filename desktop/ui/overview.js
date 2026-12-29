@@ -189,7 +189,7 @@ function past(all, host) {
 
 /** @param {Once} o @param {(id: string) => void} pick */
 const further = (o, pick) => h("div", { key: "further", class: "o-block" }, h("h2", null, "Еще проверить"), h("div", { class: "ov-further" },
-  h("button", { "data-run": `domain ${o.domain} --twins`, title: "Имена, похожие на твое: кто их занял" }, glyph("copy"), "Похожие домены"),
+  h("button", { "data-run": `domain ${o.domain} --twins`, title: "Сравнить написание доменов и проверить записи DNS и почты" }, glyph("swap"), "Похожие домены"),
   h("button", { "data-run": `mail ${o.domain}`, title: "SPF со всеми вложениями, DKIM, DMARC и готовые записи" }, glyph("mail"), "Почта подробно"),
   h("button", { "data-run": `http https://${o.host}`, title: "DNS, TCP, TLS и первый байт этого запроса" }, glyph("pulse"), "Фазы ответа"),
   o.done && h("button", { onClick: () => pick("report") }, glyph("report"), "Отчет для клиента")));

@@ -80,8 +80,11 @@ const step = (s) => h("li", { key: s.id, class: `hop is-${s.state}`, "data-step-
 
 /** @param {Site} s @param {Steps} p */
 const ladder = (s, p) => h("div", { key: "steps", class: "hops", role: "group", "aria-label": "Проверка по шагам" },
-  h("h2", null, !p.busy && s.open && s.open.from !== "steps" ? h("span", { class: "dim" }, "Ранее. ") : "", p.busy ? "Проверяю по шагам" : p.stop ? `Остановилось на шаге ${p.stop}` : p.proxy ? "По шагам не проверить" : "Дошло до ответа"),
-  h("div", { class: "dim small" }, p.busy ? "Прежние ответы остаются на месте, пока не пришли новые" : s.open?.from === "steps" ? "" : `Проверено ${ago(p.ended ?? 0)}`),
+  h("div", { role: "status", class: "hop-result wrap" },
+    h("div", { class: "dim small" }, p.busy ? "Проверяю по шагам" : `Проверка по шагам${p.ended ? " " + new Date(p.ended).toLocaleString("ru-RU") : ""}`),
+    h("h2", { class: p.busy ? "info" : p.level }, !p.busy && s.open && s.open.from !== "steps" ? h("span", { class: "dim" }, "Ранее. ") : "",
+      p.busy ? `Жду ответа: ${p.list.find((x) => x.state === "ask" && x.id !== "route")?.name ?? "начинаю"}...` : p.stop ? `Остановилось на шаге ${p.stop}` : p.text),
+    h("div", { class: "dim small" }, p.busy ? "Прошлые ответы видны до получения новых" : 'Для проверки почты и срока регистрации домена нажми "Обновить мониторинг".')),
   (p.caveats ?? []).map((t) => h("p", { key: t, class: "caveat wrap" }, t)),
   h("ol", { class: "sel" }, p.list.map(step)),
   !p.busy && p.fix && h("p", { class: "info wrap" }, p.fix),
@@ -149,8 +152,7 @@ export function monitoring(s, n) {
   const have = [...Object.values(runs).map((r) => r[1]), `why ${s.name}`, `domain ${s.name}`, `audit ${s.name}`, `site steps ${s.name}`];
   const other = [...new Set(list.map((c) => commandIn(c.fix)))].filter((c) => c && !have.includes(c));
   const missed = (s.checks ?? []).filter((c) => c.part || (c.level === "skip" && c.name !== "домен")).map((c) => c.name);
-  /** @param {string} cls */
-  const walk = (cls) => busy ? button("Остановить", "stop", "steps-stop", [s.name], cls) : button("Проверить по шагам", "steps", "steps", [s.name], cls);
+  const walk = busy ? button("Остановить", "stop", "steps-stop", [s.name]) : button(s.steps ? "Повторить по шагам" : "Проверить по шагам", "steps", "steps", [s.name]);
   /** @param {string} cls */
   const check = (cls) => button(s.busy ? "Проверяю..." : "Обновить мониторинг", "refresh", "sites", [s.name], cls, s.busy);
   return [
@@ -158,10 +160,11 @@ export function monitoring(s, n) {
     told(n),
     list.length > 0 && h("div", { key: "causes", class: "causes sel" }, list.map((c) => cause(c, s.open?.text ?? ""))),
     !asking && !list.length && s.at > 0 && !ill(s.open?.level) && h("div", { key: "calm", class: missed.length ? "dim" : "ok" }, missed.length ? `Замечаний нет, но проверено не все: ${missed.join(", ")}` : "Замечаний нет"),
-    h("div", { key: "main", class: "side" }, closed && !busy ? run("Почему", `why ${s.name}`) : null, closed || busy ? walk("") : main ? run(...main) : check(""), s.follow ? null : dialog("Следить", "eye", "follow", s.name)),
+    h("div", { key: "main", class: "side" }, closed ? run("Почему", `why ${s.name}`) : main ? run(...main) : check(""), s.follow ? null : dialog("Следить", "eye", "follow", s.name)),
     s.follow && watching(s, s.follow),
+    h("div", { key: "walk", class: "side" }, walk),
     s.steps && ladder(s, s.steps),
-    h("div", { key: "more", class: "more" }, closed || busy || main ? check("") : null, closed || busy ? null : walk(""),
+    h("div", { key: "more", class: "more" }, closed || main ? check("") : null,
       Object.entries(runs).filter(([k]) => k !== why).map(([, r]) => run(...r)), run("Аудит снаружи", `audit ${s.name}`), other.map((c) => run(`tim ${c}`, c)),
       button("Открыть в браузере", "open", "site", [s.name])),
     s.checks?.length ? h("div", { key: "checks", class: "log" }, h("h2", null, "Последняя проверка"), s.at > 0 && h("div", { class: `small seen ${Date.now() - s.at > day ? "warn" : "dim"}` }, `Проверено ${ago(s.at)}`), facts(s),

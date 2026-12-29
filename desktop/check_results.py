@@ -65,7 +65,7 @@ def run(c, home):
         else:
             c.ask(line)
             key("Enter")
-        wait(f"text('h1') === {json.dumps(line.replace(' --fast', ''))}")
+        wait(f"document.querySelector('header h1')?.title === {json.dumps(line)}")
 
     told = lambda: js("text('.told')")
     row = lambda name: f"$('[data-row=\"site:{name}\"]')"
@@ -274,7 +274,7 @@ def servers(c, home, told, start, ended):
     ok("опрос успел раньше разбора", wait(f"v.servers.find(s => s.name === 'alpha').at > {began} && v.runs[0].busy", 5, view))
     ended("server alpha")
     key("Escape")
-    ok("чужой ответ себе не приписан", wait("text('h1') !== 'server alpha'") and view("v.runs[0].line === 'server alpha' && !v.runs[0].told") is True and not told(), told())
+    ok("чужой ответ себе не приписан", wait("text('h1') !== 'Сервер alpha'") and view("v.runs[0].line === 'server alpha' && !v.runs[0].told") is True and not told(), told())
     wait("v.servers.every(s => !s.busy)", 10, view)
     before = view("v.servers.find(s => s.name === 'alpha').at")
     (home / "down-alpha").touch()
